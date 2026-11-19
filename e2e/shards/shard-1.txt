@@ -10,6 +10,7 @@ kanban-session.spec.ts › a rate limit is a sentence with its wait, and every c
 kanban-session.spec.ts › a second view shares the session instead of logging in again
 kanban-session.spec.ts › one fresh login repairs a stale session, and the token stays server-side
 kanban-session.spec.ts › the board asks the server for a session, and the server logs in once
+markdown-sort.spec.ts › directory baselines and unread preference
 markdown-sort.spec.ts › hidden cwd round-trip resets attention without a background listing
 markdown-sort.spec.ts › live attention: one changed row, dot, failed preview, and acknowledgment
 markdown-sort.spec.ts › live refresh preserves the focused action and list scroll after a reorder
