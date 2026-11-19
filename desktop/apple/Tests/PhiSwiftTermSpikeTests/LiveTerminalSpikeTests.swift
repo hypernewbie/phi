@@ -181,11 +181,10 @@ final class LiveTerminalSpikeTests: XCTestCase {
       try? FileManager.default.removeItem(at: directory)
       try? FileManager.default.removeItem(at: script)
     }
-    try "#!/bin/bash\nprintf '\\033[2J\\033[H\\033[31m'\nprintf '%080d' 0\nprintf 'Y\\r\\n\\033[32mWINDOW_FIXTURE_7319\\033[0m\\r\\n'\n"
+    try "#!/bin/bash\nprintf '\\033[2J\\033[H\\033[31m'\nprintf '%080d' 0\nprintf 'Y\\r\\n\\033[32mWINDOW_FIXTURE_7319\\033[0m\\r\\n'\nsleep 30\n"
       .write(to: script, atomically: true, encoding: .utf8)
     let probe = try PaneWireClient(
-      origin: server.origin, paneID: pane.id, useKeychain: false,
-      checkpointKind: PaneWireClient.ansiKind)
+      origin: server.origin, paneID: pane.id, useKeychain: false)
     let probing = Task { await probe.run() }
     addTeardownBlock { await probe.close(); probing.cancel() }
     try await server.send(pane, text: "bash \(script.lastPathComponent)")
@@ -215,16 +214,13 @@ final class LiveTerminalSpikeTests: XCTestCase {
         .contains { $0.contains("WINDOW_FIXTURE_7319") }
     }
     let first = try await controller.exportDebugSnapshot(to: directory)
-    let current = controller.terminalView.terminalDimensions
-    let optimal = controller.terminalView.getOptimalFrameSize()
-    window.setContentSize(NSSize(
-      width: optimal.width / CGFloat(current.cols) * 100,
-      height: optimal.height / CGFloat(current.rows) * 32 + 22))
+    let initial = controller.terminalView.terminalDimensions
     let epoch = try XCTUnwrap(session.snapshot.status.attach?.epoch)
-    try await waitFor("native window and server at 100x32") {
+    window.setContentSize(NSSize(width: 700, height: 450))
+    try await waitFor("native window and server agree after local resize") {
       guard let size = try? await server.geometry(pane, epoch: epoch) else { return false }
       let view = controller.terminalView.terminalDimensions
-      return view.cols == 100 && view.rows == 32 && size.cols == 100 && size.rows == 32
+      return view != initial && view.cols == Int(size.cols) && view.rows == Int(size.rows)
     }
     let second = try await controller.exportDebugSnapshot(to: directory)
     let root = ProcessInfo.processInfo.environment["PHI_TEST_CAPTURE_DIR"]
@@ -234,15 +230,19 @@ final class LiveTerminalSpikeTests: XCTestCase {
       at: evidence, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     try FileManager.default.copyItem(at: first, to: evidence.appendingPathComponent("first"))
     try FileManager.default.copyItem(at: second, to: evidence.appendingPathComponent("second"))
-    print("real native window: fixture observed before attach; local resize view/server 100x32; exports \(evidence.path)")
+    print("real native window: fixture observed before attach;"
+      + " local resize view/server \(controller.terminalView.terminalDimensions);"
+      + " exports \(evidence.path)")
   }
 #endif
 
   @MainActor
-  func testConnectedRecoveryDefersLocalResizeUntilRecordedBytesFinish() async throws {
+  func testAttachReplaysHistoryBeforeTheFirstResize() async throws {
     let server = try OwnedLoopbackServer.fromEnvironment()
     let directory = try makeStateDirectory()
     let pane = try await server.spawn()
+    // History that exists before this viewer attaches must arrive by replay.
+    try await server.send(pane, text: "printf 'HISTORY_7421\\n'\r")
     let controller = SpikeWindow()
     let window = try XCTUnwrap(controller.window)
     let gate = HeldNonSend()
@@ -250,55 +250,38 @@ final class LiveTerminalSpikeTests: XCTestCase {
       origin: server.origin, paneID: pane.id, stateDir: directory, useKeychain: false,
       terminalObserver: { @MainActor [weak controller] event in
         guard let controller else { throw SpikeWindowError.staleConnection }
+        if case .bytes = event { _ = await gate.wait() }
         try controller.apply(event)
-        if case .resize = event { await gate.waitIfArmed() }
       })
     addOwnedTeardown(server: server, pane: pane, stateDirectory: directory, session: session, gate: gate)
     addTeardownBlock { @MainActor in controller.closeSession(); window.close() }
     controller.start(session: session)
-    try await waitFor("live window before recovery") { session.snapshot.status.attached }
-    let epoch = try XCTUnwrap(session.snapshot.status.attach?.epoch)
-    try await waitFor("original viewport applied to server") {
-      guard let size = try? await server.geometry(pane, epoch: epoch) else { return false }
-      return size.cols == 125 && size.rows == 37
-    }
-    let remote = try await session.client.fetchState(kind: PaneWireClient.ansiKind)
-    XCTAssertEqual(remote.oldest, 0)
+    try await waitFor("history replay held before attach") { await gate.hasEntered() }
     let status = await session.client.status()
-    let connection = try XCTUnwrap(status.connectionID)
-    var wire = Phi_Websocket_Terminal_V1_TerminalAttach()
-    wire.epoch = epoch
-    wire.oldest = 0
-    wire.head = remote.head
-    var checkpoint = Phi_Websocket_Terminal_V1_TerminalCheckpoint()
-    checkpoint.kind = PaneWireClient.ansiKind
-    checkpoint.through = 0
-    checkpoint.cols = 80
-    checkpoint.rows = 24
-    wire.checkpoint = checkpoint
-    _ = try await session.client.applyAttach(wire, connection: connection)
-    await gate.arm()
-    let recovery = Task {
-      try await session.client.recover(
-        from: 0, through: remote.head, historical: true, afterEventCursor: nil, connection: connection)
-    }
-    addTeardownBlock { await gate.release(); _ = try? await recovery.value }
-    try await waitFor("connected recovery geometry held") { await gate.hasEntered() }
+    XCTAssertTrue(status.recovering)
+    let epoch = try XCTUnwrap(status.attach?.epoch)
+    let before = try await server.geometry(pane, epoch: epoch)
+    XCTAssertEqual(before.cols, 80)
+    XCTAssertEqual(before.rows, 24)
+
     window.setContentSize(NSSize(width: 800, height: 534))
-    let resized = await session.client.sendResize(cols: 100, rows: 32)
-    XCTAssertFalse(resized, "resize was sent during recorded-byte recovery")
-    try await waitFor("recovery status reached window") { session.snapshot.status.recovering }
-    XCTAssertEqual(controller.terminalView.terminalDimensions, TerminalDimensions(cols: 80, rows: 24))
+    session.resize(cols: 100, rows: 32)
+    try await Task.sleep(for: .milliseconds(250))
     let during = try await server.geometry(pane, epoch: epoch)
-    XCTAssertEqual(during.cols, 125)
-    XCTAssertEqual(during.rows, 37)
+    XCTAssertEqual(during.cols, 80, "a resize was sent before replay finished")
+    XCTAssertEqual(during.rows, 24)
+
     await gate.release()
-    try await recovery.value
-    try await waitFor("latest size applied after connected recovery") {
+    try await waitFor("history visible and viewport applied") {
+      session.snapshot.status.attached && !session.snapshot.status.recovering
+        && controller.terminalView.visibleRowsText(0..<40).contains {
+          $0.contains("HISTORY_7421")
+        }
+    }
+    try await waitFor("latest size applied after replay") {
       guard let size = try? await server.geometry(pane, epoch: epoch) else { return false }
-      let view = controller.terminalView.terminalDimensions
-      return !session.snapshot.status.recovering && size.cols == 100 && size.rows == 32
-        && view.cols == 100 && view.rows == 32
+      let dimensions = controller.terminalView.terminalDimensions
+      return size.cols == UInt32(dimensions.cols) && size.rows == UInt32(dimensions.rows)
     }
   }
 
@@ -317,8 +300,7 @@ final class LiveTerminalSpikeTests: XCTestCase {
     let server = try OwnedLoopbackServer.fromEnvironment()
     let pane = try await server.spawn()
     let client = try PaneWireClient(
-      origin: server.origin, paneID: pane.id, useKeychain: false,
-      checkpointKind: PaneWireClient.ansiKind)
+      origin: server.origin, paneID: pane.id, useKeychain: false)
     let held = HeldNonSend()
     await client.setResizeCompletionHook { cols, _ in
       if cols == 100 { _ = await held.wait() }

@@ -32,16 +32,6 @@ enum OracleRunner {
       return text
     }
 
-    /// Decodes a capture directory's `state.bin` and returns its frame.
-    func decodeCapture(_ directory: URL) throws -> FrameEvidence {
-      let frameJSON = directory.appendingPathComponent("oracle-frame.json")
-      _ = try run([
-        "--ansi-state", directory.appendingPathComponent("state.bin").path,
-        "--frame-json", frameJSON.path,
-      ])
-      return try FrameEvidence.decode(Data(contentsOf: frameJSON))
-    }
-
     func decodeRaw(_ bytes: [UInt8], cols: UInt16, rows: UInt16) throws -> FrameEvidence {
       let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("phi-oracle-\(UUID().uuidString)")

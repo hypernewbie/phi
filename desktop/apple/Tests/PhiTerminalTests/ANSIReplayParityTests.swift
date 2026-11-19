@@ -123,21 +123,5 @@ final class ANSIReplayParityTests: XCTestCase {
     }
   }
 
-  func testLiveCaptureFilesMatchTheGoOracleWhenCaptured() throws {
-    // Set by the probe capture run (`PhiProbe --capture-ansi`): the same state.bin
-    // the Swift replay decoded, so the oracle can be compared with it offline.
-    guard let directory = ProcessInfo.processInfo.environment["PHI_TEST_CAPTURE_DIR"],
-          !directory.isEmpty else {
-      throw XCTSkip("PHI_TEST_CAPTURE_DIR is unset; the live capture gate was not run")
-    }
-    let root = URL(fileURLWithPath: directory)
-    let native = try FrameEvidence.decode(
-      Data(contentsOf: root.appendingPathComponent("native-frame.json")))
-    let live = try FrameEvidence.decode(
-      Data(contentsOf: root.appendingPathComponent("live-frame.json")))
-    XCTAssertNil(live.firstDifference(against: native, label: "live-vs-replay"))
 
-    let oracleFrame = try OracleRunner.build().decodeCapture(root)
-    XCTAssertNil(native.firstDifference(against: oracleFrame, label: "swift-vs-go"))
-  }
 }

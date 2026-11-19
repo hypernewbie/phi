@@ -109,13 +109,14 @@ public struct ReplayPage: Equatable, Sendable {
           let throughCursor = ReplayPosition(header.throughCursor) else {
       throw ReplayError.invalid("replay cursor is malformed")
     }
+    let throughMatches = through.map { header.through == $0 } ?? true
+    let fenceMatches = fence.map { header.throughCursor == $0 } ?? true
     guard header.epoch == epoch, header.start == from, header.end >= from,
           header.end - from == UInt64(data.count), data.count <= maxPageBytes,
           cursor.epoch == epoch, cursor.seq == header.end, cursor.ordinal >= after.ordinal,
           throughCursor.epoch == epoch, throughCursor.seq == header.through,
           header.end <= throughCursor.seq, cursor.ordinal <= throughCursor.ordinal,
-          through.map { header.through == $0 } ?? true,
-          fence.map { header.throughCursor == $0 } ?? true,
+          throughMatches, fenceMatches,
           (1...65535).contains(header.initCols), (1...65535).contains(header.initRows),
           header.resizes.count <= maxResizes,
           cursor.ordinal - after.ordinal == UInt64(header.resizes.count),

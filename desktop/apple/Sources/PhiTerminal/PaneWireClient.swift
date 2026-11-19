@@ -7,33 +7,31 @@ import SwiftProtobuf
 /// Nothing here runs on the MainActor: the client is an actor, so its network
 /// calls, decode work and terminal writes all stay off the UI's context.
 public actor PaneWireClient {
-  static let subprotocol = "phi.terminal.protobuf.v1"
-  public static let readyKind = "ghostty-ready-v1"
-  public static let ansiKind = "ansi-v1"
+  static let subprotocol = "phi.terminal.protobuf.v3"
   static let maxMessage = 4 << 20
   static let maxSpan = 2 << 20
   static let maxInputChunk = 1 << 20
-  // 4-byte length, 4096-byte JSON header, 2 MiB raw span (§7.1).
-  static let maxStateBody = 4 + 4096 + (2 << 20)
+  static let maxReplayWindowHeader = 2048
   static let initialBackoff = Duration.milliseconds(200)
   static let maxBackoff = Duration.seconds(3)
   static let pingInterval = Duration.seconds(25)
   static let pongTimeout = Duration.seconds(10)
 
-  public struct Checkpoint: Sendable, Equatable {
-    public var kind: String
-    public var through: UInt64
-    public var cols: UInt16
-    public var rows: UInt16
-    public var eventCursor: String?
-  }
-
   public struct Attach: Sendable, Equatable {
     public var epoch: UInt64
     public var oldest: UInt64
     public var head: UInt64
-    public var checkpoint: Checkpoint?
-    public var replayFrom: UInt64?
+    /// Geometry at the certified floor; a cold replay starts the parser here.
+    public var floorCols: UInt16
+    public var floorRows: UInt16
+    /// Geometry at the attach head, for diagnostics and parity checks.
+    public var headCols: UInt16
+    public var headRows: UInt16
+    /// The head fence every replay page of this attach must keep.
+    public var eventCursor: ReplayPosition
+    public var floorEventCursor: ReplayPosition?
+    public var historyIncomplete: Bool
+    public var ephemeral: Bool
   }
 
   public struct OutputGap: Sendable, Equatable {
@@ -57,13 +55,15 @@ public actor PaneWireClient {
     public var recovering = false
     /// Geometry-event ordinal; byte traffic does not delay viewport readiness.
     public var geometryRevision: UInt64 = 0
+    /// Ordinal certified for `frontier`; it builds the next replay cursor.
+    public var replayOrdinal: UInt64 = 0
 
     public init(
       attach: Attach? = nil, frontier: UInt64 = 0, attached: Bool = false,
       reconnects: Int = 0, gaps: [OutputGap] = [], dropNotices: Int = 0,
       exitCode: Int32? = nil, title: String? = nil, lastError: String? = nil,
       replyOverflow: Bool = false, connectionID: UUID? = nil, recovering: Bool = false,
-      geometryRevision: UInt64 = 0
+      geometryRevision: UInt64 = 0, replayOrdinal: UInt64 = 0
     ) {
       self.attach = attach
       self.frontier = frontier
@@ -78,78 +78,191 @@ public actor PaneWireClient {
       self.connectionID = connectionID
       self.recovering = recovering
       self.geometryRevision = geometryRevision
+      self.replayOrdinal = replayOrdinal
     }
   }
 
-  /// Pure attach decision: which terminal the attach produces, from which
-  /// source position the recording delta replays, and whether the recorded
-  /// prefix is gone. Free of I/O so the epoch and retention rules are gated
-  /// without a socket (§7.2).
+  /// Pure attach decision for the raw-replay contract (`internal/phic/wire.go`
+  /// and `tui_pane.go:663–795`). It chooses the parser start, the certified
+  /// replay span, and whether the current display must be replaced. Free of
+  /// I/O so every epoch/retention rule is gated without a socket.
   struct AttachPlan: Equatable {
     var epoch: UInt64
     var oldest: UInt64
     var head: UInt64
-    var checkpoint: Checkpoint?
-    var restoreBytes: Data
+    var floorCols: UInt16
+    var floorRows: UInt16
+    var headCols: UInt16
+    var headRows: UInt16
+    var eventCursor: ReplayPosition
+    var floorEventCursor: ReplayPosition?
+    var historyIncomplete: Bool
+    var ephemeral: Bool
     /// A different epoch invalidates every old frontier and the display.
     var replacesEpoch: Bool
-    /// The recorded prefix below `restoredFrontier` was evicted.
-    var healFromLive: Bool
-    var restoredFrontier: UInt64
-    var replayFrom: UInt64?
+    /// The local frontier fell below the certified floor.
+    var lostFloor: Bool
+    /// Start the parser over at the certified floor.
+    var needsReset: Bool
+    var resetCols: UInt16
+    var resetRows: UInt16
+    var resetPosition: UInt64
+    var resetOrdinal: UInt64
+    var replayFrom: UInt64
+    var replayOrdinal: UInt64
+    var replayThrough: UInt64
+    var replayFence: ReplayPosition
+    var replayTargetOrdinal: UInt64
+
+    var needsReplay: Bool {
+      replayFrom < replayThrough || replayOrdinal < replayTargetOrdinal
+    }
 
     init(
-      wire: Phi_Websocket_Terminal_V1_TerminalAttach, currentEpoch: UInt64?,
-      checkpointKind: String = PaneWireClient.readyKind
+      wire: Phi_Websocket_Terminal_V1_TerminalAttach,
+      currentEpoch: UInt64?, currentFrontier: UInt64 = 0, currentOrdinal: UInt64 = 0
     ) throws {
       guard wire.hasEpoch, wire.hasOldest, wire.hasHead, wire.oldest <= wire.head else {
         throw PaneWireError.protocolViolation("attach lacks a usable frontier")
       }
-      // This endpoint's base screen rides in the attach frame; replay_from alone
-      // is not renderable, so a missing checkpoint is a resync, not a blank screen.
-      guard wire.hasCheckpoint else {
-        throw PaneWireError.protocolViolation("attach without checkpoint")
+      // The server sends raw bytes now; a checkpoint is a v1 field and a
+      // replay_from alone cannot be rendered.
+      guard !wire.hasCheckpoint, !wire.hasReplayFrom || wire.replayFrom == 0,
+            wire.initialCols >= 1, wire.initialCols <= 65535,
+            wire.initialRows >= 1, wire.initialRows <= 65535,
+            let headCursor = ReplayPosition(wire.eventCursor),
+            headCursor.epoch == wire.epoch, headCursor.seq == wire.head else {
+        throw PaneWireError.protocolViolation("attach does not certify its raw history")
       }
-      let ckpt = wire.checkpoint
-      // The checkpoint may sit below the retention floor: the server sends the
-      // state it still holds, and recovery then heals from the live screen
-      // (`internal/phic/tui_pane.go:520–540`). Only its shape is validated here.
-      guard ckpt.hasThrough, ckpt.through <= wire.head,
-            ckpt.cols >= 1, ckpt.cols <= 65535, ckpt.rows >= 1, ckpt.rows <= 65535,
-            ckpt.data.count <= PaneWireClient.maxSpan else {
-        throw PaneWireError.protocolViolation("attach checkpoint rejected")
+      var floor = UInt16(wire.initialCols)
+      var floorRows = UInt16(wire.initialRows)
+      var headCols = floor
+      var headRows = floorRows
+      var floorCursor: ReplayPosition?
+      if wire.oldest > 0 || wire.hasFloorEventCursor {
+        guard let parsedFloor = ReplayPosition(wire.floorEventCursor),
+              parsedFloor.epoch == wire.epoch, parsedFloor.seq == wire.oldest,
+              parsedFloor.ordinal <= headCursor.ordinal,
+              wire.floorCols >= 1, wire.floorCols <= 65535,
+              wire.floorRows >= 1, wire.floorRows <= 65535,
+              wire.headCols >= 1, wire.headCols <= 65535,
+              wire.headRows >= 1, wire.headRows <= 65535 else {
+          throw PaneWireError.protocolViolation("attach floor does not certify its window")
+        }
+        floor = UInt16(wire.floorCols)
+        floorRows = UInt16(wire.floorRows)
+        headCols = UInt16(wire.headCols)
+        headRows = UInt16(wire.headRows)
+        floorCursor = parsedFloor
       }
-      let kindMatches = checkpointKind == PaneWireClient.ansiKind
-        ? ckpt.kind == PaneWireClient.ansiKind
-        : (ckpt.kind.isEmpty || ckpt.kind == PaneWireClient.readyKind)
-      guard kindMatches else {
-        throw PaneWireError.protocolViolation("attach did not contain the requested \(checkpointKind) checkpoint")
+      let sameEpoch = currentEpoch == wire.epoch
+      if sameEpoch, currentFrontier > wire.head {
+        throw PaneWireError.protocolViolation("attach frontier is behind this terminal")
       }
-      epoch = wire.epoch
-      oldest = wire.oldest
-      head = wire.head
-      restoreBytes = ckpt.data
-      restoredFrontier = ckpt.through
-      replacesEpoch = currentEpoch != nil && currentEpoch != wire.epoch
-      healFromLive = wire.oldest > ckpt.through
-      replayFrom = wire.hasReplayFrom ? wire.replayFrom : nil
-      checkpoint = Checkpoint(
-        kind: ckpt.kind, through: ckpt.through, cols: UInt16(ckpt.cols), rows: UInt16(ckpt.rows),
-        eventCursor: ckpt.hasEventCursor ? ckpt.eventCursor : nil)
+      if sameEpoch, currentOrdinal > headCursor.ordinal {
+        throw PaneWireError.protocolViolation("attach cursor is behind this terminal")
+      }
+      let lostFloor = sameEpoch && currentFrontier < wire.oldest
+      let replacesEpoch = currentEpoch != nil && !sameEpoch
+      let needsReset = currentEpoch == nil || replacesEpoch || lostFloor
+      self.epoch = wire.epoch
+      self.oldest = wire.oldest
+      self.head = wire.head
+      self.floorCols = floor
+      self.floorRows = floorRows
+      self.headCols = headCols
+      self.headRows = headRows
+      self.eventCursor = headCursor
+      self.floorEventCursor = floorCursor
+      self.historyIncomplete = wire.historyIncomplete
+      self.ephemeral = wire.ephemeral
+      self.replacesEpoch = replacesEpoch
+      self.lostFloor = lostFloor
+      self.needsReset = needsReset
+      if needsReset {
+        resetCols = floor
+        resetRows = floorRows
+        resetPosition = wire.oldest
+        resetOrdinal = floorCursor?.ordinal ?? 0
+        replayFrom = wire.oldest
+        replayOrdinal = resetOrdinal
+      } else {
+        resetCols = 0
+        resetRows = 0
+        resetPosition = 0
+        resetOrdinal = 0
+        replayFrom = currentFrontier
+        replayOrdinal = currentOrdinal
+      }
+      replayThrough = wire.head
+      replayFence = headCursor
+      replayTargetOrdinal = headCursor.ordinal
     }
   }
 
-  /// HTTP state fetch result: the `[u32 length][JSON][raw]` reply from
-  /// `GET /api/terminals/<id>/state`.
-  public struct RemoteState: Sendable, Equatable {
-    public var epoch: UInt64
-    public var oldest: UInt64
-    public var head: UInt64
-    public var checkpoint: Checkpoint?
-    public var data: Data
-    /// The exact reply body `[u32 length][JSON header][raw span]`, kept so a
-    /// capture can hand the framing to an independent decoder.
-    public var body: Data = Data()
+  /// The certified window a 409 sends in `X-Phi-Replay-Window`
+  /// (`internal/phic/replay.go:17–66`).
+  struct ReplayWindow: Sendable, Equatable {
+    var epoch: UInt64
+    var oldest: UInt64
+    var head: UInt64
+    var floorCols: UInt16
+    var floorRows: UInt16
+    var headCols: UInt16
+    var headRows: UInt16
+    var floorEventCursor: ReplayPosition
+    var eventCursor: ReplayPosition
+
+    /// The floor moved past the local frontier, or gained a geometry event at
+    /// the same byte (`internal/phic/tui_refresh.go:102–105`).
+    func advances(from frontier: UInt64, ordinal: UInt64) -> Bool {
+      oldest > frontier || (oldest == frontier && floorEventCursor.ordinal > ordinal)
+    }
+
+    static func decode(_ raw: String?, epoch: UInt64) -> ReplayWindow? {
+      guard let raw, raw.utf8.count <= PaneWireClient.maxReplayWindowHeader,
+            let data = raw.data(using: .utf8),
+            let header = try? JSONDecoder().decode(Header.self, from: data),
+            header.epoch == epoch, header.oldest <= header.head,
+            (1...65535).contains(header.floorCols), (1...65535).contains(header.floorRows),
+            (1...65535).contains(header.headCols), (1...65535).contains(header.headRows),
+            let floor = ReplayPosition(header.floorEventCursor),
+            floor.epoch == epoch, floor.seq == header.oldest,
+            let head = ReplayPosition(header.eventCursor),
+            head.epoch == epoch, head.seq == header.head, head.ordinal >= floor.ordinal
+      else { return nil }
+      return ReplayWindow(
+        epoch: header.epoch, oldest: header.oldest, head: header.head,
+        floorCols: UInt16(header.floorCols), floorRows: UInt16(header.floorRows),
+        headCols: UInt16(header.headCols), headRows: UInt16(header.headRows),
+        floorEventCursor: floor, eventCursor: head)
+    }
+
+    private struct Header: Decodable {
+      var epoch: UInt64
+      var oldest: UInt64
+      var head: UInt64
+      var floorCols: UInt32
+      var floorRows: UInt32
+      var headCols: UInt32
+      var headRows: UInt32
+      var floorEventCursor: String
+      var eventCursor: String
+
+      enum CodingKeys: String, CodingKey {
+        case epoch, oldest, head
+        case floorCols = "floor_cols"
+        case floorRows = "floor_rows"
+        case headCols = "head_cols"
+        case headRows = "head_rows"
+        case floorEventCursor = "floor_event_cursor"
+        case eventCursor = "event_cursor"
+      }
+    }
+  }
+
+  private struct ReplayExpired: Error {
+    let window: ReplayWindow
   }
 
   public struct ColoredCell: Sendable, Equatable {
@@ -204,7 +317,6 @@ public actor PaneWireClient {
   private var lastPong: Date?
   private var lastError: String?
   private let auth: AccessAuth
-  private let checkpointKind: String
   private let observer: TerminalObserver?
   private var currentConnectionID: UUID?
   private var resizeCompletionHook: (@Sendable (UInt16, UInt16) async -> Void)?
@@ -222,12 +334,10 @@ public actor PaneWireClient {
   public init(
     origin: URL, paneID: String, cols: UInt16 = 80, rows: UInt16 = 24,
     useKeychain: Bool = true, keychainService: String = "phi-access",
-    password: AccessAuth.PasswordProvider? = nil,
-    checkpointKind: String = PaneWireClient.readyKind, observer: TerminalObserver? = nil
+    password: AccessAuth.PasswordProvider? = nil, observer: TerminalObserver? = nil
   ) throws {
     guard let scheme = origin.scheme?.lowercased(), scheme == "http" || scheme == "https",
-          origin.host != nil, cols >= 1, rows >= 1,
-          checkpointKind == Self.readyKind || checkpointKind == Self.ansiKind else {
+          origin.host != nil, cols >= 1, rows >= 1 else {
       throw PaneWireError.badOrigin
     }
     guard let terminal = TerminalSession(cols: cols, rows: rows) else {
@@ -241,12 +351,12 @@ public actor PaneWireClient {
     self.auth = AccessAuth(
       origin: origin, useKeychain: useKeychain, keychainService: keychainService,
       password: password)
-    self.checkpointKind = checkpointKind
     self.observer = observer
   }
 
   /// Attach and read until `stop()`/`close()`, re-attaching with backoff. Each
-  /// attempt resyncs from a fresh attach checkpoint, never from stale state.
+  /// attempt resyncs from the attach's certified raw history, never from stale
+  /// screen state.
   public func run() async {
     while !stopped {
       do {
@@ -302,7 +412,8 @@ public actor PaneWireClient {
       replyOverflow: terminal.replyOverflowed,
       connectionID: currentConnectionID,
       recovering: recoveryDepth > 0,
-      geometryRevision: geometryRevision
+      geometryRevision: geometryRevision,
+      replayOrdinal: replayOrdinal
     )
   }
 
@@ -405,54 +516,12 @@ public actor PaneWireClient {
     return true
   }
 
-  /// Fetches the authoritative screen state over HTTP for this pane's epoch.
-  public func fetchState(through: UInt64? = nil, kind: String = readyKind) async throws -> RemoteState {
-    guard let attach else { throw PaneWireError.notAttached }
-    let body = try await get(
-      path: "/api/terminals/\(escapedPaneID)/state",
-      query: [
-        URLQueryItem(name: "epoch", value: String(attach.epoch)),
-        URLQueryItem(name: "through", value: through.map(String.init) ?? "latest"),
-        URLQueryItem(name: "kind", value: kind),
-      ],
-      timeout: 10, maxBytes: Self.maxStateBody)
-    return try Self.decodeState(body)
-  }
-
-  /// Fetches one page of the recorded byte stream with its resize markers.
-  /// A 400 means the requested start is below the retention floor, which a live
-  /// checkpoint heals; every other failure stops recovery.
-  public func fetchRecording(
-    from: UInt64, through: UInt64, afterEventCursor: String? = nil
-  ) async throws -> RecordingPage {
-    guard let attach else { throw PaneWireError.notAttached }
-    guard through >= from, through - from <= UInt64(RecordingPage.maxPage) else {
-      throw RecordingError.invalid("recording span is not one bounded page")
-    }
-    var query = [
-      URLQueryItem(name: "from", value: String(from)),
-      URLQueryItem(name: "through", value: String(through)),
-      URLQueryItem(name: "epoch", value: String(attach.epoch)),
-    ]
-    if let afterEventCursor, !afterEventCursor.isEmpty {
-      query.append(URLQueryItem(name: "after_event_cursor", value: afterEventCursor))
-    }
-    let body: Data
-    do {
-      body = try await get(
-        path: "/api/terminals/\(escapedPaneID)/recording", query: query,
-        timeout: 10, maxBytes: RecordingPage.maxBody)
-    } catch PaneWireError.http(400) {
-      throw RecordingError.expired
-    }
-    return try RecordingPage.decode(body, epoch: attach.epoch, from: from, through: through)
-  }
-
   /// One authenticated binary GET. The cookie is origin-bound and only ever
-  /// attached to this client's own origin (§7.4).
+  /// attached to this client's own origin (§7.4). The status and headers stay
+  /// visible so a 409 can carry its certified replay window.
   private func get(
     path: String, query: [URLQueryItem], timeout: TimeInterval, maxBytes: Int
-  ) async throws -> Data {
+  ) async throws -> (Data, HTTPURLResponse) {
     var comps = URLComponents(url: origin, resolvingAgainstBaseURL: false)
     comps?.path = path
     comps?.queryItems = query
@@ -471,11 +540,8 @@ public actor PaneWireClient {
     guard let http = response as? HTTPURLResponse else {
       throw PaneWireError.protocolViolation("reply is not HTTP")
     }
-    guard http.statusCode == 200 else {
-      if http.statusCode == 401 { await auth.invalidate() }
-      throw PaneWireError.http(http.statusCode)
-    }
-    return try await readBoundedHTTPBody(bytes, maxBytes: maxBytes)
+    if http.statusCode == 401 { await auth.invalidate() }
+    return (try await readBoundedHTTPBody(bytes, maxBytes: maxBytes), http)
   }
   /// Message bound applied before protobuf decode: 4 MiB in, +1 out (§6.2).
   static func validateMessage(_ data: Data) throws {
@@ -525,7 +591,6 @@ public actor PaneWireClient {
     var components = URLComponents(url: origin, resolvingAgainstBaseURL: false)
     components?.scheme = origin.scheme?.lowercased() == "https" ? "wss" : "ws"
     components?.path = "/ws/pane/\(escapedPaneID)"
-    components?.query = "state=\(checkpointKind)"
     guard let url = components?.url else { throw PaneWireError.badOrigin }
     return url
   }
@@ -580,17 +645,13 @@ public actor PaneWireClient {
     guard case .attach(let wire) = first.payload else {
       throw PaneWireError.protocolViolation("first frame is not attach")
     }
-    let cold = attach == nil
     let plan = try await applyAttach(wire, connection: connection)
     guard isCurrent(connection) else { throw PaneWireError.staleConnection }
-    if plan.healFromLive {
-      try await healFromLiveState(connection: connection)
-    }
-    if frontier < plan.head {
+    if plan.needsReplay {
       try await recover(
-        from: frontier, through: plan.head,
-        historical: observer != nil || cold,
-        afterEventCursor: plan.checkpoint?.eventCursor, connection: connection)
+        from: plan.replayFrom, through: plan.replayThrough,
+        fence: plan.replayFence, targetOrdinal: plan.replayTargetOrdinal,
+        latest: false, historical: true, connection: connection)
     }
     guard isCurrent(connection) else { throw PaneWireError.staleConnection }
     _ = terminal.takePtyReplies()
@@ -621,7 +682,7 @@ public actor PaneWireClient {
         title = push.title
       case .geometry(let change):
         try await adoptGeometry(change, connection: connection)
-      case .attach, .bridgeState, .settlement, .notification:
+      case .attach, .bridgeState, .settlement, .notification, .refreshResult:
         continue
       }
     }
@@ -685,7 +746,10 @@ public actor PaneWireClient {
     guard isCurrent(connection) else { throw PaneWireError.staleConnection }
   }
 
-  /// Stages checkpoint state before notifying the view or committing its frontier.
+  /// Stages the certified raw-history start before notifying the view or
+  /// committing a new frontier. A cold attach, a new epoch, or a frontier that
+  /// fell below the floor starts a fresh parser at the floor geometry; every
+  /// other attach keeps the display and replays only the delta.
   @discardableResult
   func applyAttach(
     _ wire: Phi_Websocket_Terminal_V1_TerminalAttach, connection: UUID? = nil
@@ -693,50 +757,15 @@ public actor PaneWireClient {
     let token = connection ?? currentConnectionID ?? UUID()
     guard isCurrent(token) else { throw PaneWireError.staleConnection }
     let plan = try AttachPlan(
-      wire: wire, currentEpoch: attach?.epoch, checkpointKind: checkpointKind)
-    var replacement: TerminalSession?
-    if checkpointKind == Self.ansiKind {
-      guard let checkpoint = plan.checkpoint,
-            checkpoint.cols >= 2, checkpoint.rows >= 1 else {
-        throw PaneWireError.protocolViolation("unsupported ANSI checkpoint geometry")
-      }
-      guard let restored = TerminalSession(cols: checkpoint.cols, rows: checkpoint.rows) else {
-        throw PaneWireError.protocolViolation("could not create an ANSI checkpoint terminal")
-      }
-      restored.feed([UInt8](plan.restoreBytes), source: .boundary)
-      _ = restored.takePtyReplies()
-      replacement = restored
-      do {
-        try await emit(.reset(
-          connection: token, epoch: plan.epoch, frontier: plan.restoredFrontier,
-          cols: checkpoint.cols, rows: checkpoint.rows, bytes: plan.restoreBytes),
-          connection: token)
-      } catch {
-        restored.free()
-        throw error
-      }
-      guard isCurrent(token) else {
-        restored.free()
-        throw PaneWireError.staleConnection
-      }
-    } else if !plan.restoreBytes.isEmpty {
-      guard let restored = TerminalSession(restoring: [UInt8](plan.restoreBytes)) else {
-        throw PaneWireError.protocolViolation("ghostty-ready-v1 restore failed")
-      }
-      replacement = restored
-    }
-    if plan.replacesEpoch, replacement == nil {
-      guard let fresh = TerminalSession(cols: cols, rows: rows) else {
-        throw PaneWireError.protocolViolation("could not start a terminal for the new epoch")
-      }
-      replacement = fresh
-    }
-    if let replacement {
-      terminal.free()
-      terminal = replacement
+      wire: wire, currentEpoch: attach?.epoch, currentFrontier: frontier,
+      currentOrdinal: replayOrdinal)
+    if plan.needsReset {
+      try await resetTerminal(
+        epoch: plan.epoch, frontier: plan.resetPosition,
+        cols: plan.resetCols, rows: plan.resetRows,
+        ordinal: plan.resetOrdinal, connection: token)
     }
     if plan.replacesEpoch {
-      frontier = 0
       gaps.removeAll()
       exitCode = nil
       dropNotices = 0
@@ -744,90 +773,193 @@ public actor PaneWireClient {
       titleRevision = 0
     }
     attach = Attach(
-      epoch: plan.epoch,
-      oldest: plan.oldest,
-      head: plan.head,
-      checkpoint: plan.checkpoint,
-      replayFrom: plan.replayFrom)
-    frontier = plan.restoredFrontier
+      epoch: plan.epoch, oldest: plan.oldest, head: plan.head,
+      floorCols: plan.floorCols, floorRows: plan.floorRows,
+      headCols: plan.headCols, headRows: plan.headRows,
+      eventCursor: plan.eventCursor, floorEventCursor: plan.floorEventCursor,
+      historyIncomplete: plan.historyIncomplete, ephemeral: plan.ephemeral)
     sentCols = 0
     sentRows = 0
     backoff = Self.initialBackoff
     return plan
   }
 
-  /// Fetches the recorded span in bounded pages and applies each page with its
-  /// resize markers in place.
-  ///
-  /// An evicted prefix heals from the authoritative live screen instead of
-  /// skipping bytes (`internal/phic/tui_pane.go:751–800`). The Go loop's
-  /// empty-delta skip is deliberately not copied: a page that reports no
-  /// progress stops the stream rather than silently dropping the span.
+  /// Installs a fresh parser at one certified position and clears the visible
+  /// view only after the reset observer accepts it. Empty bytes are deliberate:
+  /// the history that follows arrives as ordered `.bytes` and `.resize` events.
+  private func resetTerminal(
+    epoch: UInt64, frontier position: UInt64, cols: UInt16, rows: UInt16,
+    ordinal: UInt64, connection: UUID
+  ) async throws {
+    guard cols >= 1, rows >= 1,
+          observer == nil || (cols >= 2 && rows >= 1),
+          let fresh = TerminalSession(cols: cols, rows: rows) else {
+      throw PaneWireError.protocolViolation("could not create a terminal at the certified floor")
+    }
+    do {
+      try await emit(.reset(
+        connection: connection, epoch: epoch, frontier: position,
+        cols: cols, rows: rows, bytes: Data()), connection: connection)
+    } catch {
+      fresh.free()
+      throw error
+    }
+    guard isCurrent(connection) else {
+      fresh.free()
+      throw PaneWireError.staleConnection
+    }
+    terminal.free()
+    terminal = fresh
+    _ = terminal.takePtyReplies()
+    frontier = position
+    replayOrdinal = ordinal
+  }
+
+  /// Fetches one bounded `/replay` page. `latest` captures the server's current
+  /// head as a finite fence for gap healing; `fence` keeps a cold bootstrap on
+  /// the attach's certified head while pages stream in.
+  private func fetchReplay(
+    from: UInt64, through: UInt64, fence: ReplayPosition?, latest: Bool,
+    after: ReplayPosition
+  ) async throws -> ReplayPage {
+    guard let attach else { throw PaneWireError.notAttached }
+    guard after.epoch == attach.epoch, after.seq == from else {
+      throw PaneWireError.protocolViolation("replay cursor does not certify its start")
+    }
+    if !latest {
+      guard let fence, fence.epoch == attach.epoch, fence.seq == through,
+            fence.ordinal >= after.ordinal else {
+        throw PaneWireError.protocolViolation("replay fence does not certify its end")
+      }
+    }
+    var query = [
+      URLQueryItem(name: "epoch", value: String(attach.epoch)),
+      URLQueryItem(name: "from", value: String(from)),
+      URLQueryItem(name: "after_event_cursor", value: after.description),
+    ]
+    if latest {
+      query.append(URLQueryItem(name: "through", value: "latest"))
+    } else {
+      query.append(URLQueryItem(name: "through", value: String(through)))
+      query.append(URLQueryItem(name: "through_event_cursor", value: fence!.description))
+    }
+    let (body, response) = try await get(
+      path: "/api/terminals/\(escapedPaneID)/replay", query: query,
+      timeout: 10, maxBytes: ReplayPage.maxBodyBytes)
+    if response.statusCode == 409,
+       let window = ReplayWindow.decode(
+        response.value(forHTTPHeaderField: "X-Phi-Replay-Window"), epoch: attach.epoch) {
+      throw ReplayExpired(window: window)
+    }
+    guard response.statusCode == 200 else { throw PaneWireError.http(response.statusCode) }
+    return try ReplayPage.decode(
+      body, epoch: attach.epoch, from: from,
+      through: latest ? nil : through,
+      fence: latest ? nil : fence!.description, after: after)
+  }
+
+  /// Adopts the floor a 409 certified, dropping the lost prefix instead of
+  /// inventing bytes (`internal/phic/tui_refresh.go:107–126`).
+  private func adopt(window: ReplayWindow, connection: UUID) async throws {
+    guard var current = attach, window.epoch == current.epoch else {
+      throw PaneWireError.protocolViolation("replay window belongs to another epoch")
+    }
+    try await resetTerminal(
+      epoch: window.epoch, frontier: window.oldest,
+      cols: window.floorCols, rows: window.floorRows,
+      ordinal: window.floorEventCursor.ordinal, connection: connection)
+    current.oldest = window.oldest
+    current.head = max(current.head, window.head)
+    current.floorCols = window.floorCols
+    current.floorRows = window.floorRows
+    current.headCols = window.headCols
+    current.headRows = window.headRows
+    current.eventCursor = window.eventCursor
+    current.floorEventCursor = window.floorEventCursor
+    attach = current
+  }
+
+  /// Streams bounded replay pages from `from` to `through`. A page that reports
+  /// no progress stops recovery; an evicted floor resumes at the certified
+  /// window instead of guessing the lost prefix.
   func recover(
-    from: UInt64, through: UInt64, historical: Bool, afterEventCursor: String?,
-    connection: UUID
+    from: UInt64, through: UInt64, fence: ReplayPosition? = nil,
+    targetOrdinal: UInt64? = nil, latest: Bool, historical: Bool, connection: UUID
   ) async throws {
     recoveryDepth += 1
     resizeGeneration &+= 1
     sentCols = 0
     sentRows = 0
     defer { recoveryDepth -= 1 }
+    guard let current = attach else { throw PaneWireError.notAttached }
     if observer != nil {
       // Reassert geometry before suspended recovery can race a local resize.
       try await emit(.resize(
-        connection: connection, epoch: attach?.epoch ?? 0, position: frontier,
-        cols: UInt16(clamping: terminal.columnCount()), rows: UInt16(clamping: terminal.rowCount())),
-        connection: connection)
+        connection: connection, epoch: current.epoch, position: frontier,
+        cols: UInt16(clamping: terminal.columnCount()),
+        rows: UInt16(clamping: terminal.rowCount())), connection: connection)
     }
     let source: FeedSource = observer != nil && historical
       ? .boundary : (historical ? .replay : .live)
     var at = from
-    var cursor = afterEventCursor
-    var heals = 0
-    while at < through {
+    var end = through
+    var fence = fence
+    var targetOrdinal = targetOrdinal
+    var resets = 0
+    while at < end || (targetOrdinal.map { replayOrdinal < $0 } ?? false) {
       guard isCurrent(connection) else { throw PaneWireError.staleConnection }
-      let remaining = through - at
-      let end = remaining > UInt64(RecordingPage.maxPage)
-        ? at + UInt64(RecordingPage.maxPage) : through
-      let page: RecordingPage
+      let after = ReplayPosition(epoch: current.epoch, seq: at, ordinal: replayOrdinal)
+      let page: ReplayPage
       do {
-        page = try await fetchRecording(from: at, through: end, afterEventCursor: cursor)
+        page = try await fetchReplay(
+          from: at, through: end, fence: fence, latest: latest, after: after)
         guard isCurrent(connection) else { throw PaneWireError.staleConnection }
-      } catch RecordingError.expired {
-        heals += 1
-        guard heals <= 2 else {
+      } catch let expired as ReplayExpired {
+        resets += 1
+        guard resets <= (latest ? 2 : 1),
+              expired.window.epoch == current.epoch,
+              expired.window.advances(from: at, ordinal: replayOrdinal) else {
           throw PaneWireError.protocolViolation("recovery kept losing its prefix")
         }
-        try await healFromLiveState(connection: connection)
-        at = frontier
-        cursor = nil
+        try await adopt(window: expired.window, connection: connection)
+        at = expired.window.oldest
+        if !latest {
+          end = expired.window.head
+          fence = expired.window.eventCursor
+          targetOrdinal = expired.window.eventCursor.ordinal
+        }
         continue
       }
-      guard page.end > at else {
-        throw PaneWireError.protocolViolation("recording page made no progress")
+      guard page.end > at || page.eventCursor.ordinal > replayOrdinal else {
+        throw PaneWireError.protocolViolation("replay page made no progress")
       }
       try await apply(page, source: source, connection: connection)
       at = page.end
-      cursor = page.eventCursor
+      if let target = targetOrdinal, page.eventCursor.ordinal >= target {
+        targetOrdinal = nil
+      }
     }
   }
 
-  func applyRecordedPage(
-    _ page: RecordingPage, source: FeedSource, connection: UUID? = nil
+  func applyReplayPage(
+    _ page: ReplayPage, source: FeedSource, connection: UUID? = nil
   ) async throws {
     let token = connection ?? currentConnectionID ?? UUID()
     try await apply(page, source: source, connection: token)
   }
 
   private func apply(
-    _ page: RecordingPage, source: FeedSource, connection: UUID
+    _ page: ReplayPage, source: FeedSource, connection: UUID
   ) async throws {
+    guard page.start == frontier else {
+      throw PaneWireError.protocolViolation("replay page starts away from the frontier")
+    }
     let segments = page.segments(from: frontier)
     if observer != nil, segments.contains(where: { segment in
       if case .resize(_, let cols, let rows) = segment { return cols < 2 || rows < 1 }
       return false
     }) {
-      throw PaneWireError.protocolViolation("unsupported recorded geometry")
+      throw PaneWireError.protocolViolation("unsupported replay geometry")
     }
     for segment in segments {
       guard isCurrent(connection) else { throw PaneWireError.staleConnection }
@@ -846,65 +978,8 @@ public actor PaneWireClient {
         frontier = max(frontier, position)
       }
     }
+    replayOrdinal = page.eventCursor.ordinal
     frontier = max(frontier, page.end)
-  }
-
-  /// Adopts the authoritative live screen when the recorded prefix is gone.
-  private func healFromLiveState(connection: UUID) async throws {
-    recoveryDepth += 1
-    resizeGeneration &+= 1
-    sentCols = 0
-    sentRows = 0
-    defer { recoveryDepth -= 1 }
-    guard let current = attach else { throw PaneWireError.notAttached }
-    let remote = try await fetchState(through: nil, kind: checkpointKind)
-    guard isCurrent(connection) else { throw PaneWireError.staleConnection }
-    guard remote.epoch == current.epoch else {
-      throw PaneWireError.protocolViolation("live state belongs to another epoch")
-    }
-    guard let checkpoint = remote.checkpoint, !remote.data.isEmpty else {
-      throw PaneWireError.protocolViolation("live state has no restorable checkpoint")
-    }
-
-    let restored: TerminalSession
-    let restoredFrontier: UInt64
-    if checkpointKind == Self.ansiKind {
-      guard checkpoint.kind == Self.ansiKind, checkpoint.cols >= 2, checkpoint.rows >= 1 else {
-        throw PaneWireError.protocolViolation("unsupported live checkpoint geometry")
-      }
-      guard let fresh = TerminalSession(cols: checkpoint.cols, rows: checkpoint.rows) else {
-        throw PaneWireError.protocolViolation("live ANSI terminal creation failed")
-      }
-      fresh.feed([UInt8](remote.data), source: .boundary)
-      _ = fresh.takePtyReplies()
-      do {
-        try await emit(.reset(
-          connection: connection, epoch: remote.epoch, frontier: checkpoint.through,
-          cols: checkpoint.cols, rows: checkpoint.rows, bytes: remote.data), connection: connection)
-      } catch {
-        fresh.free()
-        throw error
-      }
-      guard isCurrent(connection) else {
-        fresh.free()
-        throw PaneWireError.staleConnection
-      }
-      restored = fresh
-      restoredFrontier = checkpoint.through
-    } else {
-      guard let snapshot = TerminalSession(restoring: [UInt8](remote.data)) else {
-        throw PaneWireError.protocolViolation("live state restore failed")
-      }
-      restored = snapshot
-      restoredFrontier = remote.head
-    }
-    terminal.free()
-    terminal = restored
-    _ = terminal.takePtyReplies()
-    frontier = restoredFrontier
-    var updated = current
-    updated.head = max(current.head, remote.head)
-    attach = updated
   }
 
   /// Applies one live output frame, healing a hole from the recording first.
@@ -923,8 +998,9 @@ public actor PaneWireClient {
       gaps.append(OutputGap(from: frontier, to: output.start))
       if gaps.count > 8 { gaps.removeFirst() }
       try await recover(
-        from: frontier, through: output.start, historical: false,
-        afterEventCursor: nil, connection: token)
+        from: frontier, through: output.start, latest: true,
+        historical: false, connection: token)
+      guard isCurrent(token) else { throw PaneWireError.staleConnection }
     }
     let (end, overflowed) = output.start.addingReportingOverflow(UInt64(output.data.count))
     guard !overflowed else {
@@ -934,9 +1010,12 @@ public actor PaneWireClient {
     guard case .deliver(_, let skip) = Continuity.step(
       start: output.start, length: output.data.count, frontier: frontier) else { return }
     let bytes = Data(output.data.dropFirst(skip))
-    let page = RecordingPage(
-      epoch: attach?.epoch ?? 0, start: frontier, end: end, resizes: [], data: bytes)
-    try await apply(page, source: .live, connection: token)
+    let start = frontier
+    terminal.feed([UInt8](bytes), source: .live)
+    try await emit(.bytes(
+      connection: token, epoch: attach?.epoch ?? 0,
+      start: start, end: end, data: bytes), connection: token)
+    frontier = max(frontier, end)
   }
 
   private func receive(_ task: URLSessionWebSocketTask) async throws -> Phi_Websocket_Terminal_V1_TerminalServerFrame {
@@ -996,60 +1075,6 @@ public actor PaneWireClient {
     frame.payload = .ping(Phi_Websocket_Terminal_V1_TerminalPing())
     return (try? frame.serializedData()) ?? Data()
   }()
-
-  private static func decodeState(_ body: Data) throws -> RemoteState {
-    guard body.count >= 4 else {
-      throw PaneWireError.protocolViolation("state reply shorter than its length prefix")
-    }
-    let headerLength = body.prefix(4).reduce(0) { $0 << 8 | Int($1) }
-    guard headerLength > 0, headerLength <= 4096, body.count >= 4 + headerLength else {
-      throw PaneWireError.protocolViolation("state header length out of range")
-    }
-    let header: StateHeader
-    do {
-      header = try JSONDecoder().decode(StateHeader.self, from: body[4..<(4 + headerLength)])
-    } catch {
-      throw PaneWireError.protocolViolation("state header decode failed: \(error)")
-    }
-    let data = Data(body[(4 + headerLength)...])
-    guard header.oldest <= header.head else {
-      throw PaneWireError.protocolViolation("state frontier inverted")
-    }
-    var checkpoint: Checkpoint?
-    if let ckpt = header.ckpt {
-      let kind = ckpt.kind ?? ""
-      guard ckpt.len == data.count,
-            ckpt.through >= header.oldest, ckpt.through <= header.head,
-            ckpt.cols >= 1, ckpt.rows >= 1,
-            kind.isEmpty || kind == readyKind || kind == ansiKind else {
-        throw PaneWireError.protocolViolation("state checkpoint rejected")
-      }
-      checkpoint = Checkpoint(
-        kind: kind, through: ckpt.through, cols: ckpt.cols, rows: ckpt.rows,
-        eventCursor: ckpt.event_cursor
-      )
-    }
-    return RemoteState(
-      epoch: header.epoch, oldest: header.oldest, head: header.head,
-      checkpoint: checkpoint, data: data, body: body
-    )
-  }
-
-  private struct StateHeader: Decodable {
-    var epoch: UInt64
-    var oldest: UInt64
-    var head: UInt64
-    var ckpt: StateCheckpoint?
-
-    struct StateCheckpoint: Decodable {
-      var kind: String?
-      var through: UInt64
-      var cols: UInt16
-      var rows: UInt16
-      var len: Int
-      var event_cursor: String?
-    }
-  }
 }
 
 public enum PaneWireError: Error, Equatable {

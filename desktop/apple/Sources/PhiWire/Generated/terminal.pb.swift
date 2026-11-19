@@ -25,6 +25,50 @@ fileprivate nonisolated struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobu
   typealias Version = _2
 }
 
+/// TerminalRefreshOutcome is the repaint receipt vocabulary. UNSPECIFIED is
+/// never sent; a client treats it as UNKNOWN.
+public nonisolated enum Phi_Websocket_Terminal_V1_TerminalRefreshOutcome: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+  case dispatched // = 1
+  case notSent // = 2
+  case unknown // = 3
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .dispatched
+    case 2: self = .notSent
+    case 3: self = .unknown
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .dispatched: return 1
+    case .notSent: return 2
+    case .unknown: return 3
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Phi_Websocket_Terminal_V1_TerminalRefreshOutcome] = [
+    .unspecified,
+    .dispatched,
+    .notSent,
+    .unknown,
+  ]
+
+}
+
 public nonisolated struct Phi_Websocket_Terminal_V1_TerminalClientFrame: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -91,12 +135,24 @@ public nonisolated struct Phi_Websocket_Terminal_V1_TerminalResize: Sendable {
   /// Clears the value of `rows`. Subsequent reads from it will return its default value.
   public mutating func clearRows() {self._rows = nil}
 
+  /// Correlates an attach-time Pi repaint with its receipt. Absent or empty
+  /// is an ordinary resize; a repaint request never travels as PTY input.
+  public var refreshRequestID: String {
+    get {_refreshRequestID ?? String()}
+    set {_refreshRequestID = newValue}
+  }
+  /// Returns true if `refreshRequestID` has been explicitly set.
+  public var hasRefreshRequestID: Bool {self._refreshRequestID != nil}
+  /// Clears the value of `refreshRequestID`. Subsequent reads from it will return its default value.
+  public mutating func clearRefreshRequestID() {self._refreshRequestID = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _cols: UInt32? = nil
   fileprivate var _rows: UInt32? = nil
+  fileprivate var _refreshRequestID: String? = nil
 }
 
 public nonisolated struct Phi_Websocket_Terminal_V1_TerminalPing: Sendable {
@@ -196,6 +252,14 @@ public nonisolated struct Phi_Websocket_Terminal_V1_TerminalServerFrame: Sendabl
     set {payload = .geometry(newValue)}
   }
 
+  public var refreshResult: Phi_Websocket_Terminal_V1_TerminalRefreshResult {
+    get {
+      if case .refreshResult(let v)? = payload {return v}
+      return Phi_Websocket_Terminal_V1_TerminalRefreshResult()
+    }
+    set {payload = .refreshResult(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Payload: Equatable, Sendable {
@@ -209,121 +273,171 @@ public nonisolated struct Phi_Websocket_Terminal_V1_TerminalServerFrame: Sendabl
     case settlement(Phi_Websocket_Terminal_V1_TerminalSettlement)
     case notification(Phi_Websocket_Events_V1_Notification)
     case geometry(Phi_Websocket_Terminal_V1_TerminalGeometry)
+    case refreshResult(Phi_Websocket_Terminal_V1_TerminalRefreshResult)
 
   }
 
   public init() {}
 }
 
-public nonisolated struct Phi_Websocket_Terminal_V1_TerminalAttach: Sendable {
+public nonisolated struct Phi_Websocket_Terminal_V1_TerminalAttach: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
   public var epoch: UInt64 {
-    get {_epoch ?? 0}
-    set {_epoch = newValue}
+    get {_storage._epoch ?? 0}
+    set {_uniqueStorage()._epoch = newValue}
   }
   /// Returns true if `epoch` has been explicitly set.
-  public var hasEpoch: Bool {self._epoch != nil}
+  public var hasEpoch: Bool {_storage._epoch != nil}
   /// Clears the value of `epoch`. Subsequent reads from it will return its default value.
-  public mutating func clearEpoch() {self._epoch = nil}
+  public mutating func clearEpoch() {_uniqueStorage()._epoch = nil}
 
   public var oldest: UInt64 {
-    get {_oldest ?? 0}
-    set {_oldest = newValue}
+    get {_storage._oldest ?? 0}
+    set {_uniqueStorage()._oldest = newValue}
   }
   /// Returns true if `oldest` has been explicitly set.
-  public var hasOldest: Bool {self._oldest != nil}
+  public var hasOldest: Bool {_storage._oldest != nil}
   /// Clears the value of `oldest`. Subsequent reads from it will return its default value.
-  public mutating func clearOldest() {self._oldest = nil}
+  public mutating func clearOldest() {_uniqueStorage()._oldest = nil}
 
   public var head: UInt64 {
-    get {_head ?? 0}
-    set {_head = newValue}
+    get {_storage._head ?? 0}
+    set {_uniqueStorage()._head = newValue}
   }
   /// Returns true if `head` has been explicitly set.
-  public var hasHead: Bool {self._head != nil}
+  public var hasHead: Bool {_storage._head != nil}
   /// Clears the value of `head`. Subsequent reads from it will return its default value.
-  public mutating func clearHead() {self._head = nil}
+  public mutating func clearHead() {_uniqueStorage()._head = nil}
 
   public var checkpoint: Phi_Websocket_Terminal_V1_TerminalCheckpoint {
-    get {_checkpoint ?? Phi_Websocket_Terminal_V1_TerminalCheckpoint()}
-    set {_checkpoint = newValue}
+    get {_storage._checkpoint ?? Phi_Websocket_Terminal_V1_TerminalCheckpoint()}
+    set {_uniqueStorage()._checkpoint = newValue}
   }
   /// Returns true if `checkpoint` has been explicitly set.
-  public var hasCheckpoint: Bool {self._checkpoint != nil}
+  public var hasCheckpoint: Bool {_storage._checkpoint != nil}
   /// Clears the value of `checkpoint`. Subsequent reads from it will return its default value.
-  public mutating func clearCheckpoint() {self._checkpoint = nil}
+  public mutating func clearCheckpoint() {_uniqueStorage()._checkpoint = nil}
 
   public var replayFrom: UInt64 {
-    get {_replayFrom ?? 0}
-    set {_replayFrom = newValue}
+    get {_storage._replayFrom ?? 0}
+    set {_uniqueStorage()._replayFrom = newValue}
   }
   /// Returns true if `replayFrom` has been explicitly set.
-  public var hasReplayFrom: Bool {self._replayFrom != nil}
+  public var hasReplayFrom: Bool {_storage._replayFrom != nil}
   /// Clears the value of `replayFrom`. Subsequent reads from it will return its default value.
-  public mutating func clearReplayFrom() {self._replayFrom = nil}
+  public mutating func clearReplayFrom() {_uniqueStorage()._replayFrom = nil}
 
   public var initialCols: UInt32 {
-    get {_initialCols ?? 0}
-    set {_initialCols = newValue}
+    get {_storage._initialCols ?? 0}
+    set {_uniqueStorage()._initialCols = newValue}
   }
   /// Returns true if `initialCols` has been explicitly set.
-  public var hasInitialCols: Bool {self._initialCols != nil}
+  public var hasInitialCols: Bool {_storage._initialCols != nil}
   /// Clears the value of `initialCols`. Subsequent reads from it will return its default value.
-  public mutating func clearInitialCols() {self._initialCols = nil}
+  public mutating func clearInitialCols() {_uniqueStorage()._initialCols = nil}
 
   public var initialRows: UInt32 {
-    get {_initialRows ?? 0}
-    set {_initialRows = newValue}
+    get {_storage._initialRows ?? 0}
+    set {_uniqueStorage()._initialRows = newValue}
   }
   /// Returns true if `initialRows` has been explicitly set.
-  public var hasInitialRows: Bool {self._initialRows != nil}
+  public var hasInitialRows: Bool {_storage._initialRows != nil}
   /// Clears the value of `initialRows`. Subsequent reads from it will return its default value.
-  public mutating func clearInitialRows() {self._initialRows = nil}
+  public mutating func clearInitialRows() {_uniqueStorage()._initialRows = nil}
 
   public var eventCursor: String {
-    get {_eventCursor ?? String()}
-    set {_eventCursor = newValue}
+    get {_storage._eventCursor ?? String()}
+    set {_uniqueStorage()._eventCursor = newValue}
   }
   /// Returns true if `eventCursor` has been explicitly set.
-  public var hasEventCursor: Bool {self._eventCursor != nil}
+  public var hasEventCursor: Bool {_storage._eventCursor != nil}
   /// Clears the value of `eventCursor`. Subsequent reads from it will return its default value.
-  public mutating func clearEventCursor() {self._eventCursor = nil}
+  public mutating func clearEventCursor() {_uniqueStorage()._eventCursor = nil}
 
   public var historyIncomplete: Bool {
-    get {_historyIncomplete ?? false}
-    set {_historyIncomplete = newValue}
+    get {_storage._historyIncomplete ?? false}
+    set {_uniqueStorage()._historyIncomplete = newValue}
   }
   /// Returns true if `historyIncomplete` has been explicitly set.
-  public var hasHistoryIncomplete: Bool {self._historyIncomplete != nil}
+  public var hasHistoryIncomplete: Bool {_storage._historyIncomplete != nil}
   /// Clears the value of `historyIncomplete`. Subsequent reads from it will return its default value.
-  public mutating func clearHistoryIncomplete() {self._historyIncomplete = nil}
+  public mutating func clearHistoryIncomplete() {_uniqueStorage()._historyIncomplete = nil}
 
   public var ephemeral: Bool {
-    get {_ephemeral ?? false}
-    set {_ephemeral = newValue}
+    get {_storage._ephemeral ?? false}
+    set {_uniqueStorage()._ephemeral = newValue}
   }
   /// Returns true if `ephemeral` has been explicitly set.
-  public var hasEphemeral: Bool {self._ephemeral != nil}
+  public var hasEphemeral: Bool {_storage._ephemeral != nil}
   /// Clears the value of `ephemeral`. Subsequent reads from it will return its default value.
-  public mutating func clearEphemeral() {self._ephemeral = nil}
+  public mutating func clearEphemeral() {_uniqueStorage()._ephemeral = nil}
+
+  /// Certified RAM-window floor. Byte positions below floor are gone and
+  /// a replay from there is refused. The geometry fields are the grid the
+  /// server had in effect at the floor and at the head.
+  public var floorEventCursor: String {
+    get {_storage._floorEventCursor ?? String()}
+    set {_uniqueStorage()._floorEventCursor = newValue}
+  }
+  /// Returns true if `floorEventCursor` has been explicitly set.
+  public var hasFloorEventCursor: Bool {_storage._floorEventCursor != nil}
+  /// Clears the value of `floorEventCursor`. Subsequent reads from it will return its default value.
+  public mutating func clearFloorEventCursor() {_uniqueStorage()._floorEventCursor = nil}
+
+  public var floorCols: UInt32 {
+    get {_storage._floorCols ?? 0}
+    set {_uniqueStorage()._floorCols = newValue}
+  }
+  /// Returns true if `floorCols` has been explicitly set.
+  public var hasFloorCols: Bool {_storage._floorCols != nil}
+  /// Clears the value of `floorCols`. Subsequent reads from it will return its default value.
+  public mutating func clearFloorCols() {_uniqueStorage()._floorCols = nil}
+
+  public var floorRows: UInt32 {
+    get {_storage._floorRows ?? 0}
+    set {_uniqueStorage()._floorRows = newValue}
+  }
+  /// Returns true if `floorRows` has been explicitly set.
+  public var hasFloorRows: Bool {_storage._floorRows != nil}
+  /// Clears the value of `floorRows`. Subsequent reads from it will return its default value.
+  public mutating func clearFloorRows() {_uniqueStorage()._floorRows = nil}
+
+  public var headCols: UInt32 {
+    get {_storage._headCols ?? 0}
+    set {_uniqueStorage()._headCols = newValue}
+  }
+  /// Returns true if `headCols` has been explicitly set.
+  public var hasHeadCols: Bool {_storage._headCols != nil}
+  /// Clears the value of `headCols`. Subsequent reads from it will return its default value.
+  public mutating func clearHeadCols() {_uniqueStorage()._headCols = nil}
+
+  public var headRows: UInt32 {
+    get {_storage._headRows ?? 0}
+    set {_uniqueStorage()._headRows = newValue}
+  }
+  /// Returns true if `headRows` has been explicitly set.
+  public var hasHeadRows: Bool {_storage._headRows != nil}
+  /// Clears the value of `headRows`. Subsequent reads from it will return its default value.
+  public mutating func clearHeadRows() {_uniqueStorage()._headRows = nil}
+
+  /// True when the attached Pi can redraw its own live screen on request.
+  public var terminalRefreshAvailable: Bool {
+    get {_storage._terminalRefreshAvailable ?? false}
+    set {_uniqueStorage()._terminalRefreshAvailable = newValue}
+  }
+  /// Returns true if `terminalRefreshAvailable` has been explicitly set.
+  public var hasTerminalRefreshAvailable: Bool {_storage._terminalRefreshAvailable != nil}
+  /// Clears the value of `terminalRefreshAvailable`. Subsequent reads from it will return its default value.
+  public mutating func clearTerminalRefreshAvailable() {_uniqueStorage()._terminalRefreshAvailable = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
-  fileprivate var _epoch: UInt64? = nil
-  fileprivate var _oldest: UInt64? = nil
-  fileprivate var _head: UInt64? = nil
-  fileprivate var _checkpoint: Phi_Websocket_Terminal_V1_TerminalCheckpoint? = nil
-  fileprivate var _replayFrom: UInt64? = nil
-  fileprivate var _initialCols: UInt32? = nil
-  fileprivate var _initialRows: UInt32? = nil
-  fileprivate var _eventCursor: String? = nil
-  fileprivate var _historyIncomplete: Bool? = nil
-  fileprivate var _ephemeral: Bool? = nil
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 public nonisolated struct Phi_Websocket_Terminal_V1_TerminalCheckpoint: Sendable {
@@ -474,6 +588,49 @@ public nonisolated struct Phi_Websocket_Terminal_V1_TerminalPong: Sendable {
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
+}
+
+/// TerminalRefreshResult is one repaint receipt, delivered only to the
+/// socket that asked. The repainting terminal's PTY bytes stay pane-wide.
+public nonisolated struct Phi_Websocket_Terminal_V1_TerminalRefreshResult: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var requestID: String {
+    get {_requestID ?? String()}
+    set {_requestID = newValue}
+  }
+  /// Returns true if `requestID` has been explicitly set.
+  public var hasRequestID: Bool {self._requestID != nil}
+  /// Clears the value of `requestID`. Subsequent reads from it will return its default value.
+  public mutating func clearRequestID() {self._requestID = nil}
+
+  public var outcome: Phi_Websocket_Terminal_V1_TerminalRefreshOutcome {
+    get {_outcome ?? .unspecified}
+    set {_outcome = newValue}
+  }
+  /// Returns true if `outcome` has been explicitly set.
+  public var hasOutcome: Bool {self._outcome != nil}
+  /// Clears the value of `outcome`. Subsequent reads from it will return its default value.
+  public mutating func clearOutcome() {self._outcome = nil}
+
+  public var reason: String {
+    get {_reason ?? String()}
+    set {_reason = newValue}
+  }
+  /// Returns true if `reason` has been explicitly set.
+  public var hasReason: Bool {self._reason != nil}
+  /// Clears the value of `reason`. Subsequent reads from it will return its default value.
+  public mutating func clearReason() {self._reason = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _requestID: String? = nil
+  fileprivate var _outcome: Phi_Websocket_Terminal_V1_TerminalRefreshOutcome? = nil
+  fileprivate var _reason: String? = nil
 }
 
 public nonisolated struct Phi_Websocket_Terminal_V1_TerminalExit: Sendable {
@@ -882,6 +1039,10 @@ public nonisolated struct Phi_Websocket_Terminal_V1_TerminalSettlement: Sendable
 
 fileprivate nonisolated let _protobuf_package = "phi.websocket.terminal.v1"
 
+nonisolated extension Phi_Websocket_Terminal_V1_TerminalRefreshOutcome: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0TERMINAL_REFRESH_OUTCOME_UNSPECIFIED\0\u{1}TERMINAL_REFRESH_OUTCOME_DISPATCHED\0\u{1}TERMINAL_REFRESH_OUTCOME_NOT_SENT\0\u{1}TERMINAL_REFRESH_OUTCOME_UNKNOWN\0")
+}
+
 nonisolated extension Phi_Websocket_Terminal_V1_TerminalClientFrame: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TerminalClientFrame"
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}input\0\u{1}resize\0\u{1}ping\0")
@@ -963,7 +1124,7 @@ nonisolated extension Phi_Websocket_Terminal_V1_TerminalClientFrame: SwiftProtob
 
 nonisolated extension Phi_Websocket_Terminal_V1_TerminalResize: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TerminalResize"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}cols\0\u{1}rows\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}cols\0\u{1}rows\0\u{3}refresh_request_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -973,6 +1134,7 @@ nonisolated extension Phi_Websocket_Terminal_V1_TerminalResize: SwiftProtobuf.Me
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularUInt32Field(value: &self._cols) }()
       case 2: try { try decoder.decodeSingularUInt32Field(value: &self._rows) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._refreshRequestID) }()
       default: break
       }
     }
@@ -989,12 +1151,16 @@ nonisolated extension Phi_Websocket_Terminal_V1_TerminalResize: SwiftProtobuf.Me
     try { if let v = self._rows {
       try visitor.visitSingularUInt32Field(value: v, fieldNumber: 2)
     } }()
+    try { if let v = self._refreshRequestID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Phi_Websocket_Terminal_V1_TerminalResize, rhs: Phi_Websocket_Terminal_V1_TerminalResize) -> Bool {
     if lhs._cols != rhs._cols {return false}
     if lhs._rows != rhs._rows {return false}
+    if lhs._refreshRequestID != rhs._refreshRequestID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1021,7 +1187,7 @@ nonisolated extension Phi_Websocket_Terminal_V1_TerminalPing: SwiftProtobuf.Mess
 
 nonisolated extension Phi_Websocket_Terminal_V1_TerminalServerFrame: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TerminalServerFrame"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\u{10}attach\0\u{1}output\0\u{1}pong\0\u{1}exit\0\u{3}drop_notice\0\u{1}title\0\u{3}bridge_state\0\u{1}settlement\0\u{1}notification\0\u{1}geometry\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\u{10}attach\0\u{1}output\0\u{1}pong\0\u{1}exit\0\u{3}drop_notice\0\u{1}title\0\u{3}bridge_state\0\u{1}settlement\0\u{1}notification\0\u{1}geometry\0\u{3}refresh_result\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1159,6 +1325,19 @@ nonisolated extension Phi_Websocket_Terminal_V1_TerminalServerFrame: SwiftProtob
           self.payload = .geometry(v)
         }
       }()
+      case 26: try {
+        var v: Phi_Websocket_Terminal_V1_TerminalRefreshResult?
+        var hadOneofValue = false
+        if let current = self.payload {
+          hadOneofValue = true
+          if case .refreshResult(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.payload = .refreshResult(v)
+        }
+      }()
       default: break
       }
     }
@@ -1210,6 +1389,10 @@ nonisolated extension Phi_Websocket_Terminal_V1_TerminalServerFrame: SwiftProtob
       guard case .geometry(let v)? = self.payload else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 25)
     }()
+    case .refreshResult?: try {
+      guard case .refreshResult(let v)? = self.payload else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 26)
+    }()
     case nil: break
     }
     try unknownFields.traverse(visitor: &visitor)
@@ -1224,78 +1407,174 @@ nonisolated extension Phi_Websocket_Terminal_V1_TerminalServerFrame: SwiftProtob
 
 nonisolated extension Phi_Websocket_Terminal_V1_TerminalAttach: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TerminalAttach"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}epoch\0\u{1}oldest\0\u{1}head\0\u{1}checkpoint\0\u{3}replay_from\0\u{3}initial_cols\0\u{3}initial_rows\0\u{3}event_cursor\0\u{3}history_incomplete\0\u{1}ephemeral\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}epoch\0\u{1}oldest\0\u{1}head\0\u{1}checkpoint\0\u{3}replay_from\0\u{3}initial_cols\0\u{3}initial_rows\0\u{3}event_cursor\0\u{3}history_incomplete\0\u{1}ephemeral\0\u{3}floor_event_cursor\0\u{3}floor_cols\0\u{3}floor_rows\0\u{3}head_cols\0\u{3}head_rows\0\u{3}terminal_refresh_available\0")
+
+  fileprivate class _StorageClass {
+    var _epoch: UInt64? = nil
+    var _oldest: UInt64? = nil
+    var _head: UInt64? = nil
+    var _checkpoint: Phi_Websocket_Terminal_V1_TerminalCheckpoint? = nil
+    var _replayFrom: UInt64? = nil
+    var _initialCols: UInt32? = nil
+    var _initialRows: UInt32? = nil
+    var _eventCursor: String? = nil
+    var _historyIncomplete: Bool? = nil
+    var _ephemeral: Bool? = nil
+    var _floorEventCursor: String? = nil
+    var _floorCols: UInt32? = nil
+    var _floorRows: UInt32? = nil
+    var _headCols: UInt32? = nil
+    var _headRows: UInt32? = nil
+    var _terminalRefreshAvailable: Bool? = nil
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _epoch = source._epoch
+      _oldest = source._oldest
+      _head = source._head
+      _checkpoint = source._checkpoint
+      _replayFrom = source._replayFrom
+      _initialCols = source._initialCols
+      _initialRows = source._initialRows
+      _eventCursor = source._eventCursor
+      _historyIncomplete = source._historyIncomplete
+      _ephemeral = source._ephemeral
+      _floorEventCursor = source._floorEventCursor
+      _floorCols = source._floorCols
+      _floorRows = source._floorRows
+      _headCols = source._headCols
+      _headRows = source._headRows
+      _terminalRefreshAvailable = source._terminalRefreshAvailable
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularUInt64Field(value: &self._epoch) }()
-      case 2: try { try decoder.decodeSingularUInt64Field(value: &self._oldest) }()
-      case 3: try { try decoder.decodeSingularUInt64Field(value: &self._head) }()
-      case 4: try { try decoder.decodeSingularMessageField(value: &self._checkpoint) }()
-      case 5: try { try decoder.decodeSingularUInt64Field(value: &self._replayFrom) }()
-      case 6: try { try decoder.decodeSingularUInt32Field(value: &self._initialCols) }()
-      case 7: try { try decoder.decodeSingularUInt32Field(value: &self._initialRows) }()
-      case 8: try { try decoder.decodeSingularStringField(value: &self._eventCursor) }()
-      case 9: try { try decoder.decodeSingularBoolField(value: &self._historyIncomplete) }()
-      case 10: try { try decoder.decodeSingularBoolField(value: &self._ephemeral) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularUInt64Field(value: &_storage._epoch) }()
+        case 2: try { try decoder.decodeSingularUInt64Field(value: &_storage._oldest) }()
+        case 3: try { try decoder.decodeSingularUInt64Field(value: &_storage._head) }()
+        case 4: try { try decoder.decodeSingularMessageField(value: &_storage._checkpoint) }()
+        case 5: try { try decoder.decodeSingularUInt64Field(value: &_storage._replayFrom) }()
+        case 6: try { try decoder.decodeSingularUInt32Field(value: &_storage._initialCols) }()
+        case 7: try { try decoder.decodeSingularUInt32Field(value: &_storage._initialRows) }()
+        case 8: try { try decoder.decodeSingularStringField(value: &_storage._eventCursor) }()
+        case 9: try { try decoder.decodeSingularBoolField(value: &_storage._historyIncomplete) }()
+        case 10: try { try decoder.decodeSingularBoolField(value: &_storage._ephemeral) }()
+        case 11: try { try decoder.decodeSingularStringField(value: &_storage._floorEventCursor) }()
+        case 12: try { try decoder.decodeSingularUInt32Field(value: &_storage._floorCols) }()
+        case 13: try { try decoder.decodeSingularUInt32Field(value: &_storage._floorRows) }()
+        case 14: try { try decoder.decodeSingularUInt32Field(value: &_storage._headCols) }()
+        case 15: try { try decoder.decodeSingularUInt32Field(value: &_storage._headRows) }()
+        case 16: try { try decoder.decodeSingularBoolField(value: &_storage._terminalRefreshAvailable) }()
+        default: break
+        }
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    // The use of inline closures is to circumvent an issue where the compiler
-    // allocates stack space for every if/case branch local when no optimizations
-    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
-    // https://github.com/apple/swift-protobuf/issues/1182
-    try { if let v = self._epoch {
-      try visitor.visitSingularUInt64Field(value: v, fieldNumber: 1)
-    } }()
-    try { if let v = self._oldest {
-      try visitor.visitSingularUInt64Field(value: v, fieldNumber: 2)
-    } }()
-    try { if let v = self._head {
-      try visitor.visitSingularUInt64Field(value: v, fieldNumber: 3)
-    } }()
-    try { if let v = self._checkpoint {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
-    } }()
-    try { if let v = self._replayFrom {
-      try visitor.visitSingularUInt64Field(value: v, fieldNumber: 5)
-    } }()
-    try { if let v = self._initialCols {
-      try visitor.visitSingularUInt32Field(value: v, fieldNumber: 6)
-    } }()
-    try { if let v = self._initialRows {
-      try visitor.visitSingularUInt32Field(value: v, fieldNumber: 7)
-    } }()
-    try { if let v = self._eventCursor {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 8)
-    } }()
-    try { if let v = self._historyIncomplete {
-      try visitor.visitSingularBoolField(value: v, fieldNumber: 9)
-    } }()
-    try { if let v = self._ephemeral {
-      try visitor.visitSingularBoolField(value: v, fieldNumber: 10)
-    } }()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      try { if let v = _storage._epoch {
+        try visitor.visitSingularUInt64Field(value: v, fieldNumber: 1)
+      } }()
+      try { if let v = _storage._oldest {
+        try visitor.visitSingularUInt64Field(value: v, fieldNumber: 2)
+      } }()
+      try { if let v = _storage._head {
+        try visitor.visitSingularUInt64Field(value: v, fieldNumber: 3)
+      } }()
+      try { if let v = _storage._checkpoint {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+      } }()
+      try { if let v = _storage._replayFrom {
+        try visitor.visitSingularUInt64Field(value: v, fieldNumber: 5)
+      } }()
+      try { if let v = _storage._initialCols {
+        try visitor.visitSingularUInt32Field(value: v, fieldNumber: 6)
+      } }()
+      try { if let v = _storage._initialRows {
+        try visitor.visitSingularUInt32Field(value: v, fieldNumber: 7)
+      } }()
+      try { if let v = _storage._eventCursor {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 8)
+      } }()
+      try { if let v = _storage._historyIncomplete {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 9)
+      } }()
+      try { if let v = _storage._ephemeral {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 10)
+      } }()
+      try { if let v = _storage._floorEventCursor {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 11)
+      } }()
+      try { if let v = _storage._floorCols {
+        try visitor.visitSingularUInt32Field(value: v, fieldNumber: 12)
+      } }()
+      try { if let v = _storage._floorRows {
+        try visitor.visitSingularUInt32Field(value: v, fieldNumber: 13)
+      } }()
+      try { if let v = _storage._headCols {
+        try visitor.visitSingularUInt32Field(value: v, fieldNumber: 14)
+      } }()
+      try { if let v = _storage._headRows {
+        try visitor.visitSingularUInt32Field(value: v, fieldNumber: 15)
+      } }()
+      try { if let v = _storage._terminalRefreshAvailable {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 16)
+      } }()
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Phi_Websocket_Terminal_V1_TerminalAttach, rhs: Phi_Websocket_Terminal_V1_TerminalAttach) -> Bool {
-    if lhs._epoch != rhs._epoch {return false}
-    if lhs._oldest != rhs._oldest {return false}
-    if lhs._head != rhs._head {return false}
-    if lhs._checkpoint != rhs._checkpoint {return false}
-    if lhs._replayFrom != rhs._replayFrom {return false}
-    if lhs._initialCols != rhs._initialCols {return false}
-    if lhs._initialRows != rhs._initialRows {return false}
-    if lhs._eventCursor != rhs._eventCursor {return false}
-    if lhs._historyIncomplete != rhs._historyIncomplete {return false}
-    if lhs._ephemeral != rhs._ephemeral {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._epoch != rhs_storage._epoch {return false}
+        if _storage._oldest != rhs_storage._oldest {return false}
+        if _storage._head != rhs_storage._head {return false}
+        if _storage._checkpoint != rhs_storage._checkpoint {return false}
+        if _storage._replayFrom != rhs_storage._replayFrom {return false}
+        if _storage._initialCols != rhs_storage._initialCols {return false}
+        if _storage._initialRows != rhs_storage._initialRows {return false}
+        if _storage._eventCursor != rhs_storage._eventCursor {return false}
+        if _storage._historyIncomplete != rhs_storage._historyIncomplete {return false}
+        if _storage._ephemeral != rhs_storage._ephemeral {return false}
+        if _storage._floorEventCursor != rhs_storage._floorEventCursor {return false}
+        if _storage._floorCols != rhs_storage._floorCols {return false}
+        if _storage._floorRows != rhs_storage._floorRows {return false}
+        if _storage._headCols != rhs_storage._headCols {return false}
+        if _storage._headRows != rhs_storage._headRows {return false}
+        if _storage._terminalRefreshAvailable != rhs_storage._terminalRefreshAvailable {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1462,6 +1741,50 @@ nonisolated extension Phi_Websocket_Terminal_V1_TerminalPong: SwiftProtobuf.Mess
   }
 
   public static func ==(lhs: Phi_Websocket_Terminal_V1_TerminalPong, rhs: Phi_Websocket_Terminal_V1_TerminalPong) -> Bool {
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Phi_Websocket_Terminal_V1_TerminalRefreshResult: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TerminalRefreshResult"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}outcome\0\u{1}reason\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self._requestID) }()
+      case 2: try { try decoder.decodeSingularEnumField(value: &self._outcome) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._reason) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._requestID {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._outcome {
+      try visitor.visitSingularEnumField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._reason {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Phi_Websocket_Terminal_V1_TerminalRefreshResult, rhs: Phi_Websocket_Terminal_V1_TerminalRefreshResult) -> Bool {
+    if lhs._requestID != rhs._requestID {return false}
+    if lhs._outcome != rhs._outcome {return false}
+    if lhs._reason != rhs._reason {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

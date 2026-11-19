@@ -463,7 +463,7 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     let json = try encoder.encode(document)
-    guard json.count <= RecordingPage.maxPage else { throw DebugSnapshotError.snapshotTooLarge }
+    guard json.count <= ReplayPage.maxPageBytes else { throw DebugSnapshotError.snapshotTooLarge }
     return DebugSnapshotCapture(png: png, json: json)
   }
 #endif

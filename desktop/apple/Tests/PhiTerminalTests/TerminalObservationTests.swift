@@ -4,37 +4,59 @@ import XCTest
 @testable import PhiTerminal
 
 final class TerminalObservationTests: XCTestCase {
-  func testDefaultReadyPathIsUnchanged() async throws {
-    let recorder = ObservationRecorder()
-    let client = try makeClient(checkpointKind: PaneWireClient.readyKind)
-    addTeardownBlock { await client.close() }
-    _ = try await client.applyAttach(attach(kind: PaneWireClient.readyKind, through: 5, data: Data()))
-
-    let status = await client.status()
-    XCTAssertEqual(status.frontier, 5)
-    XCTAssertEqual(status.attach?.checkpoint?.kind, PaneWireClient.readyKind)
-    let events = await recorder.events()
-    XCTAssertTrue(events.isEmpty)
-  }
-
-  func testCheckpointDeltaAndResizeAreOrdered() async throws {
+  func testColdAttachEmitsResetWithNoHistoryBytes() async throws {
     let recorder = ObservationRecorder()
     let client = try makeClient(observer: { event in try await recorder.accept(event) })
     addTeardownBlock { await client.close() }
     let connection = UUID()
     _ = try await client.applyAttach(
-      attach(through: 10, data: Data("base".utf8)), connection: connection)
-    let page = RecordingPage(
-      epoch: 7, start: 10, end: 13,
-      resizes: [RecordingPage.Resize(at: 12, cols: 40, rows: 10)],
-      data: Data("abc".utf8))
-    try await client.applyRecordedPage(page, source: .boundary, connection: connection)
+      attach(oldest: 10, head: 10), connection: connection)
+
+    let events = await recorder.events()
+    XCTAssertEqual(events, [.reset(
+      connection: connection, epoch: 7, frontier: 10, cols: 80, rows: 24, bytes: Data())])
+    let status = await client.status()
+    XCTAssertEqual(status.frontier, 10)
+    XCTAssertEqual(status.replayOrdinal, 0)
+    XCTAssertEqual(status.attach?.oldest, 10)
+  }
+
+  func testWarmAttachKeepsTheViewAndEmitsNoReset() async throws {
+    let recorder = ObservationRecorder()
+    let client = try makeClient(observer: { event in try await recorder.accept(event) })
+    addTeardownBlock { await client.close() }
+    let connection = UUID()
+    _ = try await client.applyAttach(
+      attach(oldest: 0, head: 4), connection: connection)
+    _ = try await client.applyAttach(
+      attach(oldest: 0, head: 9, headOrdinal: 1), connection: connection)
+
+    let events = await recorder.events()
+    XCTAssertEqual(events.count, 1, "a warm attach must not clear the view")
+    let status = await client.status()
+    XCTAssertEqual(status.frontier, 0)
+    XCTAssertEqual(status.attach?.head, 9)
+  }
+
+  func testPageDeltaAndResizeAreOrdered() async throws {
+    let recorder = ObservationRecorder()
+    let client = try makeClient(observer: { event in try await recorder.accept(event) })
+    addTeardownBlock { await client.close() }
+    let connection = UUID()
+    _ = try await client.applyAttach(
+      attach(oldest: 10, head: 13, headOrdinal: 1), connection: connection)
+    let page = try ReplayPage.decode(
+      replay(
+        start: 10, end: 13, cursor: "v1.7.13.1", through: 13,
+        throughCursor: "v1.7.13.1", resizes: "[[12,40,10]]", data: Data("abc".utf8)),
+      epoch: 7, from: 10, through: 13, fence: "v1.7.13.1",
+      after: ReplayPosition(epoch: 7, seq: 10, ordinal: 0))
+    try await client.applyReplayPage(page, source: .boundary, connection: connection)
 
     let events = await recorder.events()
     XCTAssertEqual(events.count, 4)
     XCTAssertEqual(events[0], .reset(
-      connection: connection, epoch: 7, frontier: 10, cols: 80, rows: 24,
-      bytes: Data("base".utf8)))
+      connection: connection, epoch: 7, frontier: 10, cols: 80, rows: 24, bytes: Data()))
     XCTAssertEqual(events[1], .bytes(
       connection: connection, epoch: 7, start: 10, end: 12, data: Data("ab".utf8)))
     XCTAssertEqual(events[2], .resize(
@@ -43,10 +65,32 @@ final class TerminalObservationTests: XCTestCase {
       connection: connection, epoch: 7, start: 12, end: 13, data: Data("c".utf8)))
     let status = await client.status()
     XCTAssertEqual(status.frontier, 13)
+    XCTAssertEqual(status.replayOrdinal, 1)
     let maybeFrame = await client.readFrame()
     let frame = try XCTUnwrap(maybeFrame)
     XCTAssertEqual(frame.cols, 40)
     XCTAssertEqual(frame.rows, 10)
+  }
+
+  func testAReplayPageMustStartAtTheFrontier() async throws {
+    let client = try makeClient()
+    addTeardownBlock { await client.close() }
+    let connection = UUID()
+    _ = try await client.applyAttach(
+      attach(oldest: 10, head: 20, headOrdinal: 1), connection: connection)
+    let page = try ReplayPage.decode(
+      replay(
+        start: 11, end: 12, cursor: "v1.7.12.1", through: 20,
+        throughCursor: "v1.7.20.1", data: Data("x".utf8)),
+      epoch: 7, from: 11, through: 20, fence: "v1.7.20.1",
+      after: ReplayPosition(epoch: 7, seq: 11, ordinal: 1))
+    do {
+      try await client.applyReplayPage(page, source: .boundary, connection: connection)
+      XCTFail("a page starting away from the frontier was applied")
+    } catch PaneWireError.protocolViolation {
+      let status = await client.status()
+      XCTAssertEqual(status.frontier, 10)
+    }
   }
 
   func testOverlapIsNotEmittedTwice() async throws {
@@ -54,7 +98,8 @@ final class TerminalObservationTests: XCTestCase {
     let client = try makeClient(observer: { event in try await recorder.accept(event) })
     addTeardownBlock { await client.close() }
     let connection = UUID()
-    _ = try await client.applyAttach(attach(through: 0, data: Data()), connection: connection)
+    _ = try await client.applyAttach(
+      attach(oldest: 0, head: 0), connection: connection)
 
     var first = Phi_Websocket_Terminal_V1_TerminalOutput()
     first.start = 0
@@ -87,7 +132,7 @@ final class TerminalObservationTests: XCTestCase {
     let beforeFrame = await resetClient.readFrame()
     let before = try XCTUnwrap(beforeFrame)
     do {
-      _ = try await resetClient.applyAttach(attach(through: 10, data: Data("base".utf8)))
+      _ = try await resetClient.applyAttach(attach(oldest: 10, head: 20))
       XCTFail("a failed reset observer was accepted")
     } catch PaneWireError.observerFailure {
       // The staged terminal must not replace the previous terminal.
@@ -104,10 +149,14 @@ final class TerminalObservationTests: XCTestCase {
     addTeardownBlock { await outputClient.close() }
     let connection = UUID()
     _ = try await outputClient.applyAttach(
-      attach(through: 10, data: Data("before".utf8)), connection: connection)
+      attach(oldest: 10, head: 10), connection: connection)
+    var first = Phi_Websocket_Terminal_V1_TerminalOutput()
+    first.start = 10
+    first.data = Data("before".utf8)
+    try await outputClient.applyOutput(first, connection: connection)
     await outputRecorder.failNext()
     var output = Phi_Websocket_Terminal_V1_TerminalOutput()
-    output.start = 10
+    output.start = 16
     output.data = Data("after".utf8)
     do {
       try await outputClient.applyOutput(output, connection: connection)
@@ -116,18 +165,18 @@ final class TerminalObservationTests: XCTestCase {
       // The observer's last successful display remains the checkpoint.
     }
     let outputStatus = await outputClient.status()
-    XCTAssertEqual(outputStatus.frontier, 10)
+    XCTAssertEqual(outputStatus.frontier, 16)
     let visibleBytes = await outputRecorder.display()
     XCTAssertEqual(visibleBytes, Data("before".utf8))
     let outputEvents = await outputRecorder.events()
-    XCTAssertEqual(outputEvents.count, 1)
+    XCTAssertEqual(outputEvents.count, 2)
   }
 
   func testCloseDuringObserverAwaitDiscardsLateWork() async throws {
     let gate = ObserverGate()
     let client = try makeClient(observer: { _ in await gate.hold() })
     let connection = UUID()
-    let wire = attach(through: 10, data: Data("late".utf8))
+    let wire = attach(oldest: 10, head: 20)
     let applying = Task {
       try await client.applyAttach(wire, connection: connection)
     }
@@ -146,30 +195,46 @@ final class TerminalObservationTests: XCTestCase {
   }
 
   private func makeClient(
-    checkpointKind: String = PaneWireClient.ansiKind,
     observer: TerminalObserver? = nil
   ) throws -> PaneWireClient {
     try PaneWireClient(
       origin: URL(string: "http://127.0.0.1:1")!, paneID: "observer-pane",
-      useKeychain: false, checkpointKind: checkpointKind, observer: observer)
+      useKeychain: false, observer: observer)
   }
 
   private func attach(
-    kind: String = PaneWireClient.ansiKind, through: UInt64, data: Data,
-    cols: UInt32 = 80, rows: UInt32 = 24
+    oldest: UInt64, head: UInt64, floorOrdinal: UInt64 = 0, headOrdinal: UInt64? = nil
   ) -> Phi_Websocket_Terminal_V1_TerminalAttach {
     var wire = Phi_Websocket_Terminal_V1_TerminalAttach()
     wire.epoch = 7
-    wire.oldest = 0
-    wire.head = through
-    var checkpoint = Phi_Websocket_Terminal_V1_TerminalCheckpoint()
-    checkpoint.kind = kind
-    checkpoint.through = through
-    checkpoint.cols = cols
-    checkpoint.rows = rows
-    checkpoint.data = data
-    wire.checkpoint = checkpoint
+    wire.oldest = oldest
+    wire.head = head
+    wire.initialCols = 80
+    wire.initialRows = 24
+    wire.floorCols = 80
+    wire.floorRows = 24
+    wire.headCols = 80
+    wire.headRows = 24
+    wire.floorEventCursor = ReplayPosition(
+      epoch: 7, seq: oldest, ordinal: floorOrdinal).description
+    wire.eventCursor = ReplayPosition(
+      epoch: 7, seq: head, ordinal: headOrdinal ?? floorOrdinal).description
     return wire
+  }
+
+  private func replay(
+    start: UInt64, end: UInt64, cursor: String, through: UInt64,
+    throughCursor: String, resizes: String = "[]", data: Data
+  ) -> Data {
+    let header = """
+      {"epoch":7,"start":\(start),"end":\(end),"through":\(through),\
+      "event_cursor":"\(cursor)","through_event_cursor":"\(throughCursor)",\
+      "initial_cols":80,"initial_rows":24,"resizes":\(resizes)}
+      """
+    var body = withUnsafeBytes(of: UInt32(header.utf8.count).bigEndian) { Data($0) }
+    body.append(contentsOf: header.utf8)
+    body.append(data)
+    return body
   }
 }
 

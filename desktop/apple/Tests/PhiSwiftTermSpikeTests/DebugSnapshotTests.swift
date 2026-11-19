@@ -46,7 +46,7 @@ final class DebugSnapshotTests: XCTestCase {
     let stateData = try Data(contentsOf: stateURL)
     let state = try XCTUnwrap(JSONSerialization.jsonObject(with: stateData) as? [String: Any])
 
-    XCTAssertLessThanOrEqual(stateData.count, RecordingPage.maxPage)
+    XCTAssertLessThanOrEqual(stateData.count, ReplayPage.maxPageBytes)
     XCTAssertEqual(Set(state.keys), [
       "format", "version", "timestamp", "captureKind", "status", "source",
       "viewport", "modes", "cachedSession", "image",

@@ -62,7 +62,6 @@ public final class PaneSession {
     client = try PaneWireClient(
       origin: origin, paneID: paneID, cols: cols, rows: rows,
       useKeychain: useKeychain, password: password,
-      checkpointKind: terminalObserver == nil ? PaneWireClient.readyKind : PaneWireClient.ansiKind,
       observer: terminalObserver)
     self.paneID = paneID
     self.stateDir = stateDir

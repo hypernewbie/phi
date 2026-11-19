@@ -91,26 +91,47 @@ struct OwnedLoopbackServer: Sendable {
 
   func geometry(_ pane: Pane, epoch: UInt64) async throws -> (cols: UInt32, rows: UInt32) {
     try validate(pane)
-    let query = [
-      URLQueryItem(name: "epoch", value: String(epoch)),
-      URLQueryItem(name: "through", value: "latest"),
-      URLQueryItem(name: "kind", value: "ansi-v1"),
-    ]
-    var components = URLComponents(url: origin, resolvingAgainstBaseURL: false)
-    components?.path = "/api/terminals/\(pane.id)/state"
-    components?.queryItems = query
-    guard let url = components?.url else { throw URLError(.badURL) }
-    let body = try await sendRequest(url: url, expected: [200])
-    guard body.count >= 4 else { throw URLError(.cannotParseResponse) }
-    let headerLength = body.prefix(4).reduce(0) { $0 << 8 | Int($1) }
-    guard headerLength > 0, body.count >= 4 + headerLength,
-          let root = try JSONSerialization.jsonObject(with: body[4..<(4 + headerLength)]) as? [String: Any],
-          let checkpoint = root["ckpt"] as? [String: Any],
-          let cols = checkpoint["cols"] as? NSNumber,
-          let rows = checkpoint["rows"] as? NSNumber else {
-      throw URLError(.cannotParseResponse)
+    var from: UInt64 = 0
+    var after: String?
+    for _ in 0..<2 {
+      var query = [
+        URLQueryItem(name: "epoch", value: String(epoch)),
+        URLQueryItem(name: "from", value: String(from)),
+        URLQueryItem(name: "through", value: "latest"),
+      ]
+      if let after { query.append(URLQueryItem(name: "after_event_cursor", value: after)) }
+      var components = URLComponents(url: origin, resolvingAgainstBaseURL: false)
+      components?.path = "/api/terminals/\(pane.id)/replay"
+      components?.queryItems = query
+      guard let url = components?.url else { throw URLError(.badURL) }
+      var request = URLRequest(url: url)
+      request.timeoutInterval = 15
+      try assertOwned()
+      let (body, response) = try await URLSession.shared.data(for: request)
+      try assertOwned()
+      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+      if status == 409,
+         let raw = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Phi-Replay-Window"),
+         let data = raw.data(using: .utf8),
+         let window = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+         let oldest = window["oldest"] as? NSNumber,
+         let cursor = window["floor_event_cursor"] as? String {
+        from = oldest.uint64Value
+        after = cursor
+        continue
+      }
+      guard status == 200, body.count >= 4 else { throw URLError(.cannotParseResponse) }
+      let headerLength = body.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+      guard headerLength > 0, body.count >= 4 + headerLength,
+            let root = try JSONSerialization.jsonObject(
+              with: body[4..<(4 + headerLength)]) as? [String: Any],
+            let cols = root["head_cols"] as? NSNumber,
+            let rows = root["head_rows"] as? NSNumber else {
+        throw URLError(.cannotParseResponse)
+      }
+      return (cols.uint32Value, rows.uint32Value)
     }
-    return (cols.uint32Value, rows.uint32Value)
+    throw URLError(.cannotParseResponse)
   }
 
   func delete(_ pane: Pane) async throws {

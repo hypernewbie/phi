@@ -11,8 +11,6 @@ struct Options {
   var rows: UInt16 = 24
   var seconds = 5
   var listPanes = false
-  var captureANSI = false
-  var stateDir = ""
   var useKeychain = true
 }
 
@@ -20,7 +18,6 @@ func usage() -> Never {
   FileHandle.standardError.write(Data(
     """
     usage: PhiProbe --server <origin> --pane <id> [--cols 80] [--rows 24] [--seconds 5]\n       \
-    PhiProbe --server <origin> --pane <id> --capture-ansi --state-dir <dir> [--no-keychain]\n       \
     PhiProbe --server <origin> --list-panes\n    An access password is read from PHI_ACCESS_PASSWORD or stdin.\n
     """.utf8))
   exit(2)
@@ -29,18 +26,12 @@ func usage() -> Never {
 func parse(_ arguments: [String]) -> Options {
   var server: URL?
   var pane: String?
-  var stateDir: String?
   var options = Options(server: URL(string: "http://127.0.0.1")!, pane: "")
   var index = 0
   while index < arguments.count {
     let flag = arguments[index]
     if flag == "--list-panes" {
       options.listPanes = true
-      index += 1
-      continue
-    }
-    if flag == "--capture-ansi" {
-      options.captureANSI = true
       index += 1
       continue
     }
@@ -67,7 +58,7 @@ func parse(_ arguments: [String]) -> Options {
       guard let parsed = Int(value), parsed > 0 else { usage() }
       options.seconds = parsed
     case "--state-dir":
-      stateDir = value
+      usage()
     default:
       usage()
     }
@@ -78,10 +69,6 @@ func parse(_ arguments: [String]) -> Options {
   if options.listPanes { return options }
   guard let pane, !pane.isEmpty else { usage() }
   options.pane = pane
-  if options.captureANSI {
-    guard let stateDir, !stateDir.isEmpty else { usage() }
-    options.stateDir = stateDir
-  }
   return options
 }
 
@@ -98,20 +85,6 @@ if options.listPanes {
     for pane in try await PaneCatalog.panes(origin: options.server, password: password) {
       print("\(pane.id)\t\(pane.coder)\t\(pane.title ?? "")\t\(pane.cwd ?? "")")
     }
-  } catch {
-    FileHandle.standardError.write(Data("PhiProbe: \(error)\n".utf8))
-    exit(1)
-  }
-  exit(0)
-}
-
-if options.captureANSI {
-  do {
-    try await CaptureANSI(
-      origin: options.server, pane: options.pane, cols: options.cols, rows: options.rows,
-      stateDir: URL(fileURLWithPath: options.stateDir), useKeychain: options.useKeychain,
-      password: password
-    ).run()
   } catch {
     FileHandle.standardError.write(Data("PhiProbe: \(error)\n".utf8))
     exit(1)
@@ -140,12 +113,12 @@ let status = await client.status()
 let rendered = await client.frame()
 print("pane \(options.pane) \(options.server.absoluteString)")
 if let attach = status.attach {
-  let ckpt = attach.checkpoint
   print("epoch \(attach.epoch) oldest \(attach.oldest) head \(attach.head) frontier \(status.frontier)"
-    + " replay_from \(attach.replayFrom.map(String.init) ?? "none")")
-  print("checkpoint kind \(ckpt?.kind ?? "none") through \(ckpt?.through ?? 0)"
-    + " cols \(ckpt?.cols ?? 0) rows \(ckpt?.rows ?? 0)"
-    + " event_cursor \(ckpt?.eventCursor ?? "none")")
+    + " ordinal \(status.replayOrdinal)")
+  print("floor \(attach.floorCols)x\(attach.floorRows)"
+    + " head \(attach.headCols)x\(attach.headRows)"
+    + " event_cursor \(attach.eventCursor)"
+    + " history_incomplete \(attach.historyIncomplete) ephemeral \(attach.ephemeral)")
 } else {
   print("epoch none frontier \(status.frontier)")
 }

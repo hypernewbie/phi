@@ -151,7 +151,7 @@ final class SwiftTermGeometryTests: XCTestCase {
     do {
       try controller.apply(.reset(
         connection: UUID(), epoch: 7, frontier: 0, cols: 80, rows: 24,
-        bytes: Data(repeating: 65, count: RecordingPage.maxPage + 1)))
+        bytes: Data(repeating: 65, count: ReplayPage.maxPageBytes + 1)))
       XCTFail("invalid reset was accepted")
     } catch SpikeWindowError.unsupportedGeometry {}
     XCTAssertEqual(closed, 1)
@@ -164,19 +164,18 @@ final class SwiftTermGeometryTests: XCTestCase {
     let sink = ViewObservationSink(view)
     let client = try PaneWireClient(
       origin: URL(string: "http://127.0.0.1:1")!, paneID: "geometry-pane",
-      useKeychain: false, checkpointKind: PaneWireClient.ansiKind,
-      observer: { event in try await sink.apply(event) })
+      useKeychain: false, observer: { event in try await sink.apply(event) })
     addTeardownBlock { await client.close() }
     let connection = UUID()
     let originalRows = view.visibleRowsText(0..<1)
 
     do {
       _ = try await client.applyAttach(
-        attach(cols: 1, rows: 24, through: 10, data: Data("bad".utf8)),
+        attach(cols: 1, rows: 24, oldest: 0, head: 10),
         connection: connection)
-      XCTFail("a one-column checkpoint was accepted")
+      XCTFail("a one-column floor was accepted")
     } catch PaneWireError.protocolViolation {
-      // The adapter rejects the checkpoint before asking the visible view to reset.
+      // The adapter rejects the floor before asking the visible view to reset.
     }
     XCTAssertEqual(view.visibleRowsText(0..<1), originalRows)
     XCTAssertNil(view.connectionID)
@@ -184,15 +183,16 @@ final class SwiftTermGeometryTests: XCTestCase {
     XCTAssertEqual(invalidCheckpointStatus.frontier, 0)
 
     _ = try await client.applyAttach(
-      attach(cols: 2, rows: 1, through: 10, data: Data("base".utf8)),
+      attach(cols: 2, rows: 1, oldest: 10, head: 10),
       connection: connection)
     XCTAssertEqual(view.terminalDimensions, TerminalDimensions(cols: 2, rows: 1))
     let previousRows = view.visibleRowsText(0..<1)
-    let invalidResize = RecordingPage(
-      epoch: 7, start: 10, end: 12,
-      resizes: [RecordingPage.Resize(at: 11, cols: 1, rows: 1)], data: Data("xy".utf8))
+    let invalidResize = try ReplayPage.decode(
+      replay(start: 10, end: 12, resizes: "[[11,1,1]]", data: Data("xy".utf8)),
+      epoch: 7, from: 10, through: 12, fence: "v1.7.12.1",
+      after: ReplayPosition(epoch: 7, seq: 10, ordinal: 0))
     do {
-      try await client.applyRecordedPage(invalidResize, source: .boundary, connection: connection)
+      try await client.applyReplayPage(invalidResize, source: .boundary, connection: connection)
       XCTFail("a one-column resize marker was accepted")
     } catch PaneWireError.protocolViolation {
       // The whole page is validated before any bytes or geometry reach the view.
@@ -204,20 +204,35 @@ final class SwiftTermGeometryTests: XCTestCase {
   }
 
   private func attach(
-    cols: UInt32, rows: UInt32, through: UInt64, data: Data
+    cols: UInt32, rows: UInt32, oldest: UInt64, head: UInt64
   ) -> Phi_Websocket_Terminal_V1_TerminalAttach {
     var wire = Phi_Websocket_Terminal_V1_TerminalAttach()
     wire.epoch = 7
-    wire.oldest = 0
-    wire.head = through
-    var checkpoint = Phi_Websocket_Terminal_V1_TerminalCheckpoint()
-    checkpoint.kind = PaneWireClient.ansiKind
-    checkpoint.through = through
-    checkpoint.cols = cols
-    checkpoint.rows = rows
-    checkpoint.data = data
-    wire.checkpoint = checkpoint
+    wire.oldest = oldest
+    wire.head = head
+    wire.initialCols = cols
+    wire.initialRows = rows
+    wire.floorCols = cols
+    wire.floorRows = rows
+    wire.headCols = cols
+    wire.headRows = rows
+    wire.floorEventCursor = ReplayPosition(epoch: 7, seq: oldest, ordinal: 0).description
+    wire.eventCursor = ReplayPosition(epoch: 7, seq: head, ordinal: 0).description
     return wire
+  }
+
+  private func replay(
+    start: UInt64, end: UInt64, resizes: String = "[]", data: Data
+  ) -> Data {
+    let header = """
+      {"epoch":7,"start":\(start),"end":\(end),"through":\(end),\
+      "event_cursor":"v1.7.\(end).1","through_event_cursor":"v1.7.\(end).1",\
+      "initial_cols":80,"initial_rows":24,"resizes":\(resizes)}
+      """
+    var body = withUnsafeBytes(of: UInt32(header.utf8.count).bigEndian) { Data($0) }
+    body.append(contentsOf: header.utf8)
+    body.append(data)
+    return body
   }
 }
 

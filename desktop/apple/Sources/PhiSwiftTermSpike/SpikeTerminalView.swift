@@ -54,7 +54,7 @@ final class SpikeTerminalView: TerminalView, TerminalViewDelegate {
   func apply(_ event: TerminalObservation) throws {
     switch event {
     case .reset(let connection, let epoch, let frontier, let cols, let rows, let bytes):
-      guard cols >= 2, rows >= 1, bytes.count <= RecordingPage.maxPage else {
+      guard cols >= 2, rows >= 1, bytes.count <= ReplayPage.maxPageBytes else {
         throw SpikeWindowError.unsupportedGeometry
       }
       try setFrameGeometry(cols: Int(cols), rows: Int(rows))
