@@ -39,6 +39,9 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
   /// The pane named before the window starts. After that it mirrors the active
   /// tab, so callers can find an open window by pane.
   var paneID = ""
+  /// The server this window's panes belong to. The rail and the open() reuse
+  /// rule group windows by it.
+  var origin: URL?
   /// What the active tab calls its pane: the pane title, or its coder.
   var paneTitle = "pane"
   /// The coder of the pane the first tab will attach.
@@ -56,6 +59,10 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
   var onClose: (() -> Void)?
   /// Called when the user asks for another tab; the owner picks the pane.
   var onNewTab: ((SpikeWindow) -> Void)?
+  /// The rail's add action: the owner opens the add-server picker.
+  var onAddServer: ((SpikeWindow) -> Void)?
+  /// A rail chip click: the owner raises or opens that server.
+  var onSelectServer: ((URL) -> Void)?
 
   /// The tab whose terminal is on screen.
   private var currentTab: PaneTab { activeTab ?? unstartedTab }
@@ -95,10 +102,11 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
     rail.frame = NSRect(
       x: 0, y: 0, width: PhiChrome.railWidth, height: mainHeight)
     rail.autoresizingMask = [.height]
-    rail.onOpenCatalog = { [weak self] in
+    rail.onAdd = { [weak self] in
       guard let self else { return }
-      self.onNewTab?(self)
+      self.onAddServer?(self)
     }
+    rail.onSelectServer = { [weak self] origin in self?.onSelectServer?(origin) }
     rootView.addSubview(rail)
 
     sidebar.frame = NSRect(

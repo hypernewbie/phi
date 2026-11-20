@@ -30,20 +30,59 @@ final class PhiChromeTests: XCTestCase {
   }
 
   @MainActor
-  func testRailAndHeaderOpenTheSameCatalogAction() throws {
+  func testRailAddsServersWhileSidebarAndHeaderOpenTheCatalog() throws {
     let controller = SpikeWindow()
     let window = try XCTUnwrap(controller.window)
     defer {
       controller.closeSession()
       window.close()
     }
-    var opened = 0
-    controller.onNewTab = { _ in opened += 1 }
+    var catalogs = 0
+    var pickers = 0
+    controller.onNewTab = { _ in catalogs += 1 }
+    controller.onAddServer = { _ in pickers += 1 }
 
     controller.rail.addButton.performClick(nil)
+    XCTAssertEqual(pickers, 1, "the rail add action must open the server picker")
+    XCTAssertEqual(catalogs, 0)
+
     controller.header.catalogButton.performClick(nil)
     controller.sidebar.newButton.performClick(nil)
-    XCTAssertEqual(opened, 3, "every desktop-shell action must use the catalog callback")
+    XCTAssertEqual(catalogs, 2, "header and sidebar must use the catalog callback")
+    XCTAssertEqual(pickers, 1)
+  }
+
+  @MainActor
+  func testRailChipsRenderGlyphsSelectServersAndMarkTheActiveOne() throws {
+    let controller = SpikeWindow()
+    let window = try XCTUnwrap(controller.window)
+    defer {
+      controller.closeSession()
+      window.close()
+    }
+    let first = URL(string: "http://127.0.0.1:17071")!
+    let second = URL(string: "http://hyperion.example.ts.net:7070")!
+    controller.rail.chips = [
+      PhiServerRail.Chip(origin: first, glyph: "Α"),
+      PhiServerRail.Chip(origin: second, glyph: "β"),
+    ]
+    XCTAssertEqual(controller.rail.chip(first)?.glyph, "Α")
+    XCTAssertEqual(controller.rail.chip(second)?.glyph, "β")
+    XCTAssertFalse(controller.rail.chip(first)?.isActive ?? true)
+
+    var selected: URL?
+    controller.rail.onSelectServer = { selected = $0 }
+    controller.rail.chip(second)?.onSelect?(second)
+    XCTAssertEqual(selected, second)
+
+    controller.rail.activeOrigin = second
+    XCTAssertTrue(controller.rail.chip(second)?.isActive ?? false)
+    XCTAssertFalse(controller.rail.chip(first)?.isActive ?? true)
+
+    // Dropping a server removes its chip.
+    controller.rail.chips = [PhiServerRail.Chip(origin: first, glyph: "Α")]
+    XCTAssertNil(controller.rail.chip(second))
+    XCTAssertEqual(controller.rail.chips.count, 1)
   }
 
   @MainActor

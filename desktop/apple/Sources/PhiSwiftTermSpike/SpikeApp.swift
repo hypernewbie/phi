@@ -120,7 +120,9 @@ enum SpikeArgumentsError: Error {
 @MainActor
 final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
   private let options: SpikeOptions
+  private let servers = PhiServerStore()
   private var catalog: SpikeCatalogWindow?
+  private var picker: PhiServerPickerWindow?
   private var windows: [SpikeWindow] = []
 
   init(options: SpikeOptions) {
@@ -177,11 +179,16 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
 #if DEBUG
   private func runRequestedUIDump(on catalog: SpikeCatalogWindow) {
     guard let request = SpikeUIDump.Request.fromEnvironment() else { return }
+    if request.openPicker { showPicker() }
     Task {
       do {
         try await SpikeUIDump.run(
           request, on: catalog,
-          terminalWindows: { [weak self] in self?.windows ?? [] })
+          terminalWindows: { [weak self] in self?.windows ?? [] },
+          auxWindows: { [weak self] in
+            guard let self, let picker = self.picker, let window = picker.window else { return [] }
+            return [window]
+          })
         fputs("PhiSwiftTermSpike: wrote \(request.imagePath.path)\n", stderr)
       } catch {
         fputs("PhiSwiftTermSpike: UI dump failed: \(error)\n", stderr)
@@ -209,14 +216,18 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
       existing.window?.makeKeyAndOrderFront(nil)
       return nil
     }
-    // A visible window takes another tab; otherwise this pane gets its own.
-    let reusesWindow = windows.contains { $0.window?.isVisible == true }
+    // A visible window for the same server takes another tab; a pane from
+    // another server opens its own window, like a rail switch would.
+    let reusesWindow = windows.contains {
+      $0.window?.isVisible == true && $0.origin == origin
+    }
     let controller: SpikeWindow
-    if let visible = windows.last(where: { $0.window?.isVisible == true }) {
+    if let visible = windows.last(where: { $0.window?.isVisible == true && $0.origin == origin }) {
       controller = visible
     } else {
       controller = makeWindow()
     }
+    controller.origin = origin
     let session: PaneSession
     do {
       session = try PaneSession(
@@ -231,6 +242,8 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
       return error.localizedDescription
     }
     controller.serverLabel = origin.host ?? origin.absoluteString
+    servers.add(origin)
+    refreshAllRails()
 #if DEBUG
     if reusesWindow {
       controller.addTab(paneID: pane, title: title, session: session, coder: coder)
@@ -262,8 +275,58 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
       self?.windows.removeAll { $0 === controller }
     }
     controller.onNewTab = { [weak self] _ in self?.showCatalog() }
+    controller.onAddServer = { [weak self] _ in self?.showPicker() }
+    controller.onSelectServer = { [weak self] origin in self?.selectServer(origin) }
+    refreshRail(on: controller)
     windows.append(controller)
     return controller
+  }
+
+  // MARK: server rail
+
+  /// Syncs one window's rail with the saved servers and the active chip.
+  private func refreshRail(on controller: SpikeWindow) {
+    var used: Set<String> = []
+    controller.rail.chips = servers.servers.map { origin in
+      let glyph = PhiServerGlyph.glyph(for: origin, used: used)
+      used.insert(glyph)
+      return PhiServerRail.Chip(origin: origin, glyph: glyph)
+    }
+    controller.rail.activeOrigin = servers.active
+  }
+
+  private func refreshAllRails() {
+    for controller in windows { refreshRail(on: controller) }
+  }
+
+  /// A rail chip click: raise that server's newest window, or open its pane
+  /// list when no window shows it yet.
+  private func selectServer(_ origin: URL) {
+    servers.select(origin)
+    refreshAllRails()
+    if let window = windows.last(where: { $0.origin == origin }) {
+      window.window?.makeKeyAndOrderFront(nil)
+      return
+    }
+    showCatalog(prefilling: origin)
+  }
+
+  /// The desktop-style add-server window.
+  private func showPicker() {
+    let picker: PhiServerPickerWindow
+    if let existing = self.picker {
+      picker = existing
+    } else {
+      picker = PhiServerPickerWindow()
+      picker.onAdd = { [weak self] origin in
+        self?.servers.add(origin)
+        self?.refreshAllRails()
+        self?.showCatalog(prefilling: origin)
+      }
+      self.picker = picker
+    }
+    picker.showWindow(nil)
+    picker.window?.makeKeyAndOrderFront(nil)
   }
 
   /// Drops a window that never got a pane, so a failed attach leaves nothing.

@@ -24,6 +24,8 @@ enum SpikeUIDump {
     let attachPanes: Int
     /// Optional terminal-window content size for the capture.
     let windowSize: NSSize?
+    /// Opens the add-server picker before the capture.
+    let openPicker: Bool
 
     /// Reads the environment, or returns nil when no capture was requested.
     static func fromEnvironment(
@@ -42,14 +44,19 @@ enum SpikeUIDump {
         imagePath: URL(fileURLWithPath: path),
         connectOrigin: origin,
         attachPanes: Int(environment["PHI_SPIKE_UI_ATTACH"] ?? "") ?? 0,
-        windowSize: size)
+        windowSize: size,
+        openPicker: environment["PHI_SPIKE_UI_PICKER"] == "1")
     }
   }
 
   static func run(
     _ request: Request, on catalog: SpikeCatalogWindow,
-    terminalWindows: () -> [SpikeWindow] = { [] }
+    terminalWindows: () -> [SpikeWindow] = { [] },
+    auxWindows: () -> [NSWindow] = { [] }
   ) async throws {
+    // request.openPicker is honored by the owner, which shows the picker
+    // before handing the capture request here.
+    _ = request.openPicker
     if let origin = request.connectOrigin {
       catalog.setOriginText(origin)
       await catalog.loadPanes(origin: origin)
@@ -105,6 +112,23 @@ enum SpikeUIDump {
       ])
     }
     record["terminals"] = terminalRecords
+    var auxRecords: [[String: Any]] = []
+    for (index, window) in auxWindows().enumerated() {
+      guard let view = window.contentView else { continue }
+      let path = request.imagePath.deletingPathExtension()
+        .appendingPathExtension("aux-\(index)").appendingPathExtension("png")
+      view.layoutSubtreeIfNeeded()
+      markDirty(view)
+      view.displayIfNeeded()
+      window.displayIfNeeded()
+      let bytes = try writePNG(of: view, to: path)
+      auxRecords.append([
+        "window": window.title, "file": path.lastPathComponent,
+        "width": Int(view.bounds.width), "height": Int(view.bounds.height),
+        "pngBytes": bytes,
+      ])
+    }
+    record["aux"] = auxRecords
     let json = try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
     try json.write(
       to: request.imagePath.deletingPathExtension().appendingPathExtension("json"),

@@ -172,40 +172,39 @@ final class PhiHeaderView: NSView {
   }
 }
 
-/// The server rail: one active-server chip and the add button, on the same
-/// radial field as the Electron rail. A custom draw keeps the gradient and
-/// the capture pipeline sees the same pixels the window shows.
+/// The server rail: one 40-point chip per saved server with its stable Greek
+/// glyph, the active chip in accent material, and the add button at the bottom
+/// — the Electron rail's layout. The Φ brand lives in the header, so the rail
+/// carries no mark chip.
 final class PhiServerRail: NSView {
-  var onOpenCatalog: (() -> Void)?
+  typealias ChipView = PhiRailChip
 
-  let markButton = NSButton()
+  struct Chip: Equatable {
+    let origin: URL
+    let glyph: String
+  }
+
+  var chips: [Chip] = [] {
+    didSet { syncChips() }
+  }
+
+  var activeOrigin: URL? {
+    didSet { applyActive() }
+  }
+
+  /// A chip click: raise that server's window, or open its pane list.
+  var onSelectServer: ((URL) -> Void)?
+  /// The add action: opens the desktop-style add-server picker.
+  var onAdd: (() -> Void)?
+
   let addButton = NSButton()
   private let hairline = NSView()
+  private var chipViews: [URL: ChipView] = [:]
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.backgroundColor = PhiTheme.base.cgColor
-
-    PhiTheme.styleQuietButton(markButton, title: "Φ")
-    markButton.attributedTitle = NSAttributedString(
-      string: "Φ",
-      attributes: [
-        .foregroundColor: PhiTheme.accent,
-        .font: PhiTheme.mono(18, weight: .semibold),
-      ])
-    markButton.contentTintColor = PhiTheme.accent
-    markButton.layer?.backgroundColor = PhiTheme.elevated.cgColor
-    markButton.layer?.borderColor = PhiTheme.accent.withAlphaComponent(0.35).cgColor
-    markButton.layer?.shadowColor = PhiTheme.accent.cgColor
-    markButton.layer?.shadowOpacity = 0.35
-    markButton.layer?.shadowRadius = 8
-    markButton.layer?.shadowOffset = .zero
-    markButton.toolTip = "Active server"
-    markButton.setAccessibilityLabel("Active server")
-    markButton.target = self
-    markButton.action = #selector(openCatalog)
-    addSubview(markButton)
 
     PhiTheme.styleQuietButton(addButton, title: "＋")
     addButton.attributedTitle = NSAttributedString(
@@ -214,10 +213,10 @@ final class PhiServerRail: NSView {
         .foregroundColor: PhiTheme.textMuted,
         .font: PhiTheme.ui(16, weight: .medium),
       ])
-    addButton.toolTip = "Add a server or open a pane"
-    addButton.setAccessibilityLabel("Add a server or open a pane")
+    addButton.toolTip = "Add a server"
+    addButton.setAccessibilityLabel("Add a server")
     addButton.target = self
-    addButton.action = #selector(openCatalog)
+    addButton.action = #selector(addClicked)
     addSubview(addButton)
 
     hairline.wantsLayer = true
@@ -241,13 +240,136 @@ final class PhiServerRail: NSView {
     super.layout()
     let size = PhiChrome.railMarkSize
     let x = (bounds.width - size) / 2
-    markButton.frame = NSRect(x: x, y: bounds.height - 12 - size, width: size, height: size)
+    var y = bounds.height - 12 - size
+    for chip in chips {
+      chipViews[chip.origin]?.frame = NSRect(x: x, y: y, width: size, height: size)
+      y -= size + 8
+    }
     addButton.frame = NSRect(x: x, y: 12, width: size, height: size)
     hairline.frame = NSRect(x: bounds.width - 1, y: 0, width: 1, height: bounds.height)
   }
 
-  @objc private func openCatalog() {
-    onOpenCatalog?()
+  /// The chip view for one server, so tests and callers can drive it.
+  func chip(_ origin: URL) -> ChipView? { chipViews[origin] }
+
+  private func syncChips() {
+    let live = Set(chips.map(\.origin))
+    for (origin, view) in chipViews where !live.contains(origin) {
+      view.removeFromSuperview()
+      chipViews.removeValue(forKey: origin)
+    }
+    var used: Set<String> = []
+    for chip in chips {
+      if let existing = chipViews[chip.origin] {
+        existing.glyph = chip.glyph
+        used.insert(chip.glyph)
+        continue
+      }
+      let view = ChipView(origin: chip.origin, glyph: chip.glyph)
+      view.onSelect = { [weak self] origin in self?.onSelectServer?(origin) }
+      addSubview(view)
+      chipViews[chip.origin] = view
+      used.insert(chip.glyph)
+    }
+    needsLayout = true
+    applyActive()
+  }
+
+  private func applyActive() {
+    for (origin, view) in chipViews { view.isActive = (origin == activeOrigin) }
+  }
+
+  @objc private func addClicked() {
+    onAdd?()
+  }
+}
+
+/// One server chip: the desktop rail's `.rail-item` material — elevated tile,
+/// accent active state with the glyph glow.
+final class PhiRailChip: NSView {
+  var glyph: String {
+    get { label.stringValue }
+    set {
+      label.stringValue = newValue
+      setAccessibilityLabel("Server \(newValue)")
+    }
+  }
+
+  var isActive = false {
+    didSet { applyAppearance() }
+  }
+
+  var onSelect: ((URL) -> Void)?
+  private let origin: URL
+  private let label = NSTextField(labelWithString: "")
+  private var hovered = false
+
+  init(origin: URL, glyph: String) {
+    self.origin = origin
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 6
+
+    label.font = PhiTheme.mono(14, weight: .semibold)
+    label.alignment = .center
+    addSubview(label)
+
+    self.glyph = glyph
+    toolTip = origin.host ?? origin.absoluteString
+    setAccessibilityRole(.button)
+    applyAppearance()
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func layout() {
+    super.layout()
+    label.frame = NSRect(x: 4, y: (bounds.height - 17) / 2, width: bounds.width - 8, height: 17)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    for area in trackingAreas { removeTrackingArea(area) }
+    addTrackingArea(
+      NSTrackingArea(
+        rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow],
+        owner: self, userInfo: nil))
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    hovered = true
+    applyAppearance()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    hovered = false
+    applyAppearance()
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    onSelect?(origin)
+  }
+
+  private func applyAppearance() {
+    if isActive {
+      layer?.backgroundColor = PhiTheme.accent.withAlphaComponent(0.15).cgColor
+      layer?.borderWidth = 1
+      layer?.borderColor = PhiTheme.accent.cgColor
+      label.textColor = PhiTheme.accentBright
+      layer?.shadowColor = PhiTheme.accent.cgColor
+      layer?.shadowOpacity = 0.45
+      layer?.shadowRadius = 8
+      layer?.shadowOffset = .zero
+    } else {
+      layer?.backgroundColor = PhiTheme.elevated.cgColor
+      layer?.borderWidth = 1
+      layer?.borderColor = (hovered ? PhiTheme.accent.withAlphaComponent(0.45) : PhiTheme.border)
+        .cgColor
+      label.textColor = PhiTheme.textPrimary
+      layer?.shadowOpacity = 0
+    }
   }
 }
 
