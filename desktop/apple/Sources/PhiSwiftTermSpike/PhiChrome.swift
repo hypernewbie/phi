@@ -47,9 +47,13 @@ final class PhiHeaderView: NSView {
   var onCatalog: (() -> Void)?
   var onCopy: (() -> Void)?
   var onClosePane: (() -> Void)?
+  var onMarkdown: (() -> Void)?
+  var onDiff: (() -> Void)?
 
   let copyButton = NSButton()
   let closeButton = NSButton()
+  let markdownButton = NSButton()
+  let diffButton = NSButton()
   private let logo = NSTextField(labelWithString: "Φ")
   private let brand = NSTextField(labelWithString: "phi")
   private let divider = NSView()
@@ -88,6 +92,22 @@ final class PhiHeaderView: NSView {
     titleLabel.lineBreakMode = .byTruncatingTail
     titleLabel.maximumNumberOfLines = 1
     addSubview(titleLabel)
+
+    PhiTheme.styleQuietButton(markdownButton, title: "MD")
+    markdownButton.font = PhiTheme.ui(11)
+    markdownButton.target = self
+    markdownButton.action = #selector(markdownClicked)
+    markdownButton.toolTip = "Show the markdown viewer"
+    markdownButton.setAccessibilityLabel("Show the markdown viewer")
+    addSubview(markdownButton)
+
+    PhiTheme.styleQuietButton(diffButton, title: "Diff")
+    diffButton.font = PhiTheme.ui(11)
+    diffButton.target = self
+    diffButton.action = #selector(diffClicked)
+    diffButton.toolTip = "Show the git diff"
+    diffButton.setAccessibilityLabel("Show the git diff")
+    addSubview(diffButton)
 
     PhiTheme.styleQuietButton(copyButton, title: "Copy")
     copyButton.font = PhiTheme.ui(11)
@@ -138,6 +158,8 @@ final class PhiHeaderView: NSView {
     let catalogWidth: CGFloat = 82
     let copyWidth: CGFloat = 64
     let closeWidth: CGFloat = 64
+    let mdWidth: CGFloat = 52
+    let diffWidth: CGFloat = 60
     let gap: CGFloat = 8
     let buttonY = (bounds.height - 28) / 2
     catalogButton.frame = NSRect(
@@ -149,18 +171,30 @@ final class PhiHeaderView: NSView {
     copyButton.frame = NSRect(
       x: closeButton.frame.minX - gap - copyWidth, y: buttonY,
       width: copyWidth, height: 28)
+    diffButton.frame = NSRect(
+      x: copyButton.frame.minX - gap - diffWidth, y: buttonY,
+      width: diffWidth, height: 28)
+    markdownButton.frame = NSRect(
+      x: diffButton.frame.minX - gap - mdWidth, y: buttonY,
+      width: mdWidth, height: 28)
     let titleX = Self.trafficLightInset + 80
     titleLabel.frame = NSRect(
       x: titleX, y: center + 2,
-      width: max(bounds.width - titleX - copyButton.frame.width
-        - closeButton.frame.width - catalogWidth - 16 - gap * 3 - 16, 10),
-      height: 18)
+      width: max(markdownButton.frame.minX - gap - titleX, 10), height: 18)
     hairline.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 1)
     accentTrace.frame = NSRect(x: 0, y: 1, width: bounds.width, height: 1)
   }
 
   @objc private func copyClicked() {
     onCopy?()
+  }
+
+  @objc private func markdownClicked() {
+    onMarkdown?()
+  }
+
+  @objc private func diffClicked() {
+    onDiff?()
   }
 
   @objc private func closeClicked() {
@@ -386,7 +420,7 @@ final class PhiSessionSidebar: NSView {
     let id: String
     let title: String
     let subtitle: String
-    var status: Status = .recovering
+    var status: Status?
   }
 
   var items: [Item] = [] {
@@ -400,6 +434,7 @@ final class PhiSessionSidebar: NSView {
   var onSelect: ((String) -> Void)?
   var onNew: (() -> Void)?
   var onCoderFilter: (() -> Void)?
+  var onRefresh: (() -> Void)?
   private(set) var selectedCoder: String?
   var footerText: String {
     get { footerLabel.stringValue }
@@ -407,6 +442,7 @@ final class PhiSessionSidebar: NSView {
   }
 
   let newButton = NSButton()
+  let refreshButton = NSButton()
   private let coderBar = NSView()
   private var coderButtons: [String: NSButton] = [:]
   private let footer = NSView()
@@ -434,6 +470,19 @@ final class PhiSessionSidebar: NSView {
         .kern: 1,
       ])
     addSubview(headerLabel)
+
+    PhiTheme.styleQuietButton(refreshButton, title: "↻")
+    refreshButton.attributedTitle = NSAttributedString(
+      string: "↻",
+      attributes: [
+        .foregroundColor: PhiTheme.textMuted,
+        .font: PhiTheme.ui(12),
+      ])
+    refreshButton.toolTip = "Refresh the session list"
+    refreshButton.setAccessibilityLabel("Refresh sessions")
+    refreshButton.target = self
+    refreshButton.action = #selector(refreshClicked)
+    addSubview(refreshButton)
 
     hairline.wantsLayer = true
     hairline.layer?.backgroundColor = PhiTheme.border.cgColor
@@ -511,7 +560,11 @@ final class PhiSessionSidebar: NSView {
     headerLabel.frame = NSRect(
       x: 16, y: bounds.height - PhiChrome.sidebarHeaderHeight
         + (PhiChrome.sidebarHeaderHeight - 14) / 2,
-      width: bounds.width - 32, height: 14)
+      width: bounds.width - 60, height: 14)
+    refreshButton.frame = NSRect(
+      x: bounds.width - 34, y: bounds.height - PhiChrome.sidebarHeaderHeight
+        + (PhiChrome.sidebarHeaderHeight - 22) / 2,
+      width: 22, height: 22)
     hairline.frame = NSRect(
       x: 0, y: bounds.height - PhiChrome.sidebarHeaderHeight,
       width: bounds.width, height: 1)
@@ -611,6 +664,10 @@ final class PhiSessionSidebar: NSView {
     onNew?()
   }
 
+  @objc private func refreshClicked() {
+    onRefresh?()
+  }
+
   @objc private func coderClicked(_ sender: NSButton) {
     guard let id = sender.identifier?.rawValue else { return }
     selectedCoder = (selectedCoder == id) ? nil : id
@@ -652,7 +709,7 @@ private final class PhiSessionRow: NSView {
     didSet { applyAppearance() }
   }
 
-  var status: PhiSessionSidebar.Status = .recovering {
+  var status: PhiSessionSidebar.Status? {
     didSet { applyStatus() }
   }
 
@@ -740,6 +797,7 @@ private final class PhiSessionRow: NSView {
   }
 
   private func applyStatus() {
+    statusDot.isHidden = (status == nil)
     switch status {
     case .attached:
       statusDot.layer?.backgroundColor = PhiTheme.active.cgColor
@@ -753,6 +811,8 @@ private final class PhiSessionRow: NSView {
       statusDot.layer?.shadowRadius = 5
     case .offline:
       statusDot.layer?.backgroundColor = PhiTheme.textDim.cgColor
+      statusDot.layer?.shadowOpacity = 0
+    case nil:
       statusDot.layer?.shadowOpacity = 0
     }
   }

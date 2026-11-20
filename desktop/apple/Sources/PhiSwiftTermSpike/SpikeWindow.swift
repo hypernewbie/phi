@@ -24,6 +24,16 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
   private(set) var header = PhiHeaderView()
   private(set) var rail = PhiServerRail()
   private(set) var sidebar = PhiSessionSidebar()
+  private(set) var rightPanel = PhiRightPanel()
+  private var rightPanelVisible = false
+  /// The server API backing the sidebar sessions and the right panels.
+  var api: PhiAPI? {
+    get { rightPanel.api }
+    set {
+      rightPanel.api = newValue
+      refreshSessions()
+    }
+  }
 
   private var tabs: [PaneTab] = []
   private(set) var activeTab: PaneTab?
@@ -63,6 +73,8 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
   var onAddServer: ((SpikeWindow) -> Void)?
   /// A rail chip click: the owner raises or opens that server.
   var onSelectServer: ((URL) -> Void)?
+  /// A session row click: the owner resumes that session.
+  var onResumeSession: ((PhiSession) -> Void)?
 
   /// The tab whose terminal is on screen.
   private var currentTab: PaneTab { activeTab ?? unstartedTab }
@@ -113,12 +125,16 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
       x: PhiChrome.railWidth, y: 0,
       width: PhiChrome.sidebarWidth, height: mainHeight)
     sidebar.autoresizingMask = [.height]
-    sidebar.onSelect = { [weak self] id in self?.selectTab(paneID: id) }
+    sidebar.onSelect = { [weak self] id in
+      guard let self, let session = self.sessions.first(where: { $0.id == id }) else { return }
+      self.onResumeSession?(session)
+    }
     sidebar.onNew = { [weak self] in
       guard let self else { return }
       self.onNewTab?(self)
     }
-    sidebar.onCoderFilter = { [weak self] in self?.refreshStrip() }
+    sidebar.onCoderFilter = { [weak self] in self?.refreshSessions() }
+    sidebar.onRefresh = { [weak self] in self?.refreshSessions() }
     rootView.addSubview(sidebar)
 
     terminalContainer.frame = NSRect(
@@ -161,6 +177,12 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
     composer.onEscape = { [weak self] in self?.focusTerminal() }
     rootView.addSubview(composer)
 
+    rightPanel.frame = NSRect(
+      x: contentWidth - 420, y: 0, width: 420, height: mainHeight)
+    rightPanel.autoresizingMask = [.height, .minXMargin]
+    rightPanel.isHidden = true
+    rootView.addSubview(rightPanel)
+
     header.frame = NSRect(
       x: 0, y: mainHeight, width: contentWidth, height: PhiChrome.headerHeight)
     header.autoresizingMask = [.width, .minYMargin]
@@ -174,6 +196,8 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
       self.terminalView.copy(self)
     }
     header.onClosePane = { [weak self] in self?.closeActiveTab() }
+    header.onMarkdown = { [weak self] in self?.togglePanel(.markdown) }
+    header.onDiff = { [weak self] in self?.togglePanel(.diff) }
     rootView.addSubview(header)
 
     updateMinimumContentSize(for: placeholder)
@@ -300,7 +324,6 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
     tab.onStatus = { [weak self, weak tab] status in
       guard let self, let tab else { return }
       self.statuses[tab.paneID] = status
-      self.sidebar.setStatus(self.sidebarStatus(for: tab.paneID), for: tab.paneID)
       if self.currentTab === tab { self.renderStatus(status) }
     }
     tab.onTerminalReplaced = { [weak self, weak tab] retired, replacement in
@@ -313,29 +336,83 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
     }
   }
 
-  private func refreshStrip() {
-    tabStrip.items = tabs.map { PhiTabStrip.Item(id: $0.paneID, title: $0.title) }
-    let visible: [PaneTab]
-    if let coder = sidebar.selectedCoder {
-      visible = tabs.filter { $0.coder == coder }
-    } else {
-      visible = tabs
+  /// Shows or hides the right panel; the terminal gives way to it.
+  func togglePanel(_ kind: PhiRightPanel.Kind) {
+    rightPanelVisible = rightPanel.isHidden || rightPanel.kind != kind
+    rightPanel.kind = kind
+    rightPanel.isHidden = !rightPanelVisible
+    if rightPanelVisible {
+      rightPanel.reload()
+      rightPanel.layoutSubtreeIfNeeded()
     }
-    sidebar.items = visible.map {
-      PhiSessionSidebar.Item(
-        id: $0.paneID,
-        title: $0.title,
-        subtitle: String($0.paneID.prefix(8)),
-        status: sidebarStatus(for: $0.paneID))
-    }
-    sidebar.activeID = visible.contains(where: { $0 === activeTab }) ? activeTab?.paneID : nil
-    header.title = activeTab?.title ?? ""
+    relayoutTerminalArea()
   }
 
-  private func sidebarStatus(for paneID: String) -> PhiSessionSidebar.Status {
-    guard let status = statuses[paneID] else { return .recovering }
-    if status.attached { return .attached }
-    return status.recovering ? .recovering : .offline
+  /// The sessions behind the sidebar rows.
+  private(set) var sessions: [PhiSession] = []
+
+  /// The sidebar's session rows, driven by the delegate's session fetch.
+  func setSessions(_ sessions: [PhiSession]) {
+    self.sessions = sessions
+    let formatter = RelativeDateTimeFormatter()
+    formatter.unitsStyle = .abbreviated
+    sidebar.items = sessions.map { session in
+      PhiSessionSidebar.Item(
+        id: session.id,
+        title: session.title.isEmpty ? session.id : session.title,
+        subtitle: formatter.localizedString(
+          for: session.timeUpdated, relativeTo: Date()),
+        status: nil)
+    }
+  }
+
+  func refreshSessions() {
+    guard let api else { return }
+    let coder = sidebar.selectedCoder ?? "bash"
+    Task { [weak self] in
+      guard let self else { return }
+      do {
+        let sessions = try await api.sessions(coder: coder)
+        let version = try? await api.version()
+        await MainActor.run {
+          self.setSessions(sessions)
+          if let version { self.sidebar.footerText = "phi \(version)" }
+        }
+      } catch {
+        await MainActor.run {
+          self.sidebar.footerText = "sessions: \(error)"
+        }
+      }
+    }
+  }
+
+  private func relayoutTerminalArea() {
+    let content = rootView.bounds
+    let panelWidth: CGFloat = rightPanelVisible ? 420 : 0
+    terminalContainer.frame = NSRect(
+      x: PhiChrome.railWidth + PhiChrome.sidebarWidth,
+      y: PhiStatusStrip.height + PhiComposerView.barHeight,
+      width: content.width - PhiChrome.railWidth - PhiChrome.sidebarWidth - panelWidth,
+      height: content.height - PhiChrome.headerHeight
+        - PhiStatusStrip.height - PhiComposerView.barHeight - PhiTabStrip.height)
+    tabStrip.frame = NSRect(
+      x: PhiChrome.railWidth + PhiChrome.sidebarWidth,
+      y: content.height - PhiChrome.headerHeight - PhiTabStrip.height,
+      width: terminalContainer.frame.width, height: PhiTabStrip.height)
+    composer.frame = NSRect(
+      x: PhiChrome.railWidth + PhiChrome.sidebarWidth,
+      y: PhiStatusStrip.height,
+      width: terminalContainer.frame.width, height: PhiComposerView.barHeight)
+    statusStrip.frame = NSRect(
+      x: PhiChrome.railWidth + PhiChrome.sidebarWidth,
+      y: 0, width: terminalContainer.frame.width, height: PhiStatusStrip.height)
+    terminalContainer.clipsToBounds = true
+    fitTerminalToViewport()
+  }
+
+  private func refreshStrip() {
+    tabStrip.items = tabs.map { PhiTabStrip.Item(id: $0.paneID, title: $0.title) }
+    header.title = activeTab?.title ?? ""
   }
 
   private func swapTerminalView(retired: SpikeTerminalView, replacement: SpikeTerminalView) {

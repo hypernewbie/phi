@@ -5,28 +5,37 @@ import XCTest
 
 final class PhiChromeTests: XCTestCase {
   @MainActor
-  func testSidebarTracksOpenTabsAndSelection() throws {
+  func testSidebarListsSessionsAndResumesThem() throws {
     let controller = SpikeWindow()
     let window = try XCTUnwrap(controller.window)
     defer {
       controller.closeSession()
       window.close()
     }
+    let old = Date().addingTimeInterval(-3600)
+    let sessions = [
+      PhiSession(
+        id: "s1", title: "refactor the parser", cwd: "/tmp/w", coder: "claude",
+        timeUpdated: old),
+      PhiSession(
+        id: "s2", title: "", cwd: "/tmp/w", coder: "claude", timeUpdated: Date()),
+    ]
+    controller.setSessions(sessions)
+    XCTAssertEqual(controller.sidebar.items.map(\.id), ["s1", "s2"])
+    XCTAssertEqual(controller.sidebar.items.map(\.title), ["refactor the parser", "s2"])
+    for item in controller.sidebar.items {
+      XCTAssertNil(item.status, "server sessions carry no live dot")
+    }
+
+    var resumed: PhiSession?
+    controller.onResumeSession = { resumed = $0 }
+    controller.sidebar.onSelect?("s1")
+    XCTAssertEqual(resumed?.id, "s1")
+
+    // Open panes stay in the tab strip, not the session list.
     controller.addTab(paneID: "pane-a", title: "bash")
-    controller.addTab(paneID: "pane-b", title: "pi")
-
-    XCTAssertEqual(controller.sidebar.items.map(\.id), ["pane-a", "pane-b"])
-    XCTAssertEqual(controller.sidebar.items.map(\.title), ["bash", "pi"])
-    XCTAssertEqual(controller.sidebar.activeID, "pane-b")
-    XCTAssertEqual(controller.header.title, "pi")
-
-    controller.selectTab(paneID: "pane-a")
-    XCTAssertEqual(controller.sidebar.activeID, "pane-a")
-    XCTAssertEqual(controller.header.title, "bash")
-
-    controller.sidebar.onSelect?("pane-b")
-    XCTAssertEqual(controller.sidebar.activeID, "pane-b")
-    XCTAssertEqual(controller.header.title, "pi")
+    XCTAssertEqual(controller.sidebar.items.map(\.id), ["s1", "s2"])
+    XCTAssertEqual(controller.tabCount, 1)
   }
 
   @MainActor
@@ -117,37 +126,58 @@ final class PhiChromeTests: XCTestCase {
       controller.closeSession()
       window.close()
     }
-    controller.addTab(paneID: "pane-a", title: "bash")
-    XCTAssertEqual(controller.sidebar.status(for: "pane-a"), .recovering)
-
-    controller.updateStatus(PaneSession.Snapshot(
-      frame: .init(cols: 80, rows: [], colored: []), cursor: nil,
-      status: .init(attached: true), statusLine: "attached"))
-    XCTAssertEqual(controller.sidebar.status(for: "pane-a"), .attached)
+    controller.setSessions([
+      PhiSession(
+        id: "s1", title: "session", cwd: "/tmp/w", coder: "bash", timeUpdated: Date()),
+    ])
+    XCTAssertNil(controller.sidebar.status(for: "s1"), "sessions have no live dot")
+    XCTAssertNil(controller.sidebar.items.first?.status)
 
     controller.serverLabel = "127.0.0.1:17071"
     XCTAssertEqual(controller.sidebar.footerText, "127.0.0.1:17071")
   }
 
   @MainActor
-  func testCoderBandFiltersTheSessionList() throws {
+  func testCoderBandSelectsTheCoderAndSignalsARefetch() throws {
     let controller = SpikeWindow()
     let window = try XCTUnwrap(controller.window)
     defer {
       controller.closeSession()
       window.close()
     }
-    controller.addTab(paneID: "pane-a", title: "bash", coder: "bash")
-    controller.addTab(paneID: "pane-b", title: "pi", coder: "pi")
-    XCTAssertEqual(controller.sidebar.items.map(\.id), ["pane-a", "pane-b"])
+    var refetches: [String?] = []
+    controller.sidebar.onCoderFilter = { refetches.append(controller.sidebar.selectedCoder) }
 
     controller.sidebar.coderButton("pi")?.performClick(nil)
-    XCTAssertEqual(controller.sidebar.items.map(\.id), ["pane-b"])
     XCTAssertEqual(controller.sidebar.selectedCoder, "pi")
-
     controller.sidebar.coderButton("pi")?.performClick(nil)
     XCTAssertNil(controller.sidebar.selectedCoder)
-    XCTAssertEqual(controller.sidebar.items.map(\.id), ["pane-a", "pane-b"])
+    XCTAssertEqual(refetches, ["pi", nil], "every band change signals a session refetch")
+  }
+
+  @MainActor
+  func testHeaderPanelButtonsToggleTheRightPanel() throws {
+    let controller = SpikeWindow()
+    let window = try XCTUnwrap(controller.window)
+    defer {
+      controller.closeSession()
+      window.close()
+    }
+    XCTAssertTrue(controller.rightPanel.isHidden, "the terminal owns the space by default")
+    let before = controller.terminalView.superview?.frame.width ?? 0
+
+    controller.header.markdownButton.performClick(nil)
+    XCTAssertFalse(controller.rightPanel.isHidden)
+    XCTAssertEqual(controller.rightPanel.kind, .markdown)
+    let withPanel = controller.terminalView.superview?.frame.width ?? 0
+    XCTAssertLessThan(withPanel, before, "the terminal gives way to the panel")
+
+    controller.header.diffButton.performClick(nil)
+    XCTAssertEqual(controller.rightPanel.kind, .diff)
+
+    controller.header.diffButton.performClick(nil)
+    XCTAssertTrue(controller.rightPanel.isHidden, "the same button hides the panel again")
+    XCTAssertEqual(controller.terminalView.superview?.frame.width ?? 0, before)
   }
 
   @MainActor

@@ -124,6 +124,15 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
   private var catalog: SpikeCatalogWindow?
   private var picker: PhiServerPickerWindow?
   private var windows: [SpikeWindow] = []
+  private var apis: [URL: PhiAPI] = [:]
+
+  /// One API client per origin; the credentials are origin-scoped.
+  private func api(for origin: URL) -> PhiAPI {
+    if let existing = apis[origin] { return existing }
+    let created = PhiAPI(origin: origin)
+    apis[origin] = created
+    return created
+  }
 
   init(options: SpikeOptions) {
     self.options = options
@@ -188,6 +197,15 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
           auxWindows: { [weak self] in
             guard let self, let picker = self.picker, let window = picker.window else { return [] }
             return [window]
+          },
+          beforeCapture: { [weak self] in
+            guard let self else { return }
+            if let coder = request.sessionsCoder {
+              self.windows.first?.sidebar.coderButton(coder)?.performClick(nil)
+            }
+            if let panel = request.panel {
+              self.windows.first?.togglePanel(panel)
+            }
           })
         fputs("PhiSwiftTermSpike: wrote \(request.imagePath.path)\n", stderr)
       } catch {
@@ -242,6 +260,10 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
       return error.localizedDescription
     }
     controller.serverLabel = origin.host ?? origin.absoluteString
+    controller.api = api(for: origin)
+    controller.onResumeSession = { [weak self] session in
+      self?.resume(session: session, origin: origin)
+    }
     servers.add(origin)
     refreshAllRails()
 #if DEBUG
@@ -327,6 +349,22 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
     }
     picker.showWindow(nil)
     picker.window?.makeKeyAndOrderFront(nil)
+  }
+
+  /// Resumes one server session: spawn a pane for it, then open the window.
+  private func resume(session: PhiSession, origin: URL) {
+    let client = api(for: origin)
+    Task { @MainActor in
+      do {
+        let paneID = try await client.spawn(
+          coder: session.coder, cwd: session.cwd, sessionID: session.id)
+        _ = self.open(
+          origin: origin, pane: paneID, title: session.title, coder: session.coder,
+          password: nil)
+      } catch {
+        NSLog("phi: resume failed: \(error)")
+      }
+    }
   }
 
   /// Drops a window that never got a pane, so a failed attach leaves nothing.

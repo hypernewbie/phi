@@ -26,6 +26,10 @@ enum SpikeUIDump {
     let windowSize: NSSize?
     /// Opens the add-server picker before the capture.
     let openPicker: Bool
+    /// Opens the right panel (md|diff) on the first terminal window.
+    let panel: PhiRightPanel.Kind?
+    /// Clicks a coder chip before the capture, so the session list is loaded.
+    let sessionsCoder: String?
 
     /// Reads the environment, or returns nil when no capture was requested.
     static func fromEnvironment(
@@ -40,19 +44,29 @@ enum SpikeUIDump {
               width >= 600, height >= 400 else { return nil }
         return NSSize(width: width, height: height)
       }
+      let panel: PhiRightPanel.Kind? = {
+        switch environment["PHI_SPIKE_UI_PANEL"] {
+        case "md": return .markdown
+        case "diff": return .diff
+        default: return nil
+        }
+      }()
       return Request(
         imagePath: URL(fileURLWithPath: path),
         connectOrigin: origin,
         attachPanes: Int(environment["PHI_SPIKE_UI_ATTACH"] ?? "") ?? 0,
         windowSize: size,
-        openPicker: environment["PHI_SPIKE_UI_PICKER"] == "1")
+        openPicker: environment["PHI_SPIKE_UI_PICKER"] == "1",
+        panel: panel,
+        sessionsCoder: environment["PHI_SPIKE_UI_CODER"])
     }
   }
 
   static func run(
     _ request: Request, on catalog: SpikeCatalogWindow,
     terminalWindows: () -> [SpikeWindow] = { [] },
-    auxWindows: () -> [NSWindow] = { [] }
+    auxWindows: () -> [NSWindow] = { [] },
+    beforeCapture: (() async -> Void)? = nil
   ) async throws {
     // request.openPicker is honored by the owner, which shows the picker
     // before handing the capture request here.
@@ -67,6 +81,12 @@ enum SpikeUIDump {
         // Let the new session attach before anything is captured.
         try await Task.sleep(nanoseconds: 3_000_000_000)
       }
+    }
+    // Window-level capture prep (coder chip, panels) runs after the attach,
+    // because the windows exist only then.
+    if let beforeCapture {
+      await beforeCapture()
+      try await Task.sleep(nanoseconds: 2_500_000_000)
     }
     // Let the layout and any row views settle before reading the pixels.
     for _ in 0..<3 {
@@ -101,6 +121,11 @@ enum SpikeUIDump {
         "pngBytes": capture.bytes, "statusText": controller.statusText,
         "firstResponder": controller.window?.firstResponder.map { String(describing: type(of: $0)) } ?? "",
         "tabs": controller.tabCount,
+        "panel": [
+          "visible": !controller.rightPanel.isHidden,
+          "kind": controller.rightPanel.kind == .markdown ? "md" : "diff",
+          "status": controller.rightPanel.statusText,
+        ],
         "headerTitle": controller.header.title,
         "sidebar": controller.sidebar.items.map {
           [

@@ -167,10 +167,18 @@ Saved servers persist across launches, and each chip wears the desktop's stable 
 from the canonical hostname (Φ/φ stay out of the pool). The rail's **＋** opens the desktop-style
 **Add Phi server** picker; clicking a chip raises that server's newest window or opens its pane
 list. Attaching a pane saves its server, and panes from another server open their own window
-instead of joining a foreign server's tabs. The window uses a full-size content view, so the native
-traffic lights sit inside the header and the brand starts clear of them. `PHI_SPIKE_UI_SIZE=WxH`
-captures the same grid at a compact window size, and `PHI_SPIKE_UI_PICKER=1` adds the picker window
-to a capture.
+instead of joining a foreign server's tabs.
+
+The sidebar lists the server's resumable sessions for the selected coder (`/api/sessions`): the
+coder band picks the coder, **↻** refetches, and clicking a session resumes it by spawning a pane
+with its session id. The footer carries the server's version. Header **MD** and **Diff** toggle a
+right panel beside the terminal: the markdown viewer lists the server's markdown dirs
+(`/api/markdown/files`) and renders the file in a dark web view (headings, lists, fences, quotes,
+emphasis, links, images through the asset endpoint); the diff viewer spawns the server's diff pane
+and renders its raw replay with the web panel's line colors. `PHI_SPIKE_UI_SIZE=WxH` captures the
+same grid at a compact window size, `PHI_SPIKE_UI_PICKER=1` adds the picker window to a capture,
+`PHI_SPIKE_UI_PANEL=md|diff` opens a panel, and `PHI_SPIKE_UI_CODER=<id>` selects the coder whose
+sessions the sidebar loads.
 
 ## Prompt composer
 
