@@ -22,6 +22,8 @@ enum SpikeUIDump {
     /// How many listed panes to attach before capturing; 0 captures the
     /// catalog alone.
     let attachPanes: Int
+    /// Optional terminal-window content size for the capture.
+    let windowSize: NSSize?
 
     /// Reads the environment, or returns nil when no capture was requested.
     static func fromEnvironment(
@@ -29,10 +31,18 @@ enum SpikeUIDump {
     ) -> Request? {
       guard let path = environment["PHI_SPIKE_UI_DUMP"], path.hasPrefix("/") else { return nil }
       let origin = environment["PHI_SPIKE_UI_CONNECT"].flatMap(SpikeOptions.origin(from:))
+      let size = environment["PHI_SPIKE_UI_SIZE"].flatMap { raw -> NSSize? in
+        let parts = raw.split(separator: "x")
+        guard parts.count == 2,
+              let width = Double(parts[0]), let height = Double(parts[1]),
+              width >= 600, height >= 400 else { return nil }
+        return NSSize(width: width, height: height)
+      }
       return Request(
         imagePath: URL(fileURLWithPath: path),
         connectOrigin: origin,
-        attachPanes: Int(environment["PHI_SPIKE_UI_ATTACH"] ?? "") ?? 0)
+        attachPanes: Int(environment["PHI_SPIKE_UI_ATTACH"] ?? "") ?? 0,
+        windowSize: size)
     }
   }
 
@@ -70,13 +80,23 @@ enum SpikeUIDump {
     let terminals = terminalWindows()
     var terminalRecords: [[String: Any]] = []
     for (index, controller) in terminals.enumerated() {
+      if let size = request.windowSize {
+        controller.window?.setContentSize(size)
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        try await Task.sleep(nanoseconds: 300_000_000)
+      }
       let path = request.imagePath.deletingPathExtension()
         .appendingPathExtension("terminal-\(index)").appendingPathExtension("png")
       let capture = try await controller.writeUIDumpPNG(to: path)
       terminalRecords.append([
         "window": controller.window?.title ?? "", "file": path.lastPathComponent,
         "width": capture.width, "height": capture.height,
-        "pngBytes": capture.bytes, "statusText": controller.statusText, "firstResponder": controller.window?.firstResponder.map { String(describing: type(of: $0)) } ?? "",
+        "pngBytes": capture.bytes, "statusText": controller.statusText,
+        "firstResponder": controller.window?.firstResponder.map { String(describing: type(of: $0)) } ?? "",
+        "tabs": controller.tabCount,
+        "headerTitle": controller.header.title,
+        "sidebar": controller.sidebar.items.map { ["id": $0.id, "title": $0.title] },
+        "sidebarActive": controller.sidebar.activeID ?? "",
       ])
     }
     record["terminals"] = terminalRecords

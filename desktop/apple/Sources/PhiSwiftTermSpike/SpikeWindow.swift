@@ -21,6 +21,9 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
   private let composer = PhiComposerView()
   private let statusStrip = PhiStatusStrip()
   private let tabStrip = PhiTabStrip()
+  private(set) var header = PhiHeaderView()
+  private(set) var rail = PhiServerRail()
+  private(set) var sidebar = PhiSessionSidebar()
 
   private var tabs: [PaneTab] = []
   private(set) var activeTab: PaneTab?
@@ -62,11 +65,14 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
 
   init() {
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 1000, height: 620),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered, defer: false)
     super.init(window: window)
     window.title = "Phi"
+    window.titleVisibility = .hidden
+    window.titlebarAppearsTransparent = true
+    window.isMovableByWindowBackground = true
     window.backgroundColor = PhiTheme.base
     window.delegate = self
     window.isReleasedWhenClosed = false
@@ -74,15 +80,43 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
     rootView.autoresizingMask = [.width, .height]
     window.contentView = rootView
 
+    let contentWidth: CGFloat = 1200
+    let contentHeight: CGFloat = 800
+    let mainX = PhiChrome.railWidth + PhiChrome.sidebarWidth
+    let mainWidth = contentWidth - mainX
+    let mainHeight = contentHeight - PhiChrome.headerHeight
+
+    rail.frame = NSRect(
+      x: 0, y: 0, width: PhiChrome.railWidth, height: mainHeight)
+    rail.autoresizingMask = [.height]
+    rail.onOpenCatalog = { [weak self] in
+      guard let self else { return }
+      self.onNewTab?(self)
+    }
+    rootView.addSubview(rail)
+
+    sidebar.frame = NSRect(
+      x: PhiChrome.railWidth, y: 0,
+      width: PhiChrome.sidebarWidth, height: mainHeight)
+    sidebar.autoresizingMask = [.height]
+    sidebar.onSelect = { [weak self] id in self?.selectTab(paneID: id) }
+    sidebar.onNew = { [weak self] in
+      guard let self else { return }
+      self.onNewTab?(self)
+    }
+    rootView.addSubview(sidebar)
+
     terminalContainer.frame = NSRect(
-      x: 0, y: 22 + PhiComposerView.barHeight, width: 1000,
-      height: 598 - PhiComposerView.barHeight - PhiTabStrip.height)
+      x: mainX, y: 22 + PhiComposerView.barHeight, width: mainWidth,
+      height: mainHeight - PhiStatusStrip.height
+        - PhiComposerView.barHeight - PhiTabStrip.height)
     terminalContainer.autoresizingMask = [.width, .height]
     terminalContainer.clipsToBounds = true
     rootView.addSubview(terminalContainer)
 
     tabStrip.frame = NSRect(
-      x: 0, y: 620 - PhiTabStrip.height, width: 1000, height: PhiTabStrip.height)
+      x: mainX, y: mainHeight - PhiTabStrip.height,
+      width: mainWidth, height: PhiTabStrip.height)
     tabStrip.autoresizingMask = [.width, .minYMargin]
     tabStrip.onSelect = { [weak self] id in self?.selectTab(paneID: id) }
     tabStrip.onClose = { [weak self] id in self?.closeTab(paneID: id) }
@@ -97,18 +131,30 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
     terminalContainer.addSubview(placeholder)
 
     statusStrip.text = "connecting"
-    statusStrip.frame = NSRect(x: 0, y: 0, width: 1000, height: PhiStatusStrip.height)
+    statusStrip.frame = NSRect(
+      x: mainX, y: 0, width: mainWidth, height: PhiStatusStrip.height)
     statusStrip.autoresizingMask = [.width, .maxYMargin]
 
     // Phi's footer: a panel strip with a hairline above it.
     rootView.addSubview(statusStrip)
 
     // The prompt bar sits above the status strip, like the web app's input bar.
-    composer.frame = NSRect(x: 0, y: 22, width: 1000, height: PhiComposerView.barHeight)
+    composer.frame = NSRect(
+      x: mainX, y: 22, width: mainWidth, height: PhiComposerView.barHeight)
     composer.autoresizingMask = [.width, .maxYMargin]
     composer.onSend = { [weak self] text in self?.sendPrompt(text) ?? false }
     composer.onEscape = { [weak self] in self?.focusTerminal() }
     rootView.addSubview(composer)
+
+    header.frame = NSRect(
+      x: 0, y: mainHeight, width: contentWidth, height: PhiChrome.headerHeight)
+    header.autoresizingMask = [.width, .minYMargin]
+    header.onCatalog = { [weak self] in
+      guard let self else { return }
+      self.onNewTab?(self)
+    }
+    rootView.addSubview(header)
+
     updateMinimumContentSize(for: placeholder)
     wire(unstartedTab)
   }
@@ -172,6 +218,8 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
     guard let tab = tabs.first(where: { $0.paneID == paneID }) else { return }
     if activeTab === tab {
       tabStrip.activeID = paneID
+      sidebar.activeID = paneID
+      header.title = tab.title
       return
     }
     // Switching tabs keeps the keyboard where the user left it: a prompt being
@@ -185,6 +233,8 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
     paneTitle = tab.title
     terminalContainer.addSubview(tab.terminalView)
     tabStrip.activeID = tab.paneID
+    sidebar.activeID = tab.paneID
+    header.title = tab.title
     composer.draftKey = tab.draftKey
     renderStatus(statuses[tab.paneID])
     updateMinimumContentSize(for: tab.terminalView)
@@ -238,6 +288,14 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
 
   private func refreshStrip() {
     tabStrip.items = tabs.map { PhiTabStrip.Item(id: $0.paneID, title: $0.title) }
+    sidebar.items = tabs.map {
+      PhiSessionSidebar.Item(
+        id: $0.paneID,
+        title: $0.title,
+        subtitle: String($0.paneID.prefix(8)))
+    }
+    sidebar.activeID = activeTab?.paneID
+    header.title = activeTab?.title ?? ""
   }
 
   private func swapTerminalView(retired: SpikeTerminalView, replacement: SpikeTerminalView) {
@@ -518,10 +576,11 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
     let dimensions = view.terminalDimensions
     let optimal = view.getOptimalFrameSize()
     let minimum = NSSize(
-      width: max(
+      width: PhiChrome.railWidth + PhiChrome.sidebarWidth + max(
         optimal.width / CGFloat(dimensions.cols) * 2 + Self.terminalPadding * 2,
         PhiComposerView.minimumWidth),
-      height: optimal.height / CGFloat(dimensions.rows) + PhiStatusStrip.height
+      height: PhiChrome.headerHeight
+        + optimal.height / CGFloat(dimensions.rows) + PhiStatusStrip.height
         + PhiComposerView.barHeight + PhiTabStrip.height)
     window?.contentMinSize = minimum
   }

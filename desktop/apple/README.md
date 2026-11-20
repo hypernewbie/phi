@@ -140,7 +140,8 @@ PHI_SPIKE_UI_ATTACH=1 \
 | --- | --- |
 | `PHI_SPIKE_UI_DUMP` | Absolute `.png` path. Required; without it nothing is captured |
 | `PHI_SPIKE_UI_CONNECT` | Optional http(s) origin loaded into the catalog before the capture |
-| `PHI_SPIKE_UI_ATTACH` | `1` attaches the first listed pane and lets it connect before the capture |
+| `PHI_SPIKE_UI_ATTACH` | `N` attaches the first N listed panes and lets them connect before the capture |
+| `PHI_SPIKE_UI_SIZE` | Optional terminal-window content size, `WxH` (minimum 600x400), for compact-size captures |
 
 The app writes the catalog PNG plus one PNG per terminal window, a JSON sidecar with window size, pane count, status, and file names, then exits.
 A terminal window is captured as a whole: the window's layers first, then the terminal view's own layer drawn into it, because SwiftTerm hosts its pixels in a layer that an ancestor render does not include.
@@ -154,6 +155,13 @@ The client wears Phi's own design tokens, taken from `web/style.css` and mirrore
 `Sources/PhiSwiftTermSpike/PhiTheme.swift`: the same near-black surfaces, the purple accent for
 primary actions, muted grey secondary text, and a monospace voice for pane ids and the status line.
 A capture session does not overwrite the remembered server address.
+
+The terminal window follows the desktop shell grid: a 48-point header (`Φ phi`, the active pane, and
+**Catalog**), a 72-point server rail with the active-server chip and add action, a 260-point
+`SESSIONS` sidebar with `.session-item` rows and a **New Session** button, then the tab strip,
+terminal, composer, and status footer. The window uses a full-size content view, so the native
+traffic lights sit inside the header and the brand starts clear of them. `PHI_SPIKE_UI_SIZE=WxH`
+captures the same grid at a compact window size.
 
 ## Prompt composer
 
