@@ -41,6 +41,8 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
   var paneID = ""
   /// What the active tab calls its pane: the pane title, or its coder.
   var paneTitle = "pane"
+  /// The coder of the pane the first tab will attach.
+  var paneCoder = ""
   /// The server host shown in the sidebar footer.
   var serverLabel = "" {
     didSet { sidebar.footerText = serverLabel.isEmpty ? "phi" : serverLabel }
@@ -108,6 +110,7 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
       guard let self else { return }
       self.onNewTab?(self)
     }
+    sidebar.onCoderFilter = { [weak self] in self?.refreshStrip() }
     rootView.addSubview(sidebar)
 
     terminalContainer.frame = NSRect(
@@ -176,7 +179,9 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
   // MARK: tabs
 
   func start(session: PaneSession) {
-    addTab(paneID: paneID.isEmpty ? "pane" : paneID, title: paneTitle, session: session)
+    addTab(
+      paneID: paneID.isEmpty ? "pane" : paneID, title: paneTitle,
+      session: session, coder: paneCoder)
 #if DEBUG
     // Installed here so a test that starts a session gets the same signal.
     installDebugSnapshotSignalIfNeeded()
@@ -190,8 +195,10 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
 
   /// Opens another pane in this window and shows it.
   @discardableResult
-  func addTab(paneID: String, title: String, session: PaneSession) -> PaneTab {
-    let tab = addTab(paneID: paneID, title: title)
+  func addTab(
+    paneID: String, title: String, session: PaneSession, coder: String = ""
+  ) -> PaneTab {
+    let tab = addTab(paneID: paneID, title: title, coder: coder)
     tab.start(session: session)
     return tab
   }
@@ -199,7 +206,7 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
   /// Adds a tab with no session yet, for a pane that is about to be attached or
   /// for a test that only drives the window.
   @discardableResult
-  func addTab(paneID: String, title: String) -> PaneTab {
+  func addTab(paneID: String, title: String, coder: String = "") -> PaneTab {
     // A pane has one tab: attaching it twice picks up the tab it already has.
     if let existing = tabs.first(where: { $0.paneID == paneID }) {
       selectTab(paneID: paneID)
@@ -208,7 +215,8 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
     let view = SpikeTerminalView()
     view.frame = viewportBounds
     view.autoresizingMask = [.minYMargin]
-    let tab = PaneTab(paneID: paneID, title: title, terminalView: view)
+    let tab = PaneTab(
+      paneID: paneID, title: title, coder: coder, terminalView: view)
     wire(tab)
     placeholder.removeFromSuperview()
     tabs.append(tab)
@@ -299,14 +307,20 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
 
   private func refreshStrip() {
     tabStrip.items = tabs.map { PhiTabStrip.Item(id: $0.paneID, title: $0.title) }
-    sidebar.items = tabs.map {
+    let visible: [PaneTab]
+    if let coder = sidebar.selectedCoder {
+      visible = tabs.filter { $0.coder == coder }
+    } else {
+      visible = tabs
+    }
+    sidebar.items = visible.map {
       PhiSessionSidebar.Item(
         id: $0.paneID,
         title: $0.title,
         subtitle: String($0.paneID.prefix(8)),
         status: sidebarStatus(for: $0.paneID))
     }
-    sidebar.activeID = activeTab?.paneID
+    sidebar.activeID = visible.contains(where: { $0 === activeTab }) ? activeTab?.paneID : nil
     header.title = activeTab?.title ?? ""
   }
 

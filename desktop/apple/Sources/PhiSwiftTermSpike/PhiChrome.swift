@@ -12,8 +12,26 @@ enum PhiChrome {
   static let sessionRowGap: CGFloat = 4
   /// The New Session button row below the sidebar header.
   static let sidebarNewRowHeight: CGFloat = 48
+  /// The coder filter band below the sidebar header.
+  static let sidebarCoderRowHeight: CGFloat = 32
   /// The informational footer below the session list.
   static let sidebarFooterHeight: CGFloat = 28
+
+  struct Coder: Equatable {
+    let id: String
+    let short: String
+    let name: String
+  }
+
+  /// The web sidebar's coder vocabulary, compacted for a 260-point sidebar.
+  static let coders: [Coder] = [
+    Coder(id: "opencode", short: "OC", name: "OpenCode"),
+    Coder(id: "claude", short: "CL", name: "Claude"),
+    Coder(id: "agy", short: "AG", name: "Antigravity"),
+    Coder(id: "pi", short: "PI", name: "Pi"),
+    Coder(id: "codex", short: "CX", name: "Codex"),
+    Coder(id: "bash", short: "SH", name: "Shell"),
+  ]
   static let railMarkSize: CGFloat = 40
 }
 
@@ -259,12 +277,16 @@ final class PhiSessionSidebar: NSView {
 
   var onSelect: ((String) -> Void)?
   var onNew: (() -> Void)?
+  var onCoderFilter: (() -> Void)?
+  private(set) var selectedCoder: String?
   var footerText: String {
     get { footerLabel.stringValue }
     set { footerLabel.stringValue = newValue }
   }
 
   let newButton = NSButton()
+  private let coderBar = NSView()
+  private var coderButtons: [String: NSButton] = [:]
   private let footer = NSView()
   private let footerHairline = NSView()
   private let footerLabel = NSTextField(labelWithString: "phi")
@@ -294,6 +316,25 @@ final class PhiSessionSidebar: NSView {
     hairline.wantsLayer = true
     hairline.layer?.backgroundColor = PhiTheme.border.cgColor
     addSubview(hairline)
+
+    coderBar.wantsLayer = true
+    coderBar.layer?.backgroundColor = PhiTheme.panel.cgColor
+    addSubview(coderBar)
+    for coder in PhiChrome.coders {
+      let button = NSButton()
+      button.isBordered = false
+      button.wantsLayer = true
+      button.layer?.cornerRadius = 4
+      button.title = coder.short
+      button.identifier = NSUserInterfaceItemIdentifier(coder.id)
+      button.target = self
+      button.action = #selector(coderClicked(_:))
+      button.toolTip = "Filter by \(coder.name); click again to show every coder"
+      button.setAccessibilityLabel("Filter by \(coder.name)")
+      coderBar.addSubview(button)
+      coderButtons[coder.id] = button
+    }
+    applyCoderAppearance()
 
     PhiTheme.styleAccentButton(newButton, title: "＋  New Session")
     newButton.font = PhiTheme.ui(12, weight: .medium)
@@ -352,14 +393,26 @@ final class PhiSessionSidebar: NSView {
     hairline.frame = NSRect(
       x: 0, y: bounds.height - PhiChrome.sidebarHeaderHeight,
       width: bounds.width, height: 1)
+    let coderRow = PhiChrome.sidebarCoderRowHeight
     let newRow = PhiChrome.sidebarNewRowHeight
-    newButton.frame = NSRect(
-      x: 8, y: bounds.height - PhiChrome.sidebarHeaderHeight - 8 - 32,
-      width: max(bounds.width - 16, 1), height: 32)
     let footerHeight = PhiChrome.sidebarFooterHeight
+    coderBar.frame = NSRect(
+      x: 0, y: bounds.height - PhiChrome.sidebarHeaderHeight - coderRow,
+      width: bounds.width, height: coderRow)
+    let buttonWidth = max((bounds.width - 16 - 5 * 4) / 6, 1)
+    var x: CGFloat = 8
+    for coder in PhiChrome.coders {
+      coderButtons[coder.id]?.frame = NSRect(
+        x: x, y: (coderRow - 24) / 2, width: buttonWidth, height: 24)
+      x += buttonWidth + 4
+    }
+    newButton.frame = NSRect(
+      x: 8, y: bounds.height - PhiChrome.sidebarHeaderHeight - coderRow - 8 - 32,
+      width: max(bounds.width - 16, 1), height: 32)
     scrollView.frame = NSRect(
       x: 0, y: footerHeight, width: bounds.width,
-      height: max(bounds.height - PhiChrome.sidebarHeaderHeight - newRow - footerHeight, 0))
+      height: max(
+        bounds.height - PhiChrome.sidebarHeaderHeight - coderRow - newRow - footerHeight, 0))
     footer.frame = NSRect(
       x: 0, y: 0, width: bounds.width, height: footerHeight)
     footerHairline.frame = NSRect(
@@ -424,12 +477,40 @@ final class PhiSessionSidebar: NSView {
     rows[id]?.status ?? items.first(where: { $0.id == id })?.status
   }
 
+  func coderButton(_ id: String) -> NSButton? {
+    coderButtons[id]
+  }
+
   private func applyActive() {
     for (id, row) in rows { row.isActive = (id == activeID) }
   }
 
   @objc private func newSessionClicked() {
     onNew?()
+  }
+
+  @objc private func coderClicked(_ sender: NSButton) {
+    guard let id = sender.identifier?.rawValue else { return }
+    selectedCoder = (selectedCoder == id) ? nil : id
+    applyCoderAppearance()
+    onCoderFilter?()
+  }
+
+  private func applyCoderAppearance() {
+    for coder in PhiChrome.coders {
+      guard let button = coderButtons[coder.id] else { continue }
+      let selected = (selectedCoder == coder.id)
+      button.layer?.backgroundColor =
+        (selected ? PhiTheme.accent.withAlphaComponent(0.15) : NSColor.clear).cgColor
+      button.layer?.borderWidth = selected ? 1 : 0
+      button.layer?.borderColor = PhiTheme.accent.withAlphaComponent(0.35).cgColor
+      button.attributedTitle = NSAttributedString(
+        string: coder.short,
+        attributes: [
+          .foregroundColor: selected ? PhiTheme.accentBright : PhiTheme.textMuted,
+          .font: PhiTheme.ui(9, weight: .semibold),
+        ])
+    }
   }
 }
 

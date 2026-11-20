@@ -18,6 +18,8 @@ final class PaneTab {
 
   let paneID: String
   var title: String
+  /// Server coder for this pane (`bash`, `claude`, ...); empty when unknown.
+  let coder: String
   private(set) var session: PaneSession?
   private(set) var terminalView: SpikeTerminalView
   private(set) var closed = false
@@ -43,9 +45,12 @@ final class PaneTab {
   /// Set while a retired view never released, so the footer explains the leak.
   private(set) var teardownStalled = false
 
-  init(paneID: String, title: String, terminalView: SpikeTerminalView) {
+  init(
+    paneID: String, title: String, coder: String = "", terminalView: SpikeTerminalView
+  ) {
     self.paneID = paneID
     self.title = title
+    self.coder = coder
     self.terminalView = terminalView
   }
 

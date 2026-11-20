@@ -158,9 +158,11 @@ A capture session does not overwrite the remembered server address.
 
 The terminal window follows the desktop shell grid: a 48-point header (`Φ phi`, the active pane, and
 **Catalog**), a 72-point server rail with the active-server chip and add action, a 260-point
-`SESSIONS` sidebar with `.session-item` rows and a **New Session** button, then the tab strip,
-terminal, composer, and status footer. Header actions are **Copy**, **Close**, and **Catalog**;
-sidebar rows carry an attached/recovering/offline dot and the footer names the server. The window
+`SESSIONS` sidebar with the compact coder-filter band, `.session-item` rows and a **New Session**
+button, then the tab strip, terminal, composer, and status footer. Header actions are **Copy**,
+**Close**, and **Catalog**; sidebar rows carry an attached/recovering/offline dot and the footer
+names the server. The coder band filters the open-session list; click the active coder again to
+show every coder. The window
 uses a full-size content view, so the native traffic lights sit inside the header and the brand
 starts clear of them. `PHI_SPIKE_UI_SIZE=WxH` captures the same grid at a compact window size.
 

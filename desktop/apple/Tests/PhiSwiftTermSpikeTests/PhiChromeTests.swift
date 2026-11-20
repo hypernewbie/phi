@@ -91,6 +91,27 @@ final class PhiChromeTests: XCTestCase {
   }
 
   @MainActor
+  func testCoderBandFiltersTheSessionList() throws {
+    let controller = SpikeWindow()
+    let window = try XCTUnwrap(controller.window)
+    defer {
+      controller.closeSession()
+      window.close()
+    }
+    controller.addTab(paneID: "pane-a", title: "bash", coder: "bash")
+    controller.addTab(paneID: "pane-b", title: "pi", coder: "pi")
+    XCTAssertEqual(controller.sidebar.items.map(\.id), ["pane-a", "pane-b"])
+
+    controller.sidebar.coderButton("pi")?.performClick(nil)
+    XCTAssertEqual(controller.sidebar.items.map(\.id), ["pane-b"])
+    XCTAssertEqual(controller.sidebar.selectedCoder, "pi")
+
+    controller.sidebar.coderButton("pi")?.performClick(nil)
+    XCTAssertNil(controller.sidebar.selectedCoder)
+    XCTAssertEqual(controller.sidebar.items.map(\.id), ["pane-a", "pane-b"])
+  }
+
+  @MainActor
   func testHeaderCopyAndCloseActOnTheActivePane() throws {
     let controller = SpikeWindow()
     let window = try XCTUnwrap(controller.window)

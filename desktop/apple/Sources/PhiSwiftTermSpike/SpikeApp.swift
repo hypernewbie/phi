@@ -160,7 +160,8 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
         onAttach: { [weak self] origin, pane, password in
           guard let self else { return "window closed" }
           return self.open(
-            origin: origin, pane: pane.id, title: Self.title(of: pane), password: password)
+            origin: origin, pane: pane.id, title: Self.title(of: pane), coder: pane.coder,
+            password: password)
         })
       self.catalog = catalog
     }
@@ -200,7 +201,8 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
   /// Returns a message when the pane could not be opened.
   @discardableResult
   private func open(
-    origin: URL, pane: String, title: String, password: AccessAuth.PasswordProvider?
+    origin: URL, pane: String, title: String, coder: String = "",
+    password: AccessAuth.PasswordProvider?
   ) -> String? {
     if let existing = windows.first(where: { $0.contains(paneID: pane) }) {
       existing.selectTab(paneID: pane)
@@ -231,18 +233,20 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
     controller.serverLabel = origin.host ?? origin.absoluteString
 #if DEBUG
     if reusesWindow {
-      controller.addTab(paneID: pane, title: title, session: session)
+      controller.addTab(paneID: pane, title: title, session: session, coder: coder)
     } else {
       controller.paneID = pane
       controller.paneTitle = title
+      controller.paneCoder = coder
       controller.start(session: session, stateDirectory: options.stateDirectory)
     }
 #else
     if reusesWindow {
-      controller.addTab(paneID: pane, title: title, session: session)
+      controller.addTab(paneID: pane, title: title, session: session, coder: coder)
     } else {
       controller.paneID = pane
       controller.paneTitle = title
+      controller.paneCoder = coder
       controller.start(session: session)
     }
 #endif
