@@ -95,7 +95,12 @@ enum SpikeUIDump {
         "firstResponder": controller.window?.firstResponder.map { String(describing: type(of: $0)) } ?? "",
         "tabs": controller.tabCount,
         "headerTitle": controller.header.title,
-        "sidebar": controller.sidebar.items.map { ["id": $0.id, "title": $0.title] },
+        "sidebar": controller.sidebar.items.map {
+          [
+            "id": $0.id, "title": $0.title,
+            "status": String(describing: controller.sidebar.status(for: $0.id) ?? $0.status),
+          ]
+        },
         "sidebarActive": controller.sidebar.activeID ?? "",
       ])
     }

@@ -228,6 +228,7 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
       if !reusesWindow { closeEmptyWindow(controller) }
       return error.localizedDescription
     }
+    controller.serverLabel = origin.host ?? origin.absoluteString
 #if DEBUG
     if reusesWindow {
       controller.addTab(paneID: pane, title: title, session: session)

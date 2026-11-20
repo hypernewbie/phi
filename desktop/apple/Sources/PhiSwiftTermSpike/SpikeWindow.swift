@@ -41,6 +41,10 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
   var paneID = ""
   /// What the active tab calls its pane: the pane title, or its coder.
   var paneTitle = "pane"
+  /// The server host shown in the sidebar footer.
+  var serverLabel = "" {
+    didSet { sidebar.footerText = serverLabel.isEmpty ? "phi" : serverLabel }
+  }
 
   /// Test seam: reports whether a terminal view released its GPU resources.
   var closeTerminalView: (SpikeTerminalView) -> Bool = { $0.updateUiClosed() } {
@@ -153,6 +157,12 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
       guard let self else { return }
       self.onNewTab?(self)
     }
+    header.onCopy = { [weak self] in
+      guard let self else { return }
+      self.window?.makeFirstResponder(self.terminalView)
+      self.terminalView.copy(self)
+    }
+    header.onClosePane = { [weak self] in self?.closeActiveTab() }
     rootView.addSubview(header)
 
     updateMinimumContentSize(for: placeholder)
@@ -274,6 +284,7 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
     tab.onStatus = { [weak self, weak tab] status in
       guard let self, let tab else { return }
       self.statuses[tab.paneID] = status
+      self.sidebar.setStatus(self.sidebarStatus(for: tab.paneID), for: tab.paneID)
       if self.currentTab === tab { self.renderStatus(status) }
     }
     tab.onTerminalReplaced = { [weak self, weak tab] retired, replacement in
@@ -292,10 +303,17 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
       PhiSessionSidebar.Item(
         id: $0.paneID,
         title: $0.title,
-        subtitle: String($0.paneID.prefix(8)))
+        subtitle: String($0.paneID.prefix(8)),
+        status: sidebarStatus(for: $0.paneID))
     }
     sidebar.activeID = activeTab?.paneID
     header.title = activeTab?.title ?? ""
+  }
+
+  private func sidebarStatus(for paneID: String) -> PhiSessionSidebar.Status {
+    guard let status = statuses[paneID] else { return .recovering }
+    if status.attached { return .attached }
+    return status.recovering ? .recovering : .offline
   }
 
   private func swapTerminalView(retired: SpikeTerminalView, replacement: SpikeTerminalView) {

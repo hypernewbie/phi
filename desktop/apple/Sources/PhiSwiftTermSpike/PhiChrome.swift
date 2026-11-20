@@ -12,6 +12,8 @@ enum PhiChrome {
   static let sessionRowGap: CGFloat = 4
   /// The New Session button row below the sidebar header.
   static let sidebarNewRowHeight: CGFloat = 48
+  /// The informational footer below the session list.
+  static let sidebarFooterHeight: CGFloat = 28
   static let railMarkSize: CGFloat = 40
 }
 
@@ -25,7 +27,11 @@ final class PhiHeaderView: NSView {
   }
 
   var onCatalog: (() -> Void)?
+  var onCopy: (() -> Void)?
+  var onClosePane: (() -> Void)?
 
+  let copyButton = NSButton()
+  let closeButton = NSButton()
   private let logo = NSTextField(labelWithString: "Φ")
   private let brand = NSTextField(labelWithString: "phi")
   private let divider = NSView()
@@ -65,6 +71,22 @@ final class PhiHeaderView: NSView {
     titleLabel.maximumNumberOfLines = 1
     addSubview(titleLabel)
 
+    PhiTheme.styleQuietButton(copyButton, title: "Copy")
+    copyButton.font = PhiTheme.ui(11)
+    copyButton.target = self
+    copyButton.action = #selector(copyClicked)
+    copyButton.toolTip = "Copy the terminal selection"
+    copyButton.setAccessibilityLabel("Copy the terminal selection")
+    addSubview(copyButton)
+
+    PhiTheme.styleQuietButton(closeButton, title: "Close")
+    closeButton.font = PhiTheme.ui(11)
+    closeButton.target = self
+    closeButton.action = #selector(closeClicked)
+    closeButton.toolTip = "Close the active pane"
+    closeButton.setAccessibilityLabel("Close the active pane")
+    addSubview(closeButton)
+
     PhiTheme.styleQuietButton(catalogButton, title: "Catalog")
     catalogButton.font = PhiTheme.ui(11)
     catalogButton.target = self
@@ -95,16 +117,36 @@ final class PhiHeaderView: NSView {
     divider.frame = NSRect(
       x: Self.trafficLightInset + 68, y: bounds.height - 15 - 18,
       width: 1, height: 18)
-    let buttonWidth: CGFloat = 82
+    let catalogWidth: CGFloat = 82
+    let copyWidth: CGFloat = 64
+    let closeWidth: CGFloat = 64
+    let gap: CGFloat = 8
+    let buttonY = (bounds.height - 28) / 2
+    catalogButton.frame = NSRect(
+      x: bounds.width - 16 - catalogWidth, y: buttonY,
+      width: catalogWidth, height: 28)
+    closeButton.frame = NSRect(
+      x: catalogButton.frame.minX - gap - closeWidth, y: buttonY,
+      width: closeWidth, height: 28)
+    copyButton.frame = NSRect(
+      x: closeButton.frame.minX - gap - copyWidth, y: buttonY,
+      width: copyWidth, height: 28)
     let titleX = Self.trafficLightInset + 80
     titleLabel.frame = NSRect(
       x: titleX, y: center + 2,
-      width: max(bounds.width - titleX - buttonWidth - 32, 10), height: 18)
-    catalogButton.frame = NSRect(
-      x: bounds.width - 16 - buttonWidth, y: (bounds.height - 28) / 2,
-      width: buttonWidth, height: 28)
+      width: max(bounds.width - titleX - copyButton.frame.width
+        - closeButton.frame.width - catalogWidth - 16 - gap * 3 - 16, 10),
+      height: 18)
     hairline.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 1)
     accentTrace.frame = NSRect(x: 0, y: 1, width: bounds.width, height: 1)
+  }
+
+  @objc private func copyClicked() {
+    onCopy?()
+  }
+
+  @objc private func closeClicked() {
+    onClosePane?()
   }
 
   @objc private func catalogClicked() {
@@ -194,10 +236,17 @@ final class PhiServerRail: NSView {
 /// The sessions sidebar: a header, a scrollable list of open panes, and the
 /// web app's active-row material (accent wash, accent border, left rail).
 final class PhiSessionSidebar: NSView {
+  enum Status: Equatable {
+    case attached
+    case recovering
+    case offline
+  }
+
   struct Item: Equatable {
     let id: String
     let title: String
     let subtitle: String
+    var status: Status = .recovering
   }
 
   var items: [Item] = [] {
@@ -210,8 +259,15 @@ final class PhiSessionSidebar: NSView {
 
   var onSelect: ((String) -> Void)?
   var onNew: (() -> Void)?
+  var footerText: String {
+    get { footerLabel.stringValue }
+    set { footerLabel.stringValue = newValue }
+  }
 
   let newButton = NSButton()
+  private let footer = NSView()
+  private let footerHairline = NSView()
+  private let footerLabel = NSTextField(labelWithString: "phi")
   private let headerLabel = NSTextField(labelWithString: "SESSIONS")
   private let hairline = NSView()
   private let scrollView = NSScrollView()
@@ -246,6 +302,18 @@ final class PhiSessionSidebar: NSView {
     newButton.toolTip = "Open the pane catalog"
     newButton.setAccessibilityLabel("New session")
     addSubview(newButton)
+
+    footer.wantsLayer = true
+    footer.layer?.backgroundColor = PhiTheme.panel.cgColor
+    addSubview(footer)
+    footerHairline.wantsLayer = true
+    footerHairline.layer?.backgroundColor = PhiTheme.border.cgColor
+    footer.addSubview(footerHairline)
+    footerLabel.font = PhiTheme.mono(10)
+    footerLabel.textColor = PhiTheme.textMuted
+    footerLabel.lineBreakMode = .byTruncatingMiddle
+    footerLabel.maximumNumberOfLines = 1
+    footer.addSubview(footerLabel)
 
     scrollView.drawsBackground = false
     scrollView.borderType = .noBorder
@@ -288,9 +356,16 @@ final class PhiSessionSidebar: NSView {
     newButton.frame = NSRect(
       x: 8, y: bounds.height - PhiChrome.sidebarHeaderHeight - 8 - 32,
       width: max(bounds.width - 16, 1), height: 32)
+    let footerHeight = PhiChrome.sidebarFooterHeight
     scrollView.frame = NSRect(
-      x: 0, y: 0, width: bounds.width,
-      height: max(bounds.height - PhiChrome.sidebarHeaderHeight - newRow, 0))
+      x: 0, y: footerHeight, width: bounds.width,
+      height: max(bounds.height - PhiChrome.sidebarHeaderHeight - newRow - footerHeight, 0))
+    footer.frame = NSRect(
+      x: 0, y: 0, width: bounds.width, height: footerHeight)
+    footerHairline.frame = NSRect(
+      x: 0, y: footerHeight - 1, width: bounds.width, height: 1)
+    footerLabel.frame = NSRect(
+      x: 12, y: (footerHeight - 13) / 2, width: bounds.width - 24, height: 13)
     listView.frame = NSRect(
       x: 0, y: 0, width: scrollView.contentSize.width,
       height: max(scrollView.contentSize.height, listHeight()))
@@ -341,6 +416,14 @@ final class PhiSessionSidebar: NSView {
     applyActive()
   }
 
+  func setStatus(_ status: Status, for id: String) {
+    rows[id]?.status = status
+  }
+
+  func status(for id: String) -> Status? {
+    rows[id]?.status ?? items.first(where: { $0.id == id })?.status
+  }
+
   private func applyActive() {
     for (id, row) in rows { row.isActive = (id == activeID) }
   }
@@ -366,11 +449,16 @@ private final class PhiSessionRow: NSView {
     didSet { applyAppearance() }
   }
 
+  var status: PhiSessionSidebar.Status = .recovering {
+    didSet { applyStatus() }
+  }
+
   var onSelect: ((String) -> Void)?
 
   private let item: PhiSessionSidebar.Item
   private let titleLabel = NSTextField(labelWithString: "")
   private let subtitleLabel = NSTextField(labelWithString: "")
+  private let statusDot = NSView()
   private let accentBar = NSView()
   private var hovered = false
 
@@ -399,6 +487,12 @@ private final class PhiSessionRow: NSView {
     subtitleLabel.maximumNumberOfLines = 1
     addSubview(subtitleLabel)
 
+    statusDot.wantsLayer = true
+    statusDot.layer?.cornerRadius = 3.5
+    addSubview(statusDot)
+    status = item.status
+    applyStatus()
+
     setAccessibilityRole(.button)
     setAccessibilityLabel(item.title)
     applyAppearance()
@@ -412,9 +506,11 @@ private final class PhiSessionRow: NSView {
     super.layout()
     accentBar.frame = NSRect(x: 0, y: 8, width: 3, height: bounds.height - 16)
     titleLabel.frame = NSRect(
-      x: 12, y: bounds.height - 8 - 17, width: max(bounds.width - 24, 10), height: 17)
+      x: 12, y: bounds.height - 8 - 17, width: max(bounds.width - 40, 10), height: 17)
     subtitleLabel.frame = NSRect(
       x: 12, y: 8, width: max(bounds.width - 24, 10), height: 13)
+    statusDot.frame = NSRect(
+      x: bounds.width - 16 - 7, y: bounds.height - 8 - 12, width: 7, height: 7)
   }
 
   override func updateTrackingAreas() {
@@ -438,6 +534,24 @@ private final class PhiSessionRow: NSView {
 
   override func mouseDown(with event: NSEvent) {
     onSelect?(item.id)
+  }
+
+  private func applyStatus() {
+    switch status {
+    case .attached:
+      statusDot.layer?.backgroundColor = PhiTheme.active.cgColor
+      statusDot.layer?.shadowColor = PhiTheme.active.cgColor
+      statusDot.layer?.shadowOpacity = 0.6
+      statusDot.layer?.shadowRadius = 6
+    case .recovering:
+      statusDot.layer?.backgroundColor = PhiTheme.accent.cgColor
+      statusDot.layer?.shadowColor = PhiTheme.accent.cgColor
+      statusDot.layer?.shadowOpacity = 0.45
+      statusDot.layer?.shadowRadius = 5
+    case .offline:
+      statusDot.layer?.backgroundColor = PhiTheme.textDim.cgColor
+      statusDot.layer?.shadowOpacity = 0
+    }
   }
 
   private func applyAppearance() {
