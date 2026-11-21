@@ -345,19 +345,12 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
       rightPanel.reload()
       rightPanel.layoutSubtreeIfNeeded()
     }
-    // The minimum width must hold the panel too, or the terminal would be
-    // squeezed through zero at the smallest legal window.
-    if let minimum = window?.contentMinSize {
-      let panelWidth: CGFloat = rightPanelVisible ? 420 : 0
-      window?.contentMinSize = NSSize(
-        width: minimum.width + panelWidth - lastPanelMinWidth, height: minimum.height)
-      lastPanelMinWidth = panelWidth
-    }
+    // The panel width is part of the minimum whenever it is visible. Recompute
+    // from the active terminal instead of applying a delta: tab changes also
+    // update the base minimum.
+    updateMinimumContentSize(for: terminalView)
     relayoutTerminalArea()
   }
-
-  /// The panel width the current content minimum already accounts for.
-  private var lastPanelMinWidth: CGFloat = 0
 
   /// The sessions behind the sidebar rows.
   private(set) var sessions: [PhiSession] = []
@@ -710,7 +703,9 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
       height: PhiChrome.headerHeight
         + optimal.height / CGFloat(dimensions.rows) + PhiStatusStrip.height
         + PhiComposerView.barHeight + PhiTabStrip.height)
-    window?.contentMinSize = minimum
+    let panelWidth: CGFloat = rightPanelVisible ? 420 : 0
+    window?.contentMinSize = NSSize(
+      width: minimum.width + panelWidth, height: minimum.height)
   }
 
   /// The area the terminal may fill, inset from the window edges the way the web

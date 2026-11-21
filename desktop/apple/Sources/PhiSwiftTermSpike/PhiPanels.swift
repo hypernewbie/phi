@@ -254,33 +254,38 @@ enum PhiMarkdownHTML {
       }
       if line.hasPrefix("# ") {
         closeList(&body, &inList)
-        body += "<h1>\(inline(line.dropFirst(2)))</h1>\n"
+        body += "<h1>\(inline(line.dropFirst(2), api: api, basePath: basePath))</h1>\n"
         continue
       }
       if line.hasPrefix("## ") {
         closeList(&body, &inList)
-        body += "<h2>\(inline(line.dropFirst(3)))</h2>\n"
+        body += "<h2>\(inline(line.dropFirst(3), api: api, basePath: basePath))</h2>\n"
         continue
       }
-      if line.hasPrefix("### ") || line.hasPrefix("#### ") {
+      if line.hasPrefix("#### ") {
         closeList(&body, &inList)
-        body += "<h3>\(inline(line.dropFirst(4)))</h3>\n"
+        body += "<h3>\(inline(line.dropFirst(5), api: api, basePath: basePath))</h3>\n"
+        continue
+      }
+      if line.hasPrefix("### ") {
+        closeList(&body, &inList)
+        body += "<h3>\(inline(line.dropFirst(4), api: api, basePath: basePath))</h3>\n"
         continue
       }
       if line.hasPrefix("> ") {
         closeList(&body, &inList)
-        body += "<blockquote>\(inline(line.dropFirst(2)))</blockquote>\n"
+        body += "<blockquote>\(inline(line.dropFirst(2), api: api, basePath: basePath))</blockquote>\n"
         continue
       }
       if line.hasPrefix("- ") || line.hasPrefix("* ") {
         openList(&body, &inList, "ul")
-        body += "<li>\(inline(line.dropFirst(2)))</li>\n"
+        body += "<li>\(inline(line.dropFirst(2), api: api, basePath: basePath))</li>\n"
         continue
       }
       // A decimal-leading paragraph ("3.14 is pi") is text, not item 14.
       if let item = line.firstMatch(of: /^([0-9]{1,3})\.\s+(.+)$/) {
         openList(&body, &inList, "ol")
-        body += "<li>\(inline(item.2))</li>\n"
+        body += "<li>\(inline(item.2, api: api, basePath: basePath))</li>\n"
         continue
       }
       if line.trimmingCharacters(in: .whitespaces) == "---" {
@@ -293,25 +298,13 @@ enum PhiMarkdownHTML {
         continue
       }
       closeList(&body, &inList)
-      body += "<p>\(inline(line))</p>\n"
+      body += "<p>\(inline(line, api: api, basePath: basePath))</p>\n"
     }
     closeList(&body, &inList)
-    // Images marked `asset:` resolve through the server's markdown asset
-    // endpoint: relative paths join the markdown file's directory.
-    var html = body
-    while let range = html.range(of: #"src="asset:([^"]+)""#, options: .regularExpression) {
-      let marked = html[range]
-      // `src="asset:` is 11 characters; the path runs to the closing quote.
-      let pathStart = marked.index(marked.startIndex, offsetBy: 11)
-      let path = String(marked[pathStart..<marked.index(before: marked.endIndex)])
-      let resolved = basePath.isEmpty ? path : basePath + "/" + path
-      let source = api.markdownAssetURL(path: resolved)?.absoluteString ?? ""
-      html.replaceSubrange(range, with: "src=\"\(source)\"")
-    }
     return """
       <!doctype html><html><head><meta charset="utf-8"><style>
       \(css)
-      </style></head><body>\(html)</body></html>
+      </style></head><body>\(body)</body></html>
       """
   }
 
@@ -337,28 +330,107 @@ enum PhiMarkdownHTML {
       .replacingOccurrences(of: ">", with: "&gt;")
   }
 
-  /// Inline spans: images, links, `code`, **bold**, *italic*.
-  static func inline(_ text: some StringProtocol) -> String {
+  /// Inline spans: images, links, `code`, **bold**, *italic*. Markdown
+  /// destinations are escaped and active schemes are rejected before HTML is
+  /// assembled.
+  static func inline(_ text: some StringProtocol, api: PhiAPI, basePath: String) -> String {
+    var fragments: [String] = []
+    let markerPrefix = "\u{F0000}phi\(UUID().uuidString):"
+    func hold(_ html: String) -> String {
+      let marker = "\(markerPrefix)\(fragments.count)\u{F0001}"
+      fragments.append(html)
+      return marker
+    }
+
+    // Protect code before parsing links or images, so Markdown syntax inside a
+    // code span remains inert.
+    var source = replacingMatches(String(text), pattern: #"`([^`]+)`"#) { captures in
+      hold("<code>\(escape(captures[0]))</code>")
+    }
+    source = replacingMatches(source, pattern: #"!\[([^\]]*)\]\(([^)]+)\)"#) { captures in
+      guard let image = markdownImageSource(captures[1], api: api, basePath: basePath) else {
+        return hold(escape(captures[0]))
+      }
+      return hold(
+        "<img alt=\"\(escapeAttribute(captures[0]))\" src=\"\(escapeAttribute(image))\">")
+    }
+    source = replacingMatches(source, pattern: #"\[([^\]]+)\]\(([^)]+)\)"#) { captures in
+      let label = formatInlineText(captures[0])
+      guard let destination = safeLinkDestination(captures[1]) else { return hold(label) }
+      return hold("<a href=\"\(escapeAttribute(destination))\">\(label)</a>")
+    }
+
+    var output = formatInlineText(source)
+    for (index, fragment) in fragments.enumerated().reversed() {
+      output = output.replacingOccurrences(
+        of: "\(markerPrefix)\(index)\u{F0001}", with: fragment)
+    }
+    return output
+  }
+
+  private static func formatInlineText(_ text: String) -> String {
     var out = escape(text)
-    // Images resolve through the server asset endpoint at render time; mark
-    // them here so a later pass can rewrite the path.
     out = out.replacingOccurrences(
-      of: #"!\[([^\]]*)\]\(([^)]+)\)"#,
-      with: #"<img alt="$1" src="asset:$2">"#, options: .regularExpression)
-    // [text](url)
+      of: #"`([^`]+)`"#, with: #"<code>$1</code>"#, options: .regularExpression)
     out = out.replacingOccurrences(
-      of: #"\[([^\]]+)\]\(([^)]+)\)"#,
-      with: #"<a href="$2">$1</a>"#, options: .regularExpression)
+      of: #"\*\*([^*]+)\*\*"#, with: #"<strong>$1</strong>"#,
+      options: .regularExpression)
     out = out.replacingOccurrences(
-      of: #"`([^`]+)`"#,
-      with: #"<code>$1</code>"#, options: .regularExpression)
-    out = out.replacingOccurrences(
-      of: #"\*\*([^*]+)\*\*"#,
-      with: #"<strong>$1</strong>"#, options: .regularExpression)
-    out = out.replacingOccurrences(
-      of: #"\*([^*]+)\*"#,
-      with: #"<em>$1</em>"#, options: .regularExpression)
+      of: #"\*([^*]+)\*"#, with: #"<em>$1</em>"#, options: .regularExpression)
     return out
+  }
+
+  private static func replacingMatches(
+    _ text: String, pattern: String, transform: ([String]) -> String
+  ) -> String {
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+    let source = text as NSString
+    let matches = regex.matches(in: text, range: NSRange(location: 0, length: source.length))
+    let result = NSMutableString(string: text)
+    for match in matches.reversed() {
+      let captures = (1..<match.numberOfRanges).map { source.substring(with: match.range(at: $0)) }
+      result.replaceCharacters(in: match.range, with: transform(captures))
+    }
+    return result as String
+  }
+
+  private static func markdownImageSource(_ raw: String, api: PhiAPI, basePath: String) -> String? {
+    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !value.isEmpty,
+          !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+      return nil
+    }
+    if value.hasPrefix("/") || value.hasPrefix("#") { return value }
+    guard let components = URLComponents(string: value) else { return nil }
+    if let scheme = components.scheme {
+      guard ["http", "https"].contains(scheme.lowercased()) else { return nil }
+      return components.url?.absoluteString
+    }
+    let path = String(value.prefix { $0 != "?" && $0 != "#" })
+    guard !path.isEmpty else { return nil }
+    let resolved = basePath.isEmpty ? path : basePath + "/" + path
+    return api.markdownAssetURL(path: resolved)?.absoluteString
+  }
+
+  private static func safeLinkDestination(_ raw: String) -> String? {
+    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+      return nil
+    }
+    if let scheme = URLComponents(string: value)?.scheme,
+       !["http", "https", "mailto"].contains(scheme.lowercased()) {
+      return nil
+    }
+    return value
+  }
+
+  private static func escapeAttribute(_ text: String) -> String {
+    text
+      .replacingOccurrences(of: "&", with: "&amp;")
+      .replacingOccurrences(of: "\"", with: "&quot;")
+      .replacingOccurrences(of: "<", with: "&lt;")
+      .replacingOccurrences(of: ">", with: "&gt;")
+      .replacingOccurrences(of: "'", with: "&#39;")
   }
 
   static let css = """

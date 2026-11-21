@@ -11,9 +11,12 @@ final class PhiPanelsTests: XCTestCase {
     let markdown = """
       # Title
 
-      A **bold** *italic* `code` and a [link](https://example.com).
+      A **bold** *italic* `code` and a [link](https://example.com) and
+      [a **bold** `code` link](https://example.com).
 
       ## Section
+
+      #### Subsection
 
       - one
       - two
@@ -34,8 +37,10 @@ final class PhiPanelsTests: XCTestCase {
     let html = PhiMarkdownHTML.render(markdown, api: PhiAPI(
       origin: URL(string: "http://127.0.0.1:7070")!), basePath: "/tmp")
     for needle in [
-      "<h1>Title</h1>", "<h2>Section</h2>", "<strong>bold</strong>", "<em>italic</em>",
+      "<h1>Title</h1>", "<h2>Section</h2>", "<h3>Subsection</h3>",
+      "<strong>bold</strong>", "<em>italic</em>",
       "<code>code</code>", "<a href=\"https://example.com\">link</a>",
+      "<a href=\"https://example.com\">a <strong>bold</strong> <code>code</code> link</a>",
       "<ul>", "<li>one</li>", "<ol>", "<li>first</li>",
       "<blockquote>quoted</blockquote>", "<pre><code>", "plain()", "</code></pre>", "<hr>",
     ] {
@@ -50,7 +55,7 @@ final class PhiPanelsTests: XCTestCase {
         origin: URL(string: "http://127.0.0.1:7070")!), basePath: "/tmp")
     XCTAssertFalse(html.contains("<script>"), "raw HTML must be escaped")
     XCTAssertTrue(html.contains("&lt;script&gt;"))
-    // The asset marker is rewritten in place; slashes arrive percent-encoded.
+    // The local image resolves against the markdown file's directory.
     XCTAssertTrue(html.contains(#"<img alt="pic""#), html)
     XCTAssertTrue(
       html.contains(#"src="http://127.0.0.1:7070/api/markdown/asset?path=/tmp/./img.png""#), html)
@@ -65,6 +70,23 @@ final class PhiPanelsTests: XCTestCase {
     XCTAssertTrue(
       html.contains(#"src="http://127.0.0.1:7070/api/markdown/asset?path=/w/notes/./img/deep.png""#),
       html)
+  }
+
+  /// HTML attribute boundaries and active schemes must not be controllable
+  /// from markdown destinations.
+  func testMarkdownDestinationsCannotInjectAttributesOrActiveSchemes() {
+    let html = PhiMarkdownHTML.render(
+      #"[run](javascript:alert(1)) ![photo](pic.png" onerror="alert(1))"#,
+      api: PhiAPI(origin: URL(string: "http://127.0.0.1:7070")!), basePath: "/w/notes")
+    XCTAssertFalse(html.contains("javascript:"), html)
+    XCTAssertFalse(html.contains(#"" onerror=""#), html)
+    XCTAssertFalse(html.contains(#"<a href="javascript:"#), html)
+    XCTAssertTrue(html.contains("<img alt=\"photo\""), html)
+
+    let remote = PhiMarkdownHTML.render(
+      "![remote](https://example.com/pic.png)",
+      api: PhiAPI(origin: URL(string: "http://127.0.0.1:7070")!), basePath: "/w/notes")
+    XCTAssertTrue(remote.contains(#"src="https://example.com/pic.png""#), remote)
   }
 
   /// A decimal-leading paragraph is prose, not a numbered list.

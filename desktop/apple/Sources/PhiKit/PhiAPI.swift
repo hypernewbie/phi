@@ -56,6 +56,7 @@ public enum PhiAPIError: Error, Equatable {
   case http(Int)
   case decoding(String)
   case protocolViolation(String)
+  case replayLimitExceeded(Int)
 }
 
 /// The server JSON surface the native UI panels need: resumable sessions,
@@ -195,8 +196,21 @@ public struct PhiAPI: Sendable {
     return paneID
   }
 
-  /// The raw replay bytes of one pane, whole journal: dial the v3 socket for
-  /// the certified window, then page `/replay` from the floor to the head.
+  /// Appends one page without allowing a journal to grow without bound in the
+  /// diff viewer's client process.
+  static let replayByteLimit = 16 << 20
+
+  static func appendReplayPage(_ page: Data, to collected: inout Data, limit: Int = replayByteLimit)
+    throws {
+    guard limit >= collected.count, page.count <= limit - collected.count else {
+      throw PhiAPIError.replayLimitExceeded(limit)
+    }
+    collected.append(page)
+  }
+
+  /// The raw replay bytes of one pane, whole journal up to a 16 MiB client-side
+  /// cap: dial the v3 socket for the certified window, then page `/replay` from
+  /// the floor to the head.
   public func replayAll(pane: String) async throws -> Data {
     let census = try await AttachProbe.fetch(origin: origin, pane: pane, auth: auth)
     let epoch = census.epoch
@@ -227,9 +241,11 @@ public struct PhiAPI: Sendable {
       if latest {
         query.append(URLQueryItem(name: "through", value: "latest"))
       } else {
-        query.append(URLQueryItem(name: "through", value: String(throughValue!)))
-        query.append(
-          URLQueryItem(name: "through_event_cursor", value: fence!.description))
+        guard let throughValue, let fence else {
+          throw PhiAPIError.protocolViolation("replay fence missing after first page")
+        }
+        query.append(URLQueryItem(name: "through", value: String(throughValue)))
+        query.append(URLQueryItem(name: "through_event_cursor", value: fence.description))
       }
       components?.queryItems = query
       guard let url = components?.url else { throw PhiAPIError.badOrigin }
@@ -249,8 +265,10 @@ public struct PhiAPI: Sendable {
       let page = try ReplayPage.decode(
         body, epoch: epoch, from: from, through: throughValue,
         fence: fence?.description, after: ReplayPosition(epoch: epoch, seq: from, ordinal: ordinal))
-      guard page.end > from || page.eventCursor.ordinal > ordinal else { break }
-      collected.append(page.data)
+      guard page.end > from || page.eventCursor.ordinal > ordinal else {
+        throw PhiAPIError.protocolViolation("replay page made no progress")
+      }
+      try Self.appendReplayPage(page.data, to: &collected)
       from = page.end
       ordinal = page.eventCursor.ordinal
       if latest {

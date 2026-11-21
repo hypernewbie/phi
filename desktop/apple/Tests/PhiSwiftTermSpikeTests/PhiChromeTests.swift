@@ -190,11 +190,17 @@ final class PhiChromeTests: XCTestCase {
       controller.closeSession()
       window.close()
     }
+    controller.addTab(paneID: "pane-a", title: "bash")
+    controller.addTab(paneID: "pane-b", title: "pi")
     let baseMinimum = window.contentMinSize.width
     controller.header.markdownButton.performClick(nil)
     XCTAssertEqual(
       window.contentMinSize.width, baseMinimum + 420,
       accuracy: 0.5, "the open panel must join the minimum")
+    // Selecting a different tab recomputes the terminal minimum while the
+    // panel is open; hiding it must return to the tab's base minimum.
+    controller.selectTab(paneID: "pane-a")
+    XCTAssertEqual(window.contentMinSize.width, baseMinimum + 420, accuracy: 0.5)
     controller.header.markdownButton.performClick(nil)
     XCTAssertEqual(window.contentMinSize.width, baseMinimum, accuracy: 0.5)
   }
