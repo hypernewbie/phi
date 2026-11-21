@@ -118,6 +118,11 @@ final class PhiPanelsTests: XCTestCase {
     XCTAssertTrue(out.contains("lines shown; open the diff pane"))
     XCTAssertFalse(out.contains("added \(PhiDiffViewer.maximumRenderedLines + 499)"))
 
+    let empty = PhiDiffViewer.attributed(diffText: "")
+    XCTAssertEqual(empty.shownLines, 0)
+    XCTAssertFalse(empty.truncated)
+    XCTAssertTrue(empty.text.string.isEmpty)
+
     let small = PhiDiffViewer.attributed(diffText: "+ one\n- two\n@@ hunk @@")
     XCTAssertFalse(small.truncated)
     XCTAssertEqual(small.shownLines, 3)

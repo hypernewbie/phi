@@ -110,12 +110,24 @@ public struct PhiAPI: Sendable {
       request.setValue("\(AccessAuth.cookieName)=\(token)", forHTTPHeaderField: "Cookie")
     }
     request.httpBody = try JSONSerialization.data(withJSONObject: body)
-    let (data, response) = try await URLSession.shared.data(for: request)
-    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-    guard status == 200 else {
-      if status == 401 { await auth.invalidate() }
-      throw PhiAPIError.http(status)
+    let (bytes, response) = try await URLSession.shared.bytes(for: request)
+    return try await Self.decodePostJSONResponse(
+      bytes, response: response, path: path, auth: auth)
+  }
+
+  static func decodePostJSONResponse(
+    _ bytes: URLSession.AsyncBytes, response: URLResponse, path: String,
+    auth: AccessAuth, maxBytes: Int = 4 << 20
+  ) async throws -> [String: Any] {
+    defer { bytes.task.cancel() }
+    guard let http = response as? HTTPURLResponse else {
+      throw PhiAPIError.badOrigin
     }
+    guard http.statusCode == 200 else {
+      if http.statusCode == 401 { await auth.invalidate() }
+      throw PhiAPIError.http(http.statusCode)
+    }
+    let data = try await readBoundedHTTPBody(bytes, maxBytes: maxBytes)
     guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       throw PhiAPIError.decoding(path)
     }

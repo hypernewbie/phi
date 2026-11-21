@@ -557,6 +557,7 @@ final class PhiDiffViewer: NSView {
   /// The attributed diff text, capped at `limit` lines with a notice.
   static func attributed(diffText text: String, limit: Int = maximumRenderedLines)
     -> (text: NSAttributedString, shownLines: Int, truncated: Bool) {
+    guard !text.isEmpty else { return (NSAttributedString(), 0, false) }
     let result = NSMutableAttributedString()
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = 2
