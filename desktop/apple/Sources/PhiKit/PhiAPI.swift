@@ -55,6 +55,7 @@ public enum PhiAPIError: Error, Equatable {
   case badOrigin
   case http(Int)
   case decoding(String)
+  case protocolViolation(String)
 }
 
 /// The server JSON surface the native UI panels need: resumable sessions,
@@ -211,8 +212,11 @@ public struct PhiAPI: Sendable {
     var fence: ReplayPosition?
     var throughValue: UInt64?
     while from < head || (fence.map({ ordinal < $0.ordinal }) ?? false) {
+      var allowed = CharacterSet.urlPathAllowed
+      allowed.remove(charactersIn: "/?#")
+      let escaped = pane.addingPercentEncoding(withAllowedCharacters: allowed) ?? pane
       var components = URLComponents(url: origin, resolvingAgainstBaseURL: false)
-      components?.path = "/api/terminals/\(pane)/replay"
+      components?.path = "/api/terminals/\(escaped)/replay"
       var query = [
         URLQueryItem(name: "epoch", value: String(epoch)),
         URLQueryItem(name: "from", value: String(from)),

@@ -180,6 +180,25 @@ final class PhiChromeTests: XCTestCase {
     XCTAssertEqual(controller.terminalView.superview?.frame.width ?? 0, before)
   }
 
+  /// The panel needs its width inside the window minimum, or the terminal
+  /// would be squeezed through zero at the smallest legal window.
+  @MainActor
+  func testPanelOpenRaisesTheWindowMinimum() throws {
+    let controller = SpikeWindow()
+    let window = try XCTUnwrap(controller.window)
+    defer {
+      controller.closeSession()
+      window.close()
+    }
+    let baseMinimum = window.contentMinSize.width
+    controller.header.markdownButton.performClick(nil)
+    XCTAssertEqual(
+      window.contentMinSize.width, baseMinimum + 420,
+      accuracy: 0.5, "the open panel must join the minimum")
+    controller.header.markdownButton.performClick(nil)
+    XCTAssertEqual(window.contentMinSize.width, baseMinimum, accuracy: 0.5)
+  }
+
   @MainActor
   func testHeaderCopyAndCloseActOnTheActivePane() throws {
     let controller = SpikeWindow()

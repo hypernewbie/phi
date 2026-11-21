@@ -189,17 +189,16 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
   private func runRequestedUIDump(on catalog: SpikeCatalogWindow) {
     guard let request = SpikeUIDump.Request.fromEnvironment() else { return }
     if request.openPicker { showPicker() }
-    Task {
+    Task { [weak self] in
+      guard let self else { return }
       do {
         try await SpikeUIDump.run(
           request, on: catalog,
-          terminalWindows: { [weak self] in self?.windows ?? [] },
-          auxWindows: { [weak self] in
-            guard let self, let picker = self.picker, let window = picker.window else { return [] }
-            return [window]
+          terminalWindows: { [self] in self.windows },
+          auxWindows: { [self] in
+            self.picker?.window.map { [$0] } ?? []
           },
-          beforeCapture: { [weak self] in
-            guard let self else { return }
+          beforeCapture: { [self] in
             if let coder = request.sessionsCoder {
               self.windows.first?.sidebar.coderButton(coder)?.performClick(nil)
             }
@@ -363,6 +362,11 @@ final class SpikeApplicationDelegate: NSObject, NSApplicationDelegate {
           password: nil)
       } catch {
         NSLog("phi: resume failed: \(error)")
+        await MainActor.run {
+          for window in self.windows where window.origin == origin {
+            window.sidebar.footerText = "resume failed: \(error)"
+          }
+        }
       }
     }
   }

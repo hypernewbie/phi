@@ -452,7 +452,7 @@ final class PhiSessionSidebar: NSView {
   private let hairline = NSView()
   private let scrollView = NSScrollView()
   private let listView = PhiFlippedView()
-  private let emptyLabel = NSTextField(labelWithString: "No open panes")
+  private let emptyLabel = NSTextField(labelWithString: "No sessions")
   private var rows: [String: PhiSessionRow] = [:]
 
   override init(frame frameRect: NSRect) {

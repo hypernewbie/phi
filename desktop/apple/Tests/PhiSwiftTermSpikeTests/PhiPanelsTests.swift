@@ -50,7 +50,56 @@ final class PhiPanelsTests: XCTestCase {
         origin: URL(string: "http://127.0.0.1:7070")!), basePath: "/tmp")
     XCTAssertFalse(html.contains("<script>"), "raw HTML must be escaped")
     XCTAssertTrue(html.contains("&lt;script&gt;"))
-    XCTAssertTrue(html.contains(#"<img alt="pic" src="asset:./img.png">"#))
+    // The asset marker is rewritten in place; slashes arrive percent-encoded.
+    XCTAssertTrue(html.contains(#"<img alt="pic""#), html)
+    XCTAssertTrue(
+      html.contains(#"src="http://127.0.0.1:7070/api/markdown/asset?path=/tmp/./img.png""#), html)
+  }
+
+  /// Images resolve through the server asset endpoint, joining the file's
+  /// directory; this is what makes pictures show at all.
+  func testImageSourcesResolveThroughTheAssetEndpoint() {
+    let html = PhiMarkdownHTML.render(
+      "![shot](./img/deep.png)", api: PhiAPI(
+        origin: URL(string: "http://127.0.0.1:7070")!), basePath: "/w/notes")
+    XCTAssertTrue(
+      html.contains(#"src="http://127.0.0.1:7070/api/markdown/asset?path=/w/notes/./img/deep.png""#),
+      html)
+  }
+
+  /// A decimal-leading paragraph is prose, not a numbered list.
+  func testDecimalLeadingParagraphsStayParagraphs() {
+    let html = PhiMarkdownHTML.render(
+      "3.14 is pi\n\n1. real item", api: PhiAPI(
+        origin: URL(string: "http://127.0.0.1:7070")!), basePath: "")
+    XCTAssertTrue(html.contains("<p>3.14 is pi</p>"))
+    XCTAssertTrue(html.contains("<li>real item</li>"))
+    XCTAssertFalse(html.contains("<li>4 is pi"))
+  }
+
+  /// ESC with an intermediate byte (charset selection) leaves no "(B" litter.
+  func testANSIStripSwallowsIntermediateEscapes() {
+    let bytes = Data("\u{1B}(Bplain \u{1B})0text\u{1B}#8".utf8)
+    XCTAssertEqual(PhiANSIStrip.strip(bytes), "plain text")
+  }
+
+  /// A huge changeset renders bounded, with a truncation notice.
+  @MainActor
+  func testDiffRenderingCapsAtTheLineLimit() throws {
+    let huge = (0..<PhiDiffViewer.maximumRenderedLines + 500)
+      .map { $0 % 3 == 0 ? "+ added \($0)" : " context \($0)" }
+      .joined(separator: "\n")
+    let rendered = PhiDiffViewer.attributed(diffText: huge)
+    XCTAssertTrue(rendered.truncated)
+    XCTAssertEqual(rendered.shownLines, PhiDiffViewer.maximumRenderedLines)
+    let out = rendered.text.string
+    XCTAssertTrue(out.contains("lines shown; open the diff pane"))
+    XCTAssertFalse(out.contains("added \(PhiDiffViewer.maximumRenderedLines + 499)"))
+
+    let small = PhiDiffViewer.attributed(diffText: "+ one\n- two\n@@ hunk @@")
+    XCTAssertFalse(small.truncated)
+    XCTAssertEqual(small.shownLines, 3)
+    XCTAssertTrue(small.text.string.hasPrefix("+ one\n"))
   }
 
   func testANSIStripRemovesControlSequencesAndKeepsText() {

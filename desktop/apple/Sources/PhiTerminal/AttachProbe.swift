@@ -29,6 +29,7 @@ public enum AttachProbe {
       throw PaneWireError.badOrigin
     }
     var request = URLRequest(url: url)
+    request.timeoutInterval = 15
     request.setValue(PaneWireClient.subprotocol, forHTTPHeaderField: "Sec-WebSocket-Protocol")
     if let token = try await auth.token() {
       request.setValue("\(AccessAuth.cookieName)=\(token)", forHTTPHeaderField: "Cookie")

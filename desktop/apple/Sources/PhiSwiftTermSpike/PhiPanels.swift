@@ -94,7 +94,10 @@ final class PhiMarkdownViewer: NSView, WKNavigationDelegate, NSTableViewDataSour
   NSTableViewDelegate
 {
   var api: PhiAPI? {
-    didSet { if oldValue == nil { needsReload = true } }
+    didSet {
+      // A different server has a different markdown list.
+      if oldValue?.origin != api?.origin { needsReload = true }
+    }
   }
 
   private var needsReload = true
@@ -131,11 +134,12 @@ final class PhiMarkdownViewer: NSView, WKNavigationDelegate, NSTableViewDataSour
     fileList.delegate = self
     fileList.target = self
     fileList.action = #selector(fileClicked)
+    fileList.doubleAction = #selector(fileClicked)
     fileScroll.documentView = fileList
     addSubview(fileScroll)
 
     webView.navigationDelegate = self
-    webView.setValue(false, forKey: "drawsBackground")
+    webView.underPageBackgroundColor = PhiTheme.base
     webView.wantsLayer = true
     webView.layer?.backgroundColor = PhiTheme.base.cgColor
     addSubview(webView)
@@ -273,10 +277,10 @@ enum PhiMarkdownHTML {
         body += "<li>\(inline(line.dropFirst(2)))</li>\n"
         continue
       }
-      if line.first?.isNumber == true, let dot = line.firstIndex(of: "."),
-        line.distance(from: line.startIndex, to: dot) <= 3 {
+      // A decimal-leading paragraph ("3.14 is pi") is text, not item 14.
+      if let item = line.firstMatch(of: /^([0-9]{1,3})\.\s+(.+)$/) {
         openList(&body, &inList, "ol")
-        body += "<li>\(inline(String(line[line.index(dot, offsetBy: 2)...])))</li>\n"
+        body += "<li>\(inline(item.2))</li>\n"
         continue
       }
       if line.trimmingCharacters(in: .whitespaces) == "---" {
@@ -292,10 +296,22 @@ enum PhiMarkdownHTML {
       body += "<p>\(inline(line))</p>\n"
     }
     closeList(&body, &inList)
+    // Images marked `asset:` resolve through the server's markdown asset
+    // endpoint: relative paths join the markdown file's directory.
+    var html = body
+    while let range = html.range(of: #"src="asset:([^"]+)""#, options: .regularExpression) {
+      let marked = html[range]
+      // `src="asset:` is 11 characters; the path runs to the closing quote.
+      let pathStart = marked.index(marked.startIndex, offsetBy: 11)
+      let path = String(marked[pathStart..<marked.index(before: marked.endIndex)])
+      let resolved = basePath.isEmpty ? path : basePath + "/" + path
+      let source = api.markdownAssetURL(path: resolved)?.absoluteString ?? ""
+      html.replaceSubrange(range, with: "src=\"\(source)\"")
+    }
     return """
       <!doctype html><html><head><meta charset="utf-8"><style>
       \(css)
-      </style></head><body>\(body)</body></html>
+      </style></head><body>\(html)</body></html>
       """
   }
 
@@ -463,35 +479,59 @@ final class PhiDiffViewer: NSView {
     }
   }
 
-  private func render(_ bytes: Data) {
-    let text = PhiANSIStrip.strip(bytes)
+  /// One rendered diff is bounded: a huge changeset must not chug the UI.
+  static let maximumRenderedLines = 20_000
+
+  /// The attributed diff text, capped at `limit` lines with a notice.
+  static func attributed(diffText text: String, limit: Int = maximumRenderedLines)
+    -> (text: NSAttributedString, shownLines: Int, truncated: Bool) {
     let result = NSMutableAttributedString()
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = 2
-    for line in text.components(separatedBy: "\n") {
-      let color: NSColor
-      if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("diff ") {
-        color = PhiTheme.textMuted
-      } else if line.hasPrefix("@@") {
-        color = PhiTheme.accent
-      } else if line.hasPrefix("+") {
-        color = NSColor(hex: 0x4ADE80)
-      } else if line.hasPrefix("-") {
-        color = NSColor(hex: 0xF87171)
-      } else {
-        color = PhiTheme.textPrimary
+    var shown = 0
+    var truncated = false
+    for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+      if shown == limit {
+        truncated = true
+        break
       }
+      let string = String(line)
       result.append(NSAttributedString(
-        string: line + "\n",
+        string: string + "\n",
         attributes: [
-          .foregroundColor: color,
+          .foregroundColor: lineColor(of: string),
           .font: PhiTheme.mono(12),
           .paragraphStyle: paragraph,
         ]))
+      shown += 1
     }
-    textView.textStorage?.setAttributedString(result)
-    let lines = text.split(separator: "\n").count
-    statusLabel.stringValue = lines == 0 ? "no changes" : "\(lines) lines"
+    if truncated {
+      result.append(NSAttributedString(
+        string: "… \(limit) lines shown; open the diff pane on the server for the rest",
+        attributes: [.foregroundColor: PhiTheme.textMuted, .font: PhiTheme.ui(12)]))
+    }
+    return (result, shown, truncated)
+  }
+
+  static func lineColor(of line: String) -> NSColor {
+    if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("diff ") {
+      return PhiTheme.textMuted
+    }
+    if line.hasPrefix("@@") { return PhiTheme.accent }
+    if line.hasPrefix("+") { return NSColor(hex: 0x4ADE80) }
+    if line.hasPrefix("-") { return NSColor(hex: 0xF87171) }
+    return PhiTheme.textPrimary
+  }
+
+  private func render(_ bytes: Data) {
+    let text = PhiANSIStrip.strip(bytes)
+    let rendered = Self.attributed(diffText: text)
+    textView.textStorage?.setAttributedString(rendered.text)
+    statusLabel.stringValue = rendered.shownLines == 0
+      ? "no diff output"
+      : rendered.truncated
+        ? "\(rendered.shownLines) lines (truncated)"
+        : "\(rendered.shownLines) lines"
   }
 }
 
@@ -526,6 +566,13 @@ enum PhiANSIStrip {
             }
             index += 1
           }
+          continue
+        }
+        // ESC with an intermediate byte (ESC ( B charset): swallow the
+        // intermediate and its final byte instead of leaking "(B" as text.
+        if next == UInt8(ascii: "(") || next == UInt8(ascii: ")")
+          || next == UInt8(ascii: "#") {
+          index += 3
           continue
         }
       }

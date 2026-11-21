@@ -345,8 +345,19 @@ final class SpikeWindow: NSWindowController, NSWindowDelegate {
       rightPanel.reload()
       rightPanel.layoutSubtreeIfNeeded()
     }
+    // The minimum width must hold the panel too, or the terminal would be
+    // squeezed through zero at the smallest legal window.
+    if let minimum = window?.contentMinSize {
+      let panelWidth: CGFloat = rightPanelVisible ? 420 : 0
+      window?.contentMinSize = NSSize(
+        width: minimum.width + panelWidth - lastPanelMinWidth, height: minimum.height)
+      lastPanelMinWidth = panelWidth
+    }
     relayoutTerminalArea()
   }
+
+  /// The panel width the current content minimum already accounts for.
+  private var lastPanelMinWidth: CGFloat = 0
 
   /// The sessions behind the sidebar rows.
   private(set) var sessions: [PhiSession] = []
