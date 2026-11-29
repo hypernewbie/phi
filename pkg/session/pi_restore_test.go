@@ -4,11 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
+
+func TestReadPiRestoreHeaderStopsAtFirstRecord(t *testing.T) {
+	line := piSessionHeader("wanted-id", "/work") + "\n"
+	reader := io.MultiReader(strings.NewReader(line), iotest.ErrReader(errors.New("transcript body unavailable")))
+	header, err := decodePiRestoreHeader(reader)
+	if err != nil || header.ID != "wanted-id" {
+		t.Fatalf("read header: got %+v, %v; want wanted-id without reading the body", header, err)
+	}
+}
 
 // TestResolvePiRestoreBoundsAndIdentity covers the restore resolver's single
 // bounded walk: exact header identity, duplicate detection, budget limits,
@@ -53,8 +64,7 @@ func TestResolvePiRestoreBoundsAndIdentity(t *testing.T) {
 	})
 
 	t.Run("cancelled context is inconclusive", func(t *testing.T) {
-		cwd, sessionsDir := setupPiTestSessions(t)
-		writePiFixture(t, sessionsDir, "match.jsonl", piSessionHeader("wanted-id", cwd))
+		cwd, _ := setupPiTestSessions(t)
 		cancelled, cancel := context.WithCancel(context.Background())
 		cancel()
 
@@ -65,9 +75,6 @@ func TestResolvePiRestoreBoundsAndIdentity(t *testing.T) {
 
 	t.Run("similar id decoy does not hide the exact noncanonical match", func(t *testing.T) {
 		cwd, sessionsDir := setupPiTestSessions(t)
-		if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
 		writePiFixture(t, sessionsDir, "older-copy.jsonl", piSessionHeader("wanted-id-old", cwd))
 		want := writePiFixture(t, sessionsDir, "current-name.jsonl", piSessionHeader("wanted-id", cwd))
 
@@ -172,6 +179,23 @@ func TestResolvePiRestoreBoundsAndIdentity(t *testing.T) {
 		}
 		if got.ID != "canonical-id" || got.SessionPath != path {
 			t.Fatalf("resolved %+v, want %s", got, path)
+		}
+	})
+
+	t.Run("unavailable cwd rejects even a valid canonical session", func(t *testing.T) {
+		cwd, sessionsDir := setupPiTestSessions(t)
+		writePiFixture(t, sessionsDir, "wanted-id.jsonl", piSessionHeader("wanted-id", cwd))
+		if err := os.Remove(cwd); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ResolvePiRestoreSession(ctx, cwd, "wanted-id", ""); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("missing CWD returned %v, want a filesystem error", err)
+		}
+		if err := os.WriteFile(cwd, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ResolvePiRestoreSession(ctx, cwd, "wanted-id", ""); err == nil || errors.Is(err, ErrPiRestoreSessionAbsent) {
+			t.Fatalf("non-directory CWD returned %v, want an inconclusive error", err)
 		}
 	})
 

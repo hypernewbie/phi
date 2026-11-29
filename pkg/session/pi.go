@@ -2,7 +2,6 @@ package session
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -444,6 +443,13 @@ func resolvePiRestoreSession(ctx context.Context, cwd, reference, pathHint strin
 	if reference == "" {
 		return Session{}, fmt.Errorf("Pi restore reference is empty")
 	}
+	info, err := os.Stat(canonicalCwd)
+	if err != nil {
+		return Session{}, fmt.Errorf("stat Pi restore CWD: %w", err)
+	}
+	if !info.IsDir() {
+		return Session{}, fmt.Errorf("Pi restore CWD is not a directory: %s", canonicalCwd)
+	}
 	if filepath.IsAbs(reference) {
 		return resolvePiRestorePath(ctx, canonicalCwd, projectPath, reference)
 	}
@@ -535,6 +541,9 @@ func validatePiRestoreCandidate(ctx context.Context, canonicalCwd, filePath stri
 	if err != nil {
 		return Session{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return Session{}, err
+	}
 	header, err := readPiRestoreHeader(absolutePath)
 	if err != nil {
 		return Session{}, err
@@ -555,22 +564,24 @@ func validatePiRestoreCandidate(ctx context.Context, canonicalCwd, filePath stri
 	}, nil
 }
 
-// readPiRestoreHeader reads only the first record. A header longer than the
-// limit is an error rather than a reason to read the transcript body.
+// readPiRestoreHeader stops at the first record, with a hard read cap even
+// if the file has no delimiter.
 func readPiRestoreHeader(filePath string) (PiSessionHeader, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return PiSessionHeader{}, err
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, piRestoreHeaderLimit+1))
-	if err != nil {
+	return decodePiRestoreHeader(file)
+}
+
+func decodePiRestoreHeader(r io.Reader) (PiSessionHeader, error) {
+	line, err := bufio.NewReader(io.LimitReader(r, piRestoreHeaderLimit+1)).ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
 		return PiSessionHeader{}, err
 	}
-	line := data
-	if index := bytes.IndexByte(data, '\n'); index >= 0 {
-		line = data[:index]
-	} else if len(data) > piRestoreHeaderLimit {
+	// Allow the delimiter after an exactly full header, but no more data.
+	if len(line) > piRestoreHeaderLimit && line[len(line)-1] != '\n' {
 		return PiSessionHeader{}, fmt.Errorf("Pi session header exceeds 16 KiB")
 	}
 	var header PiSessionHeader
@@ -590,6 +601,9 @@ func readPiRestoreHeader(filePath string) (PiSessionHeader, error) {
 // exact header match after EOF is success. Caps, read errors, and unreadable
 // candidate headers are inconclusive instead of absence.
 func walkPiRestoreStore(ctx context.Context, canonicalCwd, projectPath, wantID string, maxEntries, maxCandidates int) (Session, error) {
+	if err := ctx.Err(); err != nil {
+		return Session{}, err
+	}
 	dir, err := os.Open(projectPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

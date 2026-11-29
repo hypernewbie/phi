@@ -314,6 +314,7 @@ func (app *Server) restoreSavedTabWithSlots(tab pty.SavedTab, lookupSlots chan s
 			log.Printf("[tabs] %s: native session lookup failed (%v); leaving pane unopened", tab.ID, err)
 			return
 		}
+		req.Cwd = resolved.Cwd
 		req.SessionID = resolved.ID
 		req.resumeFile = resolved.SessionPath
 		opts := pty.SpawnOptions{ID: tab.ID, Pinned: tab.Pinned, Marked: tab.Marked, PiMode: tab.PiMode, SessionPath: resolved.SessionPath}
@@ -386,6 +387,17 @@ func (app *Server) restoreSavedTabWithSlots(tab pty.SavedTab, lookupSlots chan s
 }
 
 func (app *Server) resolvePiRestore(slots chan struct{}, cwd, reference, pathHint string) (session.Session, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return awaitPiRestore(ctx, slots, func() (session.Session, error) {
+		return session.ResolvePiRestoreSession(ctx, cwd, reference, pathHint)
+	})
+}
+
+func awaitPiRestore(ctx context.Context, slots chan struct{}, lookup func() (session.Session, error)) (session.Session, error) {
+	if err := ctx.Err(); err != nil {
+		return session.Session{}, err
+	}
 	if slots != nil {
 		select {
 		case slots <- struct{}{}:
@@ -393,24 +405,25 @@ func (app *Server) resolvePiRestore(slots chan struct{}, cwd, reference, pathHin
 			return session.Session{}, fmt.Errorf("Pi restore lookup capacity is full")
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	type result struct {
 		session session.Session
 		err     error
 	}
 	resolved := make(chan result, 1)
 	go func() {
+		item, err := lookup()
 		if slots != nil {
-			// The slot belongs to the lookup, not to a caller that stopped
-			// waiting: a hung filesystem call keeps its slot until it returns.
-			defer func() { <-slots }()
+			// A cancelled waiter cannot free a pending lookup's slot. Free it
+			// before publishing the result so the next job can take it.
+			<-slots
 		}
-		item, err := session.ResolvePiRestoreSession(ctx, cwd, reference, pathHint)
 		resolved <- result{item, err}
 	}()
 	select {
 	case item := <-resolved:
+		if err := ctx.Err(); err != nil {
+			return session.Session{}, err
+		}
 		return item.session, item.err
 	case <-ctx.Done():
 		return session.Session{}, ctx.Err()
@@ -430,17 +443,17 @@ func piRestoreHasExplicitOverride(c coders.Coder, extraArgs []string) bool {
 	if os.Getenv("PI_CODING_AGENT_DIR") != "" || os.Getenv("PSI_CODING_AGENT_DIR") != "" {
 		return true
 	}
-	args := make([]string, 0, len(c.Args)+len(extraArgs))
-	args = append(args, c.Args...)
-	args = append(args, extraArgs...)
+	return piRestoreHasResumeArg(c.Args, true) || piRestoreHasResumeArg(extraArgs, false)
+}
+
+func piRestoreHasResumeArg(args []string, beforeResume bool) bool {
 	for _, arg := range args {
 		if arg == "--" {
-			return true
+			// A base terminator hides Phi's generated --session flag. An
+			// extras terminator comes later and makes only its suffix literal.
+			return beforeResume
 		}
-		name := arg
-		if index := strings.IndexByte(name, '='); index >= 0 {
-			name = name[:index]
-		}
+		name, _, _ := strings.Cut(arg, "=")
 		switch name {
 		case "--session-dir", "--session", "--session-id", "--continue", "-c", "--resume", "-r", "--no-session":
 			return true

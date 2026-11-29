@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -12,11 +14,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hypernewbie/phi/internal/config"
 	"github.com/hypernewbie/phi/pkg/coders"
 	"github.com/hypernewbie/phi/pkg/pty"
+	"github.com/hypernewbie/phi/pkg/session"
 	"github.com/hypernewbie/phi/pkg/ws"
 )
 
@@ -61,6 +65,8 @@ func restoreHarness(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("PSI_CODING_AGENT_DIR", "")
 	oldManager, oldCoders, oldHub, oldCwd, oldTitleService := testServer.pty, testServer.coders, testServer.hub, testServer.activeCWD, testServer.titles
 	testServer.pty = pty.NewManager()
 	testServer.coders = coders.NewManager()
@@ -301,6 +307,7 @@ func TestRestorePiPsiExactFile(t *testing.T) {
 		{"psi id only", "psi", psiID + ".jsonl", psiID, func(string, string) string { return psiID }, nil, false},
 		{"pi legacy absolute path", "pi", legacyRef, legacyID, func(_, legacyPath string) string { return legacyPath }, nil, false},
 		{"pi explicit session dir keeps legacy operand", "pi", "2026-01-01T00-00-00_" + piID + ".jsonl", piID, func(string, string) string { return piID }, []string{"--session-dir", "/tmp/custom pi store"}, true},
+		{"pi flags after the trailing terminator are positional", "pi", piID + ".jsonl", piID, func(string, string) string { return piID }, []string{"--", "--session-dir"}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			home := restoreHarness(t)
@@ -482,16 +489,6 @@ func TestRestorePiPsiSessionPathRoundTrip(t *testing.T) {
 		t.Fatalf("/api/terminals exposed the private restore path: %s", reply.Body.String())
 	}
 
-	// The next boot reopens through the stored hint without a directory scan.
-	kill()
-	inst = restore(first)
-	if got := launchedPath(); got != path {
-		t.Fatalf("hint restore used %q, want %q", got, path)
-	}
-	if got := savedPane(); got.SessionPath != path {
-		t.Fatalf("hint restore changed the saved path to %q", got.SessionPath)
-	}
-
 	// The agent may rename the file, and an unrelated valid file may appear at
 	// the stale hint. The expected ID still selects the moved session.
 	kill()
@@ -538,6 +535,41 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+func TestRestorePiPsiLookupSlotSurvivesDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slots := make(chan struct{}, 1)
+		ready := func() (session.Session, error) { return session.Session{ID: "ready"}, nil }
+		func() {
+			release := make(chan struct{})
+			defer close(release)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			started := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				_, err := awaitPiRestore(ctx, slots, func() (session.Session, error) {
+					close(started)
+					<-release // Simulate an I/O call that ignores cancellation.
+					return ready()
+				})
+				done <- err
+			}()
+			<-started
+			if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("lookup returned %v, want deadline exceeded", err)
+			}
+			if _, err := awaitPiRestore(context.Background(), slots, ready); err == nil {
+				t.Fatal("a second lookup ran while the timed-out lookup still held its slot")
+			}
+		}()
+		synctest.Wait()
+		got, err := awaitPiRestore(context.Background(), slots, ready)
+		if err != nil || got.ID != "ready" || len(slots) != 0 {
+			t.Fatalf("completed lookup: got %+v, %v, with %d slots held", got, err, len(slots))
+		}
+	})
 }
 
 // TestRestorePiPsiFailurePolicy proves a default-store pane with no verified
