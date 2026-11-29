@@ -290,8 +290,8 @@ type SpawnOptions struct {
 	ID, Title, Workspace, OpenCodeMode, PiMode string
 	Pinned, Marked                             bool
 	ExtraArgs                                  []string
-	// SessionPath is set only by a validated default-store restore. It is
-	// persisted with the saved tab so the next boot reopens the exact file.
+	// SessionPath is the verified session file to resume, not the native
+	// session ID. It is saved as a private hint for the next boot.
 	SessionPath   string
 	Cols, Rows    uint16
 	ObserveOutput func([]byte)

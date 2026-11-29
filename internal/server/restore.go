@@ -57,15 +57,14 @@ func (app *Server) spawnTerminal(ctx context.Context, c coders.Coder, req SpawnR
 			return bad(err)
 		}
 	}
-	// Pi writes its session file only once the first message is sent. A pane
-	// that was opened but never used keeps an ID that cannot be resumed, and
-	// `pi --session <id>` exits with "No session found matching". Treat a
-	// missing Pi session as fresh instead of launching a dead pane; the UI
-	// restart sends the pane's ID back through this same path. This guard
-	// stays Pi-only: Psi writes to the same file store, but its resume
-	// behaviour is Psi's own, and this path adds no policy for it. A verified
-	// restore already carries its validated file and skips this ID-only check.
-	if req.resumeFile == "" && c.ID == "pi" && c.SessionSource == "pi_files" && effectivePiMode(c) == piModePi && req.SessionID != "" {
+	nativeID, resumeArg := req.SessionID, req.SessionID
+	switch {
+	case opts.SessionPath != "":
+		// A verified restore passes the file to the CLI but keeps the header ID.
+		resumeArg = opts.SessionPath
+	case nativeID != "" && c.ID == "pi" && c.SessionSource == "pi_files" && effectivePiMode(c) == piModePi:
+		// Pi doesn't save a session until the first message. A bare ID from
+		// an unused pane must start fresh. Psi handles its own ID resumes.
 		cwd := req.Cwd
 		if cwd == "" {
 			cwd = c.DefaultCwd
@@ -73,9 +72,9 @@ func (app *Server) spawnTerminal(ctx context.Context, c coders.Coder, req SpawnR
 		if cwd == "" {
 			cwd = app.activeCWD
 		}
-		if !piSessionExists(cwd, req.SessionID) {
-			log.Printf("[spawn] pi session %q is not saved for %s; starting fresh", req.SessionID, cwd)
-			req.SessionID = ""
+		if !piSessionExists(cwd, nativeID) {
+			log.Printf("[spawn] pi session %q is not saved for %s; starting fresh", nativeID, cwd)
+			nativeID, resumeArg = "", ""
 		}
 	}
 	// Bridge provisioning precedes launch resolution so credentials and
@@ -98,21 +97,15 @@ func (app *Server) spawnTerminal(ctx context.Context, c coders.Coder, req SpawnR
 			bridge.RevokePane(opts.ID)
 		}
 	}
-	// A pane that reports its own session ID on Hello is not forced one: the
-	// bridge extension for native Pi, or Psi's built-in bridge. Every other
-	// path keeps the caller-chosen ID, because nothing would report it back.
-	id := req.SessionID
-	if id == "" && len(bridgeExtArgs) == 0 {
-		c, id = coders.FreshSession(c)
+	// An injected extension reports its own ID. Otherwise the backend may
+	// accept a new ID, which is not a resume argument.
+	if nativeID == "" && len(bridgeExtArgs) == 0 {
+		c, nativeID = coders.FreshSession(c)
 	}
-	// A validated restore uses its exact file as the CLI operand while the
-	// header ID stays the live pane identity. Explicit spawns keep the old
-	// single ID reference.
-	resumeRef := req.SessionID
-	if req.resumeFile != "" {
-		resumeRef = req.resumeFile
-	}
-	plan, err := coders.ResolveLaunch(c, coders.SpawnRequest{Coder: req.Coder, Cwd: req.Cwd, SessionID: resumeRef, ExtraArgs: req.ExtraArgs, ExtensionArgs: bridgeExtArgs}, coders.LaunchOptions{
+	plan, err := coders.ResolveLaunch(c, coders.SpawnRequest{
+		Coder: req.Coder, Cwd: req.Cwd, SessionID: resumeArg,
+		ExtraArgs: req.ExtraArgs, ExtensionArgs: bridgeExtArgs,
+	}, coders.LaunchOptions{
 		Config: coders.ConfigView{PiOffline: cfg.PiOffline, ClaudeDangerouslySkipPermissions: cfg.ClaudeDangerouslySkipPermissions}, DefaultCwd: app.activeCWD,
 	})
 	if err != nil {
@@ -129,7 +122,7 @@ func (app *Server) spawnTerminal(ctx context.Context, c coders.Coder, req SpawnR
 	opts.Cols, opts.Rows = req.Cols, req.Rows
 	opts.ExtraArgs = req.ExtraArgs
 	var inst *pty.PTYInstance
-	nativeObserver := session.ResumeReferenceObserver(c, func(nativeID string) { app.pty.BindSession(inst, nativeID) })
+	nativeObserver := session.ResumeReferenceObserver(c, func(observedID string) { app.pty.BindSession(inst, observedID) })
 	firstOutput := make(chan struct{})
 	outputSeen := false
 	opts.ObserveOutput = func(data []byte) {
@@ -141,7 +134,7 @@ func (app *Server) spawnTerminal(ctx context.Context, c coders.Coder, req SpawnR
 			nativeObserver(data)
 		}
 	}
-	inst, err = app.pty.SpawnWithOptions(ctx, plan.Cwd, plan.Command, plan.Args, c.ID, id, opts, plan.Env, bridgeEnv)
+	inst, err = app.pty.SpawnWithOptions(ctx, plan.Cwd, plan.Command, plan.Args, c.ID, nativeID, opts, plan.Env, bridgeEnv)
 	if err != nil {
 		revokeBridge()
 		return nil, terminalLaunchError{http.StatusInternalServerError, err}
@@ -200,7 +193,7 @@ func (app *Server) spawnTerminal(ctx context.Context, c coders.Coder, req SpawnR
 			return nil, ctx.Err()
 		}
 	}
-	session.AfterSpawn(c, id, plan.Cwd)
+	session.AfterSpawn(c, nativeID, plan.Cwd)
 	return inst, nil
 }
 
@@ -271,7 +264,6 @@ func (app *Server) restoreSavedTabWithSlots(tab pty.SavedTab, lookupSlots chan s
 			c = coders.OpenCodeTUI(c)
 		}
 	}
-	piModeUnavailable := false
 	var piModeErr error
 	if known && c.ID == "pi" {
 		// A saved pane keeps the agent it was created with; the configured
@@ -283,7 +275,6 @@ func (app *Server) restoreSavedTabWithSlots(tab pty.SavedTab, lookupSlots chan s
 		if selected, err := selectPiLaunch(c, savedMode, false, cfg); err == nil {
 			c = selected
 		} else {
-			piModeUnavailable = true
 			piModeErr = err
 		}
 	}
@@ -297,13 +288,14 @@ func (app *Server) restoreSavedTabWithSlots(tab pty.SavedTab, lookupSlots chan s
 	// The default Pi/Psi store restores only a validated session file. An
 	// explicit store or resume override keeps the pre-existing launch path.
 	defaultPiRestore := known && c.ID == "pi" && c.SessionSource == "pi_files" && !piRestoreHasExplicitOverride(c, tab.ExtraArgs)
-	if defaultPiRestore && piModeUnavailable {
-		log.Printf("[tabs] %s: saved agent unavailable (%v); leaving pane unopened", tab.ID, piModeErr)
-		return
-	}
-	if piModeUnavailable {
+	if piModeErr != nil {
+		if defaultPiRestore {
+			log.Printf("[tabs] %s: saved agent unavailable (%v); leaving pane unopened", tab.ID, piModeErr)
+			return
+		}
 		log.Printf("[tabs] %s: saved agent unavailable (%v); restoring as Pi", tab.ID, piModeErr)
 	}
+	opts := pty.SpawnOptions{ID: tab.ID, Pinned: tab.Pinned, Marked: tab.Marked}
 	if defaultPiRestore {
 		if tab.SessionID == "" {
 			log.Printf("[tabs] %s: no saved session reference; leaving pane unopened", tab.ID)
@@ -316,8 +308,7 @@ func (app *Server) restoreSavedTabWithSlots(tab pty.SavedTab, lookupSlots chan s
 		}
 		req.Cwd = resolved.Cwd
 		req.SessionID = resolved.ID
-		req.resumeFile = resolved.SessionPath
-		opts := pty.SpawnOptions{ID: tab.ID, Pinned: tab.Pinned, Marked: tab.Marked, PiMode: tab.PiMode, SessionPath: resolved.SessionPath}
+		opts.SessionPath = resolved.SessionPath
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		if _, err := app.spawnTerminal(ctx, c, req, cfg, opts, true); err != nil {
@@ -360,7 +351,6 @@ func (app *Server) restoreSavedTabWithSlots(tab pty.SavedTab, lookupSlots chan s
 			req.SessionID = ""
 		}
 	}
-	opts := pty.SpawnOptions{ID: tab.ID, Pinned: tab.Pinned, Marked: tab.Marked, PiMode: tab.PiMode}
 	attempt := func(profile coders.Coder, probe bool) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
