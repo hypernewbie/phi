@@ -41,6 +41,20 @@ const put = (path: string, data: string) => {
     mkdirSync(join(path, '..'), { recursive: true });
     writeFileSync(path, data);
 };
+const piSessionFile = (cwd: string, home: string) => {
+    const project = `--${cwd
+        .replace(/^\/+|\/+$/g, '')
+        .replace(/:/g, '-')
+        .replace(/\//g, '-')}--`;
+    return join(
+        home,
+        '.pi',
+        'agent',
+        'sessions',
+        project,
+        `2026-10-01_${uuids.pi}.jsonl`,
+    );
+};
 
 test.beforeAll(async () => {
     phi = await startPhi({
@@ -113,19 +127,8 @@ exec cat
                     aiTitle: 'Claude fixture',
                 }) + '\n',
             );
-            const piProject = `--${cwd
-                .replace(/^\/+|\/+$/g, '')
-                .replace(/:/g, '-')
-                .replace(/\//g, '-')}--`;
             put(
-                join(
-                    home,
-                    '.pi',
-                    'agent',
-                    'sessions',
-                    piProject,
-                    `2026-10-01_${uuids.pi}.jsonl`,
-                ),
+                piSessionFile(cwd, home),
                 JSON.stringify({
                     type: 'session',
                     version: 3,
@@ -209,6 +212,7 @@ test('close/restart preserves every backend, exact session, pane identity, flags
         localStorage.setItem('phi_tab_order', JSON.stringify(ids));
         localStorage.setItem('phi_active_pane', 'codex-pane');
     }, order);
+    const piPath = piSessionFile(realpathSync(phi.dir), join(phi.dir, 'home'));
     await phi.restart(async () => {
         const tabsPath = join(phi.dir, 'home', '.phi', 'tabs.json');
         const saved = JSON.parse(readFileSync(tabsPath, 'utf8')) as Array<{
@@ -219,6 +223,7 @@ test('close/restart preserves every backend, exact session, pane identity, flags
         const piPane = saved.find((entry) => entry.id === 'pi-pane');
         expect(piPane).toBeDefined();
         if (!piPane) throw new Error('saved Pi pane missing during restart');
+        expect(piPane.session_path).toBe(piPath);
         piPane.title = 'Saved pi-pane';
         writeFileSync(tabsPath, JSON.stringify(saved, null, 2));
     });
@@ -286,10 +291,17 @@ test('close/restart preserves every backend, exact session, pane identity, flags
         page.locator('.tab[data-pane-id="pi-pane"] .tab-title'),
     ).toHaveText(piTitle, { timeout: 30_000 });
     const log = readFileSync(join(phi.dir, 'home', 'launch.log'), 'utf8');
-    for (const [coder, id] of Object.entries(uuids))
-        expect(log).toContain(
-            `${coder}: ${coder === 'codex' ? '--no-alt-screen resume' : coder === 'claude' ? '--resume' : coder === 'pi' ? '--session' : '--conversation'} ${id}`,
-        );
+    const piLaunches = log
+        .split('\n')
+        .filter((line) => line.startsWith('pi: '))
+        .map((line) => line.split(' --extension ', 1)[0]);
+    expect(piLaunches).toEqual([
+        `pi: --session ${piPath}`,
+        `pi: --session ${piPath}`,
+    ]);
+    expect(log).toContain(`codex: --no-alt-screen resume ${uuids.codex}`);
+    expect(log).toContain(`claude: --resume ${uuids.claude}`);
+    expect(log).toContain(`agy: --conversation ${uuids.agy}`);
     expect(log).toContain('opencode: --session ses_full');
     expect(log).toContain('opencode: mini --session ses_mini');
     expect(log).toContain('opencode-v1: --session ses_legacy');

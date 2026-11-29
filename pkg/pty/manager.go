@@ -78,6 +78,9 @@ type PTYInstance struct {
 	LastActivityUnix int64               `json:"last_activity_unix"`
 	Busy             bool                `json:"busy"`
 	titleRevision    uint64
+	// sessionPath is the validated native transcript this pane was restored
+	// from. Private: it never enters the public snapshot or JSON DTO.
+	sessionPath string
 }
 
 func (inst *PTYInstance) UpdateActivity() {
@@ -287,8 +290,11 @@ type SpawnOptions struct {
 	ID, Title, Workspace, OpenCodeMode, PiMode string
 	Pinned, Marked                             bool
 	ExtraArgs                                  []string
-	Cols, Rows                                 uint16
-	ObserveOutput                              func([]byte)
+	// SessionPath is the verified session file to resume, not the native
+	// session ID. It is saved as a private hint for the next boot.
+	SessionPath   string
+	Cols, Rows    uint16
+	ObserveOutput func([]byte)
 }
 
 func (m *Manager) SpawnWithOptions(ctx context.Context, dir, command string, args []string, coder, sessionID string, opts SpawnOptions, envOverrides ...map[string]string) (*PTYInstance, error) {
@@ -319,6 +325,7 @@ func (m *Manager) SpawnWithOptions(ctx context.Context, dir, command string, arg
 		SessionID:    sessionID,
 		OpenCodeMode: opts.OpenCodeMode,
 		PiMode:       opts.PiMode,
+		sessionPath:  opts.SessionPath,
 		Title:        opts.Title, Workspace: opts.Workspace, Pinned: opts.Pinned, Marked: opts.Marked,
 		ExtraArgs: append([]string(nil), opts.ExtraArgs...), ObserveOutput: opts.ObserveOutput,
 		LastOutputAt: time.Now(),
@@ -568,11 +575,11 @@ func (m *Manager) saveStateTo(path string) error {
 	// build), so marshalling it is race-free.
 	snapshots := make([]SavedTab, 0, len(list))
 	for _, inst := range list {
-		snapshot := inst.Snapshot()
+		snapshot := inst.savedTab()
 		if snapshot.Coder == "diff" || snapshot.Coder == "git-log" || snapshot.Coder == "git-status" {
 			continue
 		}
-		snapshots = append(snapshots, SavedTab{PTYInstanceSnapshot: snapshot, ExtraArgs: append([]string(nil), inst.ExtraArgs...)})
+		snapshots = append(snapshots, snapshot)
 	}
 
 	b, err := json.MarshalIndent(snapshots, "", "  ")
@@ -603,12 +610,30 @@ type PTYInstanceSnapshot struct {
 	Workspace        string `json:"workspace"`
 }
 
+// savedTab takes the live identity, launch extras, and restore hint under
+// one lock so an atomic save cannot pair an ID with a replaced instance's
+// path.
+func (inst *PTYInstance) savedTab() SavedTab {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return SavedTab{
+		PTYInstanceSnapshot: inst.snapshotLocked(),
+		ExtraArgs:           append([]string(nil), inst.ExtraArgs...),
+		SessionPath:         inst.sessionPath,
+	}
+}
+
 // Snapshot returns a lock-free, JSON-safe copy of the instance's
 // serialisable fields. The copy is taken under inst.mu so it doesn't
-// race with concurrent writers. Used by SaveState.
+// race with concurrent writers. It serves the public terminal view;
+// SaveState uses savedTab to add the private restore hint.
 func (inst *PTYInstance) Snapshot() PTYInstanceSnapshot {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
+	return inst.snapshotLocked()
+}
+
+func (inst *PTYInstance) snapshotLocked() PTYInstanceSnapshot {
 	return PTYInstanceSnapshot{
 		ID:               inst.ID,
 		Cwd:              inst.Cwd,

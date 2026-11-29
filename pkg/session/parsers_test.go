@@ -43,6 +43,9 @@ func setupPiTestSessions(t *testing.T) (string, string) {
 	if err != nil {
 		t.Fatalf("canonicalize Pi test CWD: %v", err)
 	}
+	if err := os.Mkdir(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	normalized := filepath.ToSlash(cwd)
 	normalized = strings.ReplaceAll(strings.Trim(normalized, "/"), ":", "-")
 	projectDirName := "--" + strings.ReplaceAll(normalized, "/", "-") + "--"

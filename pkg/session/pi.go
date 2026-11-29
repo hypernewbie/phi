@@ -2,6 +2,7 @@ package session
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 func newPiScanner(file *os.File) *bufio.Scanner {
@@ -168,19 +170,9 @@ func scannerLine(scanner *bufio.Scanner) ([]byte, bool, error) {
 }
 
 func validatePiSessionFile(canonicalCwd, filePath string) (PiSessionHeader, os.FileInfo, error) {
-	absolutePath, err := filepath.Abs(filePath)
+	absolutePath, info, err := validatePiSessionLeaf(filePath)
 	if err != nil {
 		return PiSessionHeader{}, nil, err
-	}
-	info, err := os.Lstat(absolutePath)
-	if err != nil {
-		return PiSessionHeader{}, nil, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return PiSessionHeader{}, nil, fmt.Errorf("Pi session path is a symlink: %s", absolutePath)
-	}
-	if !info.Mode().IsRegular() {
-		return PiSessionHeader{}, nil, fmt.Errorf("Pi session path is not a regular file: %s", absolutePath)
 	}
 	header, err := readPiSessionHeader(absolutePath)
 	if err != nil {
@@ -194,6 +186,26 @@ func validatePiSessionFile(canonicalCwd, filePath string) (PiSessionHeader, os.F
 		return PiSessionHeader{}, nil, fmt.Errorf("Pi session CWD %q does not match %q", header.Cwd, canonicalCwd)
 	}
 	return header, info, nil
+}
+
+// validatePiSessionLeaf enforces the path shape every transcript consumer
+// already relies on: an absolute regular file that is not a leaf symlink.
+func validatePiSessionLeaf(filePath string) (string, os.FileInfo, error) {
+	absolutePath, err := filepath.Abs(filePath)
+	if err != nil {
+		return "", nil, err
+	}
+	info, err := os.Lstat(absolutePath)
+	if err != nil {
+		return "", nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", nil, fmt.Errorf("Pi session path is a symlink: %s", absolutePath)
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil, fmt.Errorf("Pi session path is not a regular file: %s", absolutePath)
+	}
+	return absolutePath, info, nil
 }
 
 // ListPiSessions scans ~/.pi/agent/sessions/--cwd-- project directory and returns sessions.
@@ -395,6 +407,318 @@ func findPiSessionByID(cwd, sessionID string) (Session, error) {
 }
 
 var errPiSessionIDNotFound = errors.New("Pi session id not found")
+
+// ErrPiRestoreSessionAbsent reports a restored reference that the default Pi
+// store provably cannot satisfy. Any other resolver error is inconclusive:
+// the caller must not treat it as proof that the session does not exist.
+var ErrPiRestoreSessionAbsent = errors.New("Pi restore session absent")
+
+// errPiRestoreCWD marks a readable, valid header for a different project.
+// It is not a restore error and must not make a bounded walk inconclusive.
+var errPiRestoreCWD = errors.New("Pi restore header belongs to another CWD")
+
+const (
+	piRestoreHeaderLimit   = 16 << 10
+	piRestoreMaxEntries    = 4096
+	piRestoreMaxCandidates = 1024
+	piRestoreReadBatch     = 256
+)
+
+// ResolvePiRestoreSession resolves a saved Pi/Psi restore reference against
+// the default workspace store without the catalog listing or title reader.
+// The order is a validated path hint, the canonical <id>.jsonl name, then a
+// bounded header-only walk. An absolute reference is one legacy file path.
+func ResolvePiRestoreSession(ctx context.Context, cwd, reference, pathHint string) (Session, error) {
+	return resolvePiRestoreSession(ctx, cwd, reference, pathHint, piRestoreMaxEntries, piRestoreMaxCandidates)
+}
+
+func resolvePiRestoreSession(ctx context.Context, cwd, reference, pathHint string, maxEntries, maxCandidates int) (Session, error) {
+	if err := ctx.Err(); err != nil {
+		return Session{}, err
+	}
+	canonicalCwd, projectPath, err := piSessionDirectory(cwd)
+	if err != nil {
+		return Session{}, err
+	}
+	if reference == "" {
+		return Session{}, fmt.Errorf("Pi restore reference is empty")
+	}
+	info, err := os.Stat(canonicalCwd)
+	if err != nil {
+		return Session{}, fmt.Errorf("stat Pi restore CWD: %w", err)
+	}
+	if !info.IsDir() {
+		return Session{}, fmt.Errorf("Pi restore CWD is not a directory: %s", canonicalCwd)
+	}
+	if filepath.IsAbs(reference) {
+		return resolvePiRestorePath(ctx, canonicalCwd, projectPath, reference)
+	}
+	// A stored hint is an optimization only. A missing or mismatched hint
+	// never changes the expected ID; the canonical name and walk follow.
+	if pathHint != "" && piRestoreDirectChild(projectPath, pathHint) {
+		session, err := validatePiRestoreCandidate(ctx, canonicalCwd, filepath.Clean(pathHint))
+		if err == nil && session.ID == reference {
+			return session, nil
+		}
+		if err != nil && ctx.Err() != nil {
+			return Session{}, ctx.Err()
+		}
+	}
+	if piRestoreIDBasename(reference) {
+		candidate := filepath.Join(projectPath, reference+".jsonl")
+		session, err := validatePiRestoreCandidate(ctx, canonicalCwd, candidate)
+		if err == nil && session.ID == reference {
+			return session, nil
+		}
+		if err != nil && ctx.Err() != nil {
+			return Session{}, ctx.Err()
+		}
+		// A missing, mismatched, or unreadable canonical name is not proof of
+		// absence: Pi can keep the right header under a noncanonical basename.
+	}
+	return walkPiRestoreStore(ctx, canonicalCwd, projectPath, reference, maxEntries, maxCandidates)
+}
+
+// piRestoreDirectChild reports whether path is a .jsonl direct child of the
+// expected project directory. Exact cleaned path comparisons only.
+func piRestoreDirectChild(projectPath, path string) bool {
+	clean := filepath.Clean(path)
+	return filepath.IsAbs(clean) && filepath.Ext(clean) == ".jsonl" && piRestoreSamePath(filepath.Dir(clean), projectPath)
+}
+
+// piRestoreIDBasename rejects IDs that cannot be one path element. A raw saved
+// ID must never add a separator, volume prefix, or control byte to the join.
+func piRestoreIDBasename(id string) bool {
+	if id == "" || id == "." || id == ".." {
+		return false
+	}
+	if strings.ContainsAny(id, `/\`) || filepath.VolumeName(id) != "" {
+		return false
+	}
+	for _, r := range id {
+		if r == 0 || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// resolvePiRestorePath validates one legacy absolute reference as a direct
+// child of this CWD's project directory. Path comparisons stay exact rather
+// than relying on string-prefix containment.
+func resolvePiRestorePath(ctx context.Context, canonicalCwd, projectPath, reference string) (Session, error) {
+	if err := ctx.Err(); err != nil {
+		return Session{}, err
+	}
+	clean := filepath.Clean(reference)
+	if !filepath.IsAbs(clean) {
+		return Session{}, fmt.Errorf("Pi restore path must be absolute: %q", reference)
+	}
+	if filepath.Ext(clean) != ".jsonl" {
+		return Session{}, fmt.Errorf("Pi restore path is not a .jsonl file: %s", clean)
+	}
+	if !piRestoreSamePath(filepath.Dir(clean), projectPath) {
+		return Session{}, fmt.Errorf("Pi restore path is outside the workspace store: %s", clean)
+	}
+	return validatePiRestoreCandidate(ctx, canonicalCwd, clean)
+}
+
+func piRestoreSamePath(left, right string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(filepath.Clean(left), filepath.Clean(right))
+	}
+	return filepath.Clean(left) == filepath.Clean(right)
+}
+
+// validatePiRestoreCandidate decodes at most one 16 KiB header record, then
+// checks type, ID, CWD, and the existing leaf-file rules. It never reads the
+// transcript body and never derives a title.
+func validatePiRestoreCandidate(ctx context.Context, canonicalCwd, filePath string) (Session, error) {
+	if err := ctx.Err(); err != nil {
+		return Session{}, err
+	}
+	absolutePath, info, err := validatePiSessionLeaf(filePath)
+	if err != nil {
+		return Session{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Session{}, err
+	}
+	header, err := readPiRestoreHeader(absolutePath)
+	if err != nil {
+		return Session{}, err
+	}
+	matches, err := piCWDEqual(canonicalCwd, header.Cwd)
+	if err != nil {
+		return Session{}, err
+	}
+	if !matches {
+		return Session{}, fmt.Errorf("%w: header CWD %q does not match %q", errPiRestoreCWD, header.Cwd, canonicalCwd)
+	}
+	return Session{
+		ID:          header.ID,
+		Cwd:         canonicalCwd,
+		Coder:       "pi",
+		SessionPath: absolutePath,
+		TimeUpdated: info.ModTime(),
+	}, nil
+}
+
+// readPiRestoreHeader stops at the first record, with a hard read cap even
+// if the file has no delimiter.
+func readPiRestoreHeader(filePath string) (PiSessionHeader, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return PiSessionHeader{}, err
+	}
+	defer file.Close()
+	return decodePiRestoreHeader(file)
+}
+
+func decodePiRestoreHeader(r io.Reader) (PiSessionHeader, error) {
+	line, err := bufio.NewReader(io.LimitReader(r, piRestoreHeaderLimit+1)).ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return PiSessionHeader{}, err
+	}
+	// Allow the delimiter after an exactly full header, but no more data.
+	if len(line) > piRestoreHeaderLimit && line[len(line)-1] != '\n' {
+		return PiSessionHeader{}, fmt.Errorf("Pi session header exceeds 16 KiB")
+	}
+	var header PiSessionHeader
+	if err := json.Unmarshal(line, &header); err != nil {
+		return PiSessionHeader{}, fmt.Errorf("decode Pi session header: %w", err)
+	}
+	if header.Type != "session" {
+		return PiSessionHeader{}, fmt.Errorf("Pi session header has type %q", header.Type)
+	}
+	if strings.TrimSpace(header.ID) == "" {
+		return PiSessionHeader{}, fmt.Errorf("Pi session header has empty id")
+	}
+	return header, nil
+}
+
+// walkPiRestoreStore scans one project directory in bounded batches. A unique
+// exact header match after EOF is success. Caps, read errors, and unreadable
+// candidate headers are inconclusive instead of absence.
+func walkPiRestoreStore(ctx context.Context, canonicalCwd, projectPath, wantID string, maxEntries, maxCandidates int) (Session, error) {
+	if err := ctx.Err(); err != nil {
+		return Session{}, err
+	}
+	dir, err := os.Open(projectPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Session{}, piRestoreProjectAbsent(projectPath)
+		}
+		return Session{}, fmt.Errorf("open Pi session store: %w", err)
+	}
+	defer dir.Close()
+	info, err := dir.Stat()
+	if err != nil {
+		return Session{}, fmt.Errorf("stat Pi session store: %w", err)
+	}
+	if !info.IsDir() {
+		return Session{}, fmt.Errorf("Pi session store is not a directory: %s", projectPath)
+	}
+
+	var (
+		match      Session
+		matches    int
+		unreadable int
+		entries    int
+		candidates int
+		eof        bool
+		bounded    bool
+	)
+scan:
+	for !eof {
+		if err := ctx.Err(); err != nil {
+			return Session{}, err
+		}
+		if entries >= maxEntries {
+			break
+		}
+		batch := maxEntries - entries
+		if batch > piRestoreReadBatch {
+			batch = piRestoreReadBatch
+		}
+		items, readErr := dir.ReadDir(batch)
+		if readErr != nil {
+			if !errors.Is(readErr, io.EOF) {
+				return Session{}, fmt.Errorf("read Pi session store: %w", readErr)
+			}
+			eof = true
+		}
+		for _, item := range items {
+			if err := ctx.Err(); err != nil {
+				return Session{}, err
+			}
+			entries++
+			if item.IsDir() || filepath.Ext(item.Name()) != ".jsonl" {
+				continue
+			}
+			entryInfo, err := item.Info()
+			if err != nil {
+				unreadable++
+				continue
+			}
+			if !entryInfo.Mode().IsRegular() {
+				continue
+			}
+			if candidates >= maxCandidates {
+				// The batch may contain more candidates than the remaining
+				// budget. Stop here; an unfinished walk is inconclusive.
+				bounded = true
+				break scan
+			}
+			candidates++
+			path := filepath.Join(projectPath, item.Name())
+			session, err := validatePiRestoreCandidate(ctx, canonicalCwd, path)
+			if err != nil {
+				if ctx.Err() != nil {
+					return Session{}, ctx.Err()
+				}
+				if errors.Is(err, errPiRestoreCWD) {
+					continue
+				}
+				unreadable++
+				log.Printf("[session] Pi restore skipped an unreadable header in %s: %v", path, err)
+				continue
+			}
+			if session.ID != wantID {
+				continue
+			}
+			match = session
+			matches++
+		}
+	}
+	if bounded || !eof {
+		return Session{}, fmt.Errorf("Pi restore search stopped at a bound before directory EOF")
+	}
+	if matches == 1 {
+		return match, nil
+	}
+	if matches > 1 {
+		return Session{}, fmt.Errorf("Pi restore id matched multiple sessions: %s", wantID)
+	}
+	if unreadable > 0 {
+		return Session{}, fmt.Errorf("Pi restore found %d unreadable candidate headers", unreadable)
+	}
+	return Session{}, ErrPiRestoreSessionAbsent
+}
+
+// piRestoreProjectAbsent separates a missing project directory from an
+// unavailable store. Absence counts only under an available sessions parent.
+func piRestoreProjectAbsent(projectPath string) error {
+	parent := filepath.Dir(projectPath)
+	info, err := os.Stat(parent)
+	if err != nil {
+		return fmt.Errorf("Pi sessions parent unavailable: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("Pi sessions parent is not a directory: %s", parent)
+	}
+	return ErrPiRestoreSessionAbsent
+}
 
 // GetPiSessionTranscript returns the transcript for one exact validated ID.
 func GetPiSessionTranscript(cwd string, sessionID string) ([]Message, error) {

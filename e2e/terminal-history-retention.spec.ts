@@ -39,17 +39,18 @@ while True: time.sleep(1)
 `,
                     { mode: 0o755 },
                 );
+                // Use a shell so restart tests RAM retention without an agent session.
                 const backends = join(dir, 'home', '.phi', 'backends');
                 mkdirSync(backends, { recursive: true });
                 writeFileSync(
-                    join(backends, 'pi.json'),
-                    JSON.stringify({ id: 'pi', command }),
+                    join(backends, 'bash.json'),
+                    JSON.stringify({ id: 'bash', command }),
                 );
             },
         });
         try {
             const spawned = await request.post(`${phi.url}/api/terminals`, {
-                data: { coder: 'pi', cwd: phi.dir },
+                data: { coder: 'bash', cwd: phi.dir },
             });
             expect(spawned.ok()).toBe(true);
             const pane = (await spawned.json()).pane_id as string;
@@ -70,12 +71,13 @@ while True: time.sleep(1)
                 expect(await recording()).toContain('LIFETIME 1 FIRST');
                 const old = await terminalHead(phi.url, pane);
                 await phi.restart();
-                await expect.poll(recording).toContain('LIFETIME 2 FIRST');
+                await expect.poll(recording).toContain('LAST');
                 const oldRead = await request.get(
                     `${phi.url}/api/terminals/${pane}/replay?epoch=${old.epoch}&from=0&through=latest`,
                 );
                 expect([404, 409]).toContain(oldRead.status());
                 const bytes = await recording();
+                expect(bytes).toContain('LIFETIME 2 FIRST');
                 expect(bytes).not.toContain('LIFETIME 1 FIRST');
                 expect(bytes).toContain('history row 0000');
                 expect(bytes).toContain('history row 0099');
