@@ -293,11 +293,7 @@ func (c *syncTopicPeerClient) connect(secret string) error {
 	if c.terminal {
 		// The terminal reservation was sent above. No ready is permitted.
 	} else if pending != nil {
-		_ = c.writeLocked(syncTopicPeerFrame{
-			Type: "control", Epoch: c.epoch, Fence: c.fence, Stream: c.stream,
-			Control: canonicalCounter(pending.seq), Action: pending.action,
-			Owner: &pending.owner, Topic: pending.topic,
-		})
+		_ = c.startPendingLocked(pending)
 	} else {
 		c.pumpControlLocked()
 	}
@@ -484,11 +480,7 @@ func (c *syncTopicPeerClient) Register(owner pibridge.SyncboardOwner, topic stri
 		c.mu.Unlock()
 		return waitPeerResult(pending)
 	}
-	err = c.writeLocked(syncTopicPeerFrame{
-		Type: "control", Epoch: c.epoch, Fence: c.fence, Stream: c.stream,
-		Control: canonicalCounter(pending.seq), Action: pending.action,
-		Owner: &pending.owner, Topic: pending.topic,
-	})
+	err = c.startPendingLocked(pending)
 	if err != nil {
 		c.pending = nil
 	}
@@ -496,7 +488,6 @@ func (c *syncTopicPeerClient) Register(owner pibridge.SyncboardOwner, topic stri
 	if err != nil {
 		return errSyncTopicPeerNotReady
 	}
-	go c.retryPending(pending)
 	return waitPeerResult(pending)
 }
 
@@ -509,11 +500,30 @@ func waitPeerResult(pending *syncTopicPeerPending) error {
 	}
 }
 
-func (c *syncTopicPeerClient) retryPending(pending *syncTopicPeerPending) {
-	timer := time.NewTimer(syncTopicsPeerControlTimeout)
+func (c *syncTopicPeerClient) writePendingLocked(pending *syncTopicPeerPending) error {
+	return c.writeLocked(syncTopicPeerFrame{
+		Type: "control", Epoch: c.epoch, Fence: c.fence, Stream: c.stream,
+		Control: canonicalCounter(pending.seq), Action: pending.action,
+		Owner: &pending.owner, Topic: pending.topic,
+	})
+}
+
+// Each stream starts its own retry budget, including for retained controls.
+func (c *syncTopicPeerClient) startPendingLocked(pending *syncTopicPeerPending) error {
+	if err := c.writePendingLocked(pending); err != nil {
+		return err
+	}
+	go c.retryPending(c.writer, pending, syncTopicsPeerControlTimeout)
+	return nil
+}
+
+func (c *syncTopicPeerClient) retryPending(writer *syncTopicPeerWriter, pending *syncTopicPeerPending, timeout time.Duration) {
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case <-pending.done:
+		return
+	case <-writer.done:
 		return
 	case <-timer.C:
 	}
@@ -524,18 +534,19 @@ func (c *syncTopicPeerClient) retryPending(pending *syncTopicPeerPending) {
 			return
 		}
 		c.mu.Lock()
-		if c.pending != pending || !c.active {
+		if c.writer != writer || c.pending != pending || !c.active {
 			c.mu.Unlock()
 			return
 		}
-		_ = c.writeLocked(syncTopicPeerFrame{
-			Type: "control", Epoch: c.epoch, Fence: c.fence, Stream: c.stream,
-			Control: canonicalCounter(pending.seq), Action: pending.action,
-			Owner: &pending.owner, Topic: pending.topic,
-		})
+		err := c.writePendingLocked(pending)
 		c.mu.Unlock()
+		if err != nil {
+			return
+		}
 		select {
 		case <-pending.done:
+			return
+		case <-writer.done:
 			return
 		case <-ticker.C:
 		}
@@ -596,16 +607,10 @@ func (c *syncTopicPeerClient) pumpControlLocked() {
 	}
 	c.pending = pending
 	c.readySent = false
-	err := c.writeLocked(syncTopicPeerFrame{
-		Type: "control", Epoch: c.epoch, Fence: c.fence, Stream: c.stream,
-		Control: canonicalCounter(pending.seq), Action: pending.action, Owner: &pending.owner,
-	})
-	if err != nil {
+	if err := c.startPendingLocked(pending); err != nil {
 		c.pending = nil
 		c.dirtyRetire[keys[0]] = item
-		return
 	}
-	go c.retryPending(pending)
 }
 
 func (c *syncTopicPeerClient) exhaustControlLocked() {
