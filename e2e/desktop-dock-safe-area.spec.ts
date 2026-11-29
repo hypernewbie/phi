@@ -216,13 +216,21 @@ test('the bottom row keeps a Dock safe-area trim on macOS (and only there)', asy
 
         // Retain the window capture for the UI acceptance record
         // (composited: header + rail + body, including the trim strip).
-        const dataUrl = await app.evaluate(async ({ BrowserWindow }) => {
-            const win = BrowserWindow.getAllWindows().find(
-                (w) => !w.isDestroyed(),
-            );
-            if (!win) return null;
-            return (await win.capturePage()).toDataURL();
-        });
+        const dataUrl = await app.evaluate(
+            async (api: {
+                BrowserWindow: {
+                    getAllWindows: () => {
+                        isDestroyed: () => boolean;
+                        capturePage: () => Promise<{ toDataURL: () => string }>;
+                    }[];
+                };
+            }) => {
+                const win = api.BrowserWindow.getAllWindows().find(
+                    (w) => !w.isDestroyed(),
+                );
+                return win ? (await win.capturePage()).toDataURL() : null;
+            },
+        );
         if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image')) {
             const shot = join(
                 testInfo.outputDir,
