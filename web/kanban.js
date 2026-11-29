@@ -302,7 +302,7 @@ export class KanbanManager {
                             <input type="checkbox" id="kanban-remember-input" style="cursor: pointer;">
                             Remember Password
                         </label>
-                        <span style="font-size: 11px; color: var(--text-muted);">⚠️ Saved locally in backend config via binary-stored AES key.</span>
+                        <span style="font-size: 11px; color: var(--text-muted);">⚠️ Saved on the Phi server, sealed with this machine's key.</span>
                     </div>
                     <button id="kanban-login-btn" class="btn btn-accent" style="margin-top: 12px;">Connect</button>
                     <div id="kanban-login-error" class="login-error-msg hidden"></div>
