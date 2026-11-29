@@ -149,3 +149,48 @@ func TestCertifiedFloorMemoryIsBounded(t *testing.T) {
 		t.Fatalf("the newest page does not carry the newest bytes: %q", page.Data)
 	}
 }
+
+// A promise that a flood outruns releases itself: the window keeps
+// serving the newest bytes and the waiting payload does not accumulate.
+func TestCertifiedFloorReleasesAtItsBound(t *testing.T) {
+	const capacity = 64 << 10
+	hub := NewHub(capacity)
+	if err := hub.InitPaneJournal("p", 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Ingest("p", bytes.Repeat([]byte("x"), 2*capacity)); err != nil {
+		t.Fatal(err)
+	}
+	ph, _ := hub.LookupPane("p")
+	epoch := ph.EpochOf()
+	if _, err := hub.Replay("p", ReplayRequest{Epoch: epoch, From: 0, Latest: true}); !errors.Is(err, ErrReplayExpired) {
+		t.Fatalf("replay from an evicted prefix = %v, want expired", err)
+	}
+	ph.mu.Lock()
+	bound := ph.win.leaseCapacity()
+	ph.mu.Unlock()
+
+	// A flood past the bound: the promise cannot hold it, so it lets go.
+	if err := hub.Ingest("p", bytes.Repeat([]byte("y"), bound+capacity)); err != nil {
+		t.Fatal(err)
+	}
+	ph.mu.Lock()
+	tail := len(ph.win.leaseTail)
+	oldest := ph.win.floor()
+	head := ph.win.head
+	ph.mu.Unlock()
+	if tail > bound {
+		t.Fatalf("the promise holds %d bytes past its %d byte bound", tail, bound)
+	}
+	// The newest bytes are still served, from a floor the window names.
+	page, err := hub.Replay("p", ReplayRequest{Epoch: epoch, From: oldest, Latest: true})
+	if err != nil {
+		t.Fatalf("the newest page was not served: %v", err)
+	}
+	if page.Start != oldest || page.Start+uint64(len(page.Data)) != head {
+		t.Fatalf("page covers [%d, %d), want [%d, %d)", page.Start, page.Start+uint64(len(page.Data)), oldest, head)
+	}
+	if !bytes.HasSuffix(page.Data, []byte("y")) {
+		t.Fatalf("the newest page does not carry the newest bytes")
+	}
+}
