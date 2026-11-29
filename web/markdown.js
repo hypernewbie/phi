@@ -127,7 +127,7 @@ export class MarkdownManager {
         this.sortMode = this._readSortMode();
         this.highlightUnread = this._readHighlightUnread();
         this._sortMenuEl = this._createSortMenu();
-        this._sortButton = null;
+        this._sortButton = document.getElementById('md-sort-btn');
         this._acceptedFiles = null;
         this._listError = null;
         this._contextGeneration = 0;
@@ -158,6 +158,19 @@ export class MarkdownManager {
         this._setupEventListeners();
     }
     _setupEventListeners() {
+        const sortButton = this._sortButton;
+        if (sortButton) {
+            sortButton.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this._toggleSortMenu(sortButton);
+            });
+            sortButton.addEventListener('keydown', (e) => {
+                if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')
+                    return;
+                e.preventDefault();
+                this._openSortMenu(sortButton, e.key === 'ArrowUp' ? 'last' : 'selected');
+            });
+        }
         this.modalClose.addEventListener('click', () => this.closeModal());
         this.modalSizeToggleBtn?.addEventListener('click', () => this.toggleModalSize());
         this.modal.addEventListener('click', (e) => {
@@ -914,31 +927,6 @@ export class MarkdownManager {
             this.refreshFiles({ force: false, silent: true });
         }, 250);
     }
-    _renderToolbar() {
-        const toolbar = document.createElement('div');
-        toolbar.className = 'md-list-toolbar';
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'md-sort-btn';
-        button.setAttribute('aria-label', 'Sort markdown files');
-        button.setAttribute('aria-haspopup', 'menu');
-        button.setAttribute('aria-expanded', String(!this._sortMenuEl.classList.contains('hidden')));
-        button.title = 'Sort markdown files';
-        button.textContent = '☰';
-        button.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this._toggleSortMenu(button);
-        });
-        button.addEventListener('keydown', (e) => {
-            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')
-                return;
-            e.preventDefault();
-            this._openSortMenu(button, e.key === 'ArrowUp' ? 'last' : 'selected');
-        });
-        toolbar.appendChild(button);
-        this._sortButton = button;
-        return toolbar;
-    }
     _createSortMenu() {
         const menu = document.createElement('div');
         menu.className = 'md-context-menu md-sort-menu hidden';
@@ -1045,18 +1033,21 @@ export class MarkdownManager {
             this._sortMenuEl.classList.contains('hidden'))
             return;
         const anchorRect = anchor.getBoundingClientRect();
-        const listRect = this.fileListEl.getBoundingClientRect();
-        if (anchorRect.bottom < listRect.top ||
-            anchorRect.top > listRect.bottom) {
-            this._hideSortMenu(true);
+        if (anchor.closest('.hidden') ||
+            anchorRect.bottom < 0 ||
+            anchorRect.top > window.innerHeight ||
+            anchorRect.right < 0 ||
+            anchorRect.left > window.innerWidth) {
+            this._hideSortMenu(false);
             return;
         }
-        const menuRect = this._sortMenuEl.getBoundingClientRect();
-        const left = Math.max(8, Math.min(anchorRect.left, window.innerWidth - menuRect.width - 8));
+        const menuWidth = this._sortMenuEl.offsetWidth;
+        const menuHeight = this._sortMenuEl.offsetHeight;
+        const left = Math.max(8, Math.min(anchorRect.left, window.innerWidth - menuWidth - 8));
         const below = anchorRect.bottom + 6;
-        const top = Math.max(8, below + menuRect.height <= window.innerHeight - 8
+        const top = Math.max(8, below + menuHeight <= window.innerHeight - 8
             ? below
-            : anchorRect.top - menuRect.height - 6);
+            : anchorRect.top - menuHeight - 6);
         this._sortMenuEl.style.left = `${left}px`;
         this._sortMenuEl.style.top = `${top}px`;
     }
@@ -1110,7 +1101,6 @@ export class MarkdownManager {
     }
     _renderListStatus(kind, message, retry = false) {
         this.fileListEl.innerHTML = '';
-        this.fileListEl.appendChild(this._renderToolbar());
         const status = document.createElement('div');
         status.className =
             kind === 'error'
@@ -1143,7 +1133,6 @@ export class MarkdownManager {
         const restoreFocus = activeEl?.tagName === 'BUTTON' &&
             this.fileListEl.contains(activeEl);
         this.fileListEl.innerHTML = '';
-        this.fileListEl.appendChild(this._renderToolbar());
         if (opts.error) {
             const error = document.createElement('div');
             error.className = 'md-list-error md-list-error-inline';

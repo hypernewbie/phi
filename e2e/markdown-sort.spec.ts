@@ -911,6 +911,45 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
     await selectPane(page, paneId);
     await openMarkdownPanel(page);
     await expect(fileRow(page, 'bravo.md')).toBeVisible({ timeout: 20_000 });
+    const sortButton = page.locator('#md-sort-btn');
+    const header = page.locator('.diff-header');
+    const expectHeaderSort = async () => {
+        await expect(page.locator('.md-sort-btn')).toHaveCount(1);
+        await expect(
+            page.locator(
+                '.diff-header-actions #md-sort-btn + #refresh-diff-btn',
+            ),
+        ).toHaveCount(1);
+        await expect(sortButton).toBeVisible();
+        await expect(
+            page.locator('#markdown-file-list .md-sort-btn, .md-list-toolbar'),
+        ).toHaveCount(0);
+        const headerBox = (await header.boundingBox())!;
+        const buttonBox = (await sortButton.boundingBox())!;
+        expect(headerBox.height).toBe(42);
+        expect(buttonBox.y).toBeGreaterThanOrEqual(headerBox.y);
+        expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(
+            headerBox.y + headerBox.height,
+        );
+        expect(buttonBox.x).toBeGreaterThanOrEqual(headerBox.x);
+        expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(
+            headerBox.x + headerBox.width,
+        );
+    };
+    await expectHeaderSort();
+    await sortButton.focus();
+    await page.keyboard.press('ArrowDown');
+    await waitForSortMenu(page);
+    await page.keyboard.press('Escape');
+    await expect(sortButton).toBeFocused();
+    await sortButton.click();
+    await waitForSortMenu(page);
+    await page.locator('.diff-tab-btn[data-tab="files"]').click();
+    await expect(sortButton).toBeHidden();
+    await expect(page.locator('.md-sort-menu')).toBeHidden();
+    expect((await header.boundingBox())!.height).toBe(42);
+    await page.locator('.diff-tab-btn[data-tab="markdown"]').click();
+    await expectHeaderSort();
     await page.locator('.md-sort-btn').click();
     await page.locator('.md-sort-option[data-sort="modified"]').click();
     await expect(
@@ -959,6 +998,8 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
     await expect(
         page.locator('.md-sort-option[data-sort="modified"]'),
     ).toBeFocused();
+    await expect(sortButton).toHaveCSS('min-width', '40px');
+    await expectHeaderSort();
     const touchBox = await page.locator('.md-sort-btn').boundingBox();
     expect(touchBox).not.toBeNull();
     expect(touchBox!.width).toBeGreaterThanOrEqual(40);
@@ -1012,6 +1053,7 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
     await page.locator('.md-sort-btn').click();
     await waitForSortMenu(page);
     const whiteMenu = await page.locator('.md-sort-menu').boundingBox();
+    await expectHeaderSort();
     expect(whiteMenu).not.toBeNull();
     expect(whiteMenu!.x).toBeGreaterThanOrEqual(0);
     expect(whiteMenu!.y).toBeGreaterThanOrEqual(0);
@@ -1034,6 +1076,8 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
     await page.locator('.md-sort-btn').click();
     await waitForSortMenu(page);
     const greenMenu = await page.locator('.md-sort-menu').boundingBox();
+    await expect(sortButton).toHaveCSS('min-width', '40px');
+    await expectHeaderSort();
     expect(greenMenu).not.toBeNull();
     expect(greenMenu!.x).toBeGreaterThanOrEqual(0);
     expect(greenMenu!.y).toBeGreaterThanOrEqual(0);
@@ -1061,6 +1105,12 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
         path: testInfo.outputPath('md-sort-420-24px-green-menu.png'),
         fullPage: true,
     });
+    await page.locator('.diff-tab-btn[data-tab="diff"]').click();
+    await expect(sortButton).toBeHidden();
+    await expect(page.locator('.md-sort-menu')).toBeHidden();
+    expect((await header.boundingBox())!.height).toBe(42);
+    await page.locator('.diff-tab-btn[data-tab="markdown"]').click();
+    await expectHeaderSort();
 });
 
 test('live refresh preserves the focused action and list scroll after a reorder', async ({
@@ -1091,14 +1141,24 @@ test('live refresh preserves the focused action and list scroll after a reorder'
     await page.locator('.md-sort-btn').click();
     await page.locator('.md-sort-option[data-sort="modified"]').click();
 
-    // A menu cannot remain detached when its toolbar scrolls out of view.
+    // List scrolling does not move the persistent header menu anchor.
     await page.locator('.md-sort-btn').click();
     await waitForSortMenu(page);
+    const buttonBeforeScroll = await page.locator('.md-sort-btn').boundingBox();
+    const menuBeforeScroll = await page.locator('.md-sort-menu').boundingBox();
     const list = page.locator('#markdown-file-list');
     await list.evaluate((element) => {
         element.scrollTop = 300;
     });
-    await expect(page.locator('.md-sort-menu')).toBeHidden();
+    await expect(page.locator('.md-sort-menu')).toBeVisible();
+    expect(await page.locator('.md-sort-btn').boundingBox()).toEqual(
+        buttonBeforeScroll,
+    );
+    expect(await page.locator('.md-sort-menu').boundingBox()).toEqual(
+        menuBeforeScroll,
+    );
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.md-sort-btn')).toBeFocused();
     expect(
         await list.evaluate((element) => element.scrollTop),
     ).toBeGreaterThanOrEqual(300);

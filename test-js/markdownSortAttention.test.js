@@ -20,6 +20,11 @@ function makeMm({
     appExtra = {},
 } = {}) {
     document.body.innerHTML = `
+        <div class="diff-header-actions">
+            <button id="md-sort-btn" class="md-sort-btn" type="button"
+                aria-label="Sort markdown files" aria-haspopup="menu"
+                aria-expanded="false">☰</button>
+        </div>
         <div id="markdown-file-list"></div>
         <div id="md-modal" class="hidden"></div>
         <div id="md-modal-title"></div>
@@ -278,7 +283,7 @@ describe('markdown sort menu', () => {
             routeFetch({ list: first });
             const { mm } = makeMm();
             await mm.refreshFiles();
-            mm.fileListEl.querySelector(selector).focus();
+            document.querySelector(selector).focus();
             routeFetch({
                 list: [
                     ...first,
@@ -287,10 +292,32 @@ describe('markdown sort menu', () => {
             });
             await mm.refreshFiles({ silent: true });
             expect(document.activeElement).toBe(
-                mm.fileListEl.querySelector(selector),
+                document.querySelector(selector),
             );
         },
     );
+
+    it('keeps one header sort button through list status and refresh', async () => {
+        vi.stubGlobal('fetch', jsonFetch([file('a.md', './docs')]));
+        const { mm } = makeMm();
+        const button = document.getElementById('md-sort-btn');
+        expect(mm._sortButton).toBe(button);
+        button.focus();
+        for (const kind of ['loading', 'empty', 'error']) {
+            mm._renderListStatus(kind, kind, kind === 'error');
+            expect(document.activeElement).toBe(button);
+            expect(document.querySelectorAll('.md-sort-btn')).toHaveLength(1);
+            expect(mm.fileListEl.querySelector('.md-list-toolbar')).toBeNull();
+        }
+        button.click();
+        const selected = mm._sortMenuItems()[0];
+        await mm.refreshFiles({ force: true, silent: true });
+        expect(mm._sortButton).toBe(button);
+        expect(document.querySelectorAll('.md-sort-btn')).toHaveLength(1);
+        expect(mm.fileListEl.querySelector('.md-sort-btn')).toBeNull();
+        expect(mm._sortMenuEl.classList.contains('hidden')).toBe(false);
+        expect(document.activeElement).toBe(selected);
+    });
 
     it('opens with the keyboard, changes the radio choice, and restores focus', async () => {
         const raw = [
@@ -301,7 +328,7 @@ describe('markdown sort menu', () => {
         const { mm } = makeMm();
         await mm.refreshFiles({ force: true });
 
-        const button = mm.fileListEl.querySelector('.md-sort-btn');
+        const button = document.getElementById('md-sort-btn');
         expect(button.getAttribute('aria-label')).toBe('Sort markdown files');
         expect(button.getAttribute('aria-haspopup')).toBe('menu');
         expect(button.getAttribute('aria-expanded')).toBe('false');
