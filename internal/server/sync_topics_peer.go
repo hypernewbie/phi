@@ -696,7 +696,7 @@ func (app *Server) handleSyncTopicsStatus(w http.ResponseWriter, r *http.Request
 	})
 }
 
-func (app *Server) startSyncTopicsPeer() {
+func (app *Server) configureSyncTopicsPeer() {
 	if app.configStore() == nil {
 		return
 	}
@@ -720,7 +720,5 @@ func (app *Server) startSyncTopicsPeer() {
 	default:
 		return
 	}
-	client := newSyncTopicPeerClient(app, *base, cfg.SyncCoordinator, cfg.SyncTopicsPeerID, cfg.SyncTopicsPeerSecret)
-	app.syncTopicPeer = client
-	go client.run()
+	app.syncTopicPeer = newSyncTopicPeerClient(app, *base, cfg.SyncCoordinator, cfg.SyncTopicsPeerID, cfg.SyncTopicsPeerSecret)
 }

@@ -3,7 +3,6 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -48,14 +47,13 @@ func newSyncTopicLoopback(t *testing.T) syncTopicLoopback {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	target, err := url.Parse("ws" + strings.TrimPrefix(srv.URL, "http") + syncTopicsPeerPath)
-	if err != nil {
-		t.Fatal(err)
+	startSyncTopicNativeBridge(t, f.follower)
+	f.follower.wireSyncTopics()
+	f.client = f.follower.syncTopicPeer
+	if f.client == nil {
+		t.Fatal("startup did not prepare the follower")
 	}
-	f.native = startSyncTopicNative(t, f.follower)
-	f.client = newSyncTopicPeerClient(f.follower, *target, srv.URL, peer, secret)
-	f.follower.syncTopicPeer = f.client
-	f.follower.bridge.SetSyncboardTopicSubscriber(f.client.Register)
+	f.native = provisionSyncTopicNative(t, f.follower, "pane")
 	return f
 }
 

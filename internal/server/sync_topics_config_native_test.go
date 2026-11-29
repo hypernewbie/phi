@@ -25,15 +25,20 @@ type syncTopicNativeFixture struct {
 
 func startSyncTopicNative(t *testing.T, app *Server) syncTopicNativeFixture {
 	t.Helper()
+	startSyncTopicNativeBridge(t, app)
+	app.bridge.SetSyncboardTopicEpoch(app.syncTopics.epoch)
+	app.bridge.SetSyncboardTopicRetireHandler(app.retireSyncTopicOwner)
+	return provisionSyncTopicNative(t, app, "pane")
+}
+
+func startSyncTopicNativeBridge(t *testing.T, app *Server) {
+	t.Helper()
 	app.hub = ws.NewHub(0)
 	app.bridge = piapp.StartBridge(app.hub, func() ([]byte, error) { return []byte("test runtime"), nil }, "0.0.0-test", nil)
 	if app.bridge == nil {
 		t.Fatal("bridge did not start")
 	}
 	t.Cleanup(app.bridge.Stop)
-	app.bridge.SetSyncboardTopicEpoch(app.syncTopics.epoch)
-	app.bridge.SetSyncboardTopicRetireHandler(app.retireSyncTopicOwner)
-	return provisionSyncTopicNative(t, app, "pane")
 }
 
 func provisionSyncTopicNative(t *testing.T, app *Server, pane string) syncTopicNativeFixture {

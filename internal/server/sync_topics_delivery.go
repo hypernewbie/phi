@@ -15,6 +15,7 @@ func (app *Server) wireSyncTopics() {
 	if app.bridge == nil || app.syncTopics == nil {
 		return
 	}
+	app.configureSyncTopicsPeer()
 	app.bridge.SetSyncboardTopicEpoch(app.syncTopics.epoch)
 	app.bridge.SetSyncboardTopicRetireHandler(func(retirement pibridge.SyncboardTopicRetirement) {
 		app.retireSyncTopicOwner(retirement)
@@ -60,8 +61,16 @@ func (app *Server) wireSyncTopics() {
 			app.pumpSyncTopics(time.Now())
 		}
 	})
-	// Install the bridge epoch and callbacks before a follower can connect.
-	app.startSyncTopicsPeer()
+}
+
+// Start only after wireSyncTopics has installed the bridge epoch and callbacks.
+func (app *Server) startSyncTopicsPeerWorkers() {
+	if app.bridge == nil || app.syncTopics == nil {
+		return
+	}
+	if app.syncTopicPeer != nil {
+		go app.syncTopicPeer.run()
+	}
 	go app.peerRegistry().sweepLoop(app)
 }
 
