@@ -942,73 +942,123 @@ func TestSyncTopicPeerHandshakeCandidateExpiresBeforeBind(t *testing.T) {
 	}
 }
 
-func TestSyncTopicPeerLostBoundRebindsSameInstance(t *testing.T) {
+func TestSyncTopicPeerLostBoundAfterTakeoverRebindsWithFrozenPrior(t *testing.T) {
 	withTempConfig(t)
+	coordinator := testServer
 	secret := strings.Repeat("a", 64)
 	if _, err := testStore.Update(func(cfg *config.Config) error {
-		cfg.SyncTopicsPeerID = "f1"
-		cfg.SyncTopicsPeerSecret = secret
 		cfg.SyncTopicsAllowedPeers = map[string]string{"f1": secret}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(testServer.handleSyncTopicPeer))
+	done := make(chan struct{}, 3)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() { done <- struct{}{} }()
+		coordinator.handleSyncTopicPeer(w, r)
+	}))
 	defer srv.Close()
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + syncTopicsPeerPath
-	dial := func() *websocket.Conn {
-		header := http.Header{}
-		header.Set(syncTopicsPeerHeader, "f1")
-		header.Set(syncTopicsSecretHeader, secret)
+	header := http.Header{syncTopicsPeerHeader: {"f1"}, syncTopicsSecretHeader: {secret}}
+	var sockets []*websocket.Conn
+	closed := 0
+	awaitClose := func() {
+		t.Helper()
+		select {
+		case <-done:
+			closed++
+		case <-time.After(2 * time.Second):
+			t.Fatal("coordinator feed handler did not close")
+		}
+	}
+	defer func() {
+		for _, ws := range sockets {
+			_ = ws.Close()
+		}
+		for closed < len(sockets) {
+			awaitClose()
+		}
+	}()
+	open := func() (*websocket.Conn, syncTopicPeerFrame) {
+		t.Helper()
 		ws, _, err := websocket.DefaultDialer.Dial(wsURL, header)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal("peer dial failed")
 		}
-		return ws
+		sockets = append(sockets, ws)
+		deadline := time.Now().Add(2 * time.Second)
+		_ = ws.SetReadDeadline(deadline)
+		_ = ws.SetWriteDeadline(deadline)
+		var offer syncTopicPeerFrame
+		if err := ws.ReadJSON(&offer); err != nil || offer.Type != "offer" {
+			t.Fatal("peer did not receive offer")
+		}
+		return ws, offer
 	}
-	first := dial()
-	var offer syncTopicPeerFrame
-	if err := first.ReadJSON(&offer); err != nil {
-		t.Fatal(err)
+	bind := func(ws *websocket.Conn, offer syncTopicPeerFrame, instance, prior string) {
+		t.Helper()
+		if err := ws.WriteJSON(syncTopicPeerFrame{
+			Type: "bind", Version: syncTopicsPeerVersion, Epoch: offer.Epoch, Instance: instance, Prior: prior,
+		}); err != nil {
+			t.Fatal("peer could not send bind")
+		}
 	}
-	if err := first.WriteJSON(syncTopicPeerFrame{
-		Type: "bind", Version: syncTopicsPeerVersion, Epoch: offer.Epoch,
-		Instance: "lost-bound", Prior: offer.Fence,
-	}); err != nil {
-		t.Fatal(err)
+	first, offer := open()
+	bind(first, offer, "original", offer.Fence)
+	var original syncTopicPeerFrame
+	if err := first.ReadJSON(&original); err != nil || original.Type != "bound" || original.Fence == "" {
+		t.Fatal("original peer did not bind")
 	}
-	var bound syncTopicPeerFrame
-	if err := first.ReadJSON(&bound); err != nil || bound.Type != "bound" {
-		t.Fatalf("first bound = %+v err=%v", bound, err)
+	_ = first.Close()
+	awaitClose()
+
+	takeover, offer := open()
+	if offer.State != "offline" || offer.Fence != original.Fence {
+		t.Fatal("takeover did not see the original offline fence")
 	}
-	first.Close()
+	prior := offer.Fence
+	bind(takeover, offer, "replacement", prior)
+	// Observe C's commit rather than reading the takeover's bound frame.
+	registry := coordinator.peerRegistry()
+	var committedFence, committedStream string
 	deadline := time.Now().Add(2 * time.Second)
-	for {
-		testServer.peerRegistry().mu.Lock()
-		cohort := testServer.peerRegistry().byPeer["f1"]
-		offline := cohort != nil && cohort.state == "offline"
-		testServer.peerRegistry().mu.Unlock()
-		if offline {
-			break
+	for committedFence == "" {
+		registry.mu.Lock()
+		if cohort := registry.byPeer["f1"]; cohort != nil && cohort.instance == "replacement" {
+			committedFence, committedStream = cohort.fence, cohort.stream
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("first stream did not close")
+		registry.mu.Unlock()
+		if committedFence == "" {
+			if time.Now().After(deadline) {
+				t.Fatal("coordinator did not commit takeover")
+			}
+			time.Sleep(time.Millisecond)
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	second := dial()
-	defer second.Close()
-	if err := second.ReadJSON(&offer); err != nil {
-		t.Fatal(err)
+	if committedFence == prior {
+		t.Fatal("takeover did not issue a new fence")
 	}
-	if err := second.WriteJSON(syncTopicPeerFrame{
-		Type: "bind", Version: syncTopicsPeerVersion, Epoch: offer.Epoch,
-		Instance: "lost-bound", Prior: offer.Fence,
+	_ = takeover.Close() // Drop bound before the client reads it.
+	awaitClose()
+
+	retry, offer := open()
+	if offer.State != "offline" || offer.Fence != committedFence {
+		t.Fatal("retry did not see the committed takeover")
+	}
+	bind(retry, offer, "replacement", prior) // Reuse the frozen original fence.
+	var resumed syncTopicPeerFrame
+	if err := retry.ReadJSON(&resumed); err != nil || resumed.Type != "bound" || resumed.Epoch != original.Epoch ||
+		resumed.Fence != committedFence || resumed.Stream == "" || resumed.Stream == committedStream {
+		t.Fatal("retry did not resume the committed takeover on a new stream")
+	}
+	if err := retry.WriteJSON(syncTopicPeerFrame{
+		Type: "ready", Epoch: resumed.Epoch, Fence: resumed.Fence, Stream: resumed.Stream, Last: "0",
 	}); err != nil {
-		t.Fatal(err)
+		t.Fatal("resumed stream could not send ready")
 	}
-	if err := second.ReadJSON(&bound); err != nil || bound.Type != "bound" || bound.Fence != offer.Fence {
-		t.Fatalf("same-instance rebind = %+v err=%v", bound, err)
+	var ready syncTopicPeerFrame
+	if err := retry.ReadJSON(&ready); err != nil || ready.Type != "ready_ack" || ready.Fence != resumed.Fence || ready.Stream != resumed.Stream {
+		t.Fatal("resumed stream did not become ready")
 	}
 }
 
