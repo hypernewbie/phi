@@ -33,11 +33,16 @@ func startSyncTopicNative(t *testing.T, app *Server) syncTopicNativeFixture {
 	t.Cleanup(app.bridge.Stop)
 	app.bridge.SetSyncboardTopicEpoch(app.syncTopics.epoch)
 	app.bridge.SetSyncboardTopicRetireHandler(app.retireSyncTopicOwner)
-	env, _, managed := app.bridge.Provision("pane", true)
+	return provisionSyncTopicNative(t, app, "pane")
+}
+
+func provisionSyncTopicNative(t *testing.T, app *Server, pane string) syncTopicNativeFixture {
+	t.Helper()
+	env, _, managed := app.bridge.Provision(pane, true)
 	if !managed {
 		t.Fatal("pane was not managed")
 	}
-	app.bridge.Complete(&pty.PTYInstance{ID: "pane"})
+	app.bridge.Complete(&pty.PTYInstance{ID: pane})
 	socket := strings.TrimPrefix(env["PHI_PI_BRIDGE_ENDPOINT"], "unix:")
 	conn, err := grpc.NewClient("passthrough:///unused",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -50,7 +55,7 @@ func startSyncTopicNative(t *testing.T, app *Server) syncTopicNativeFixture {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	owner := pibridge.SyncboardOwner{
-		PaneID: "pane", ProcessID: env["PHI_PI_BRIDGE_PROCESS_ID"], Generation: 1,
+		PaneID: pane, ProcessID: env["PHI_PI_BRIDGE_PROCESS_ID"], Generation: 1,
 		RuntimeID: "runtime", SessionID: "session",
 	}
 	md := metadata.Pairs("phi-pi-pane", owner.PaneID, "phi-pi-process", owner.ProcessID, "phi-pi-token", env["PHI_PI_BRIDGE_TOKEN"])

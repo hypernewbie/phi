@@ -1,80 +1,17 @@
 package server
 
 import (
-	"math"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"strings"
-	"testing"
-	"time"
-
-	"github.com/hypernewbie/phi/internal/config"
 	"github.com/hypernewbie/phi/internal/pibridge"
 	pibridgepb "github.com/hypernewbie/phi/internal/pibridge/pb"
+	"math"
+	"testing"
+	"time"
 )
 
 func TestSyncTopicFollowerExhaustionFencesNativeBinding(t *testing.T) {
-	withTempConfig(t)
-	coordinator := testServer
-	const peer = "f1"
-	secret := strings.Repeat("a", 64)
-	if _, err := testStore.Update(func(cfg *config.Config) error {
-		cfg.SyncTopicsAllowedPeers = map[string]string{peer: secret}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	served := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer close(served)
-		coordinator.handleSyncTopicPeer(w, r)
-	}))
-	t.Cleanup(srv.Close)
-	withTempConfig(t)
-	follower := testServer
-	if _, err := testStore.Update(func(cfg *config.Config) error {
-		cfg.SyncCoordinator, cfg.SyncTopicsPeerID, cfg.SyncTopicsPeerSecret = srv.URL, peer, secret
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	target, err := url.Parse("ws" + strings.TrimPrefix(srv.URL, "http") + syncTopicsPeerPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	native := startSyncTopicNative(t, follower)
-	client := newSyncTopicPeerClient(follower, *target, srv.URL, peer, secret)
-	follower.syncTopicPeer = client
-	follower.bridge.SetSyncboardTopicSubscriber(client.Register)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = client.connect(secret)
-	}()
-	t.Cleanup(func() {
-		client.mu.Lock()
-		conn := client.ws
-		client.mu.Unlock()
-		if conn != nil {
-			_ = conn.Close()
-		}
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Error("follower reader did not stop")
-		}
-		select {
-		case <-served:
-		case <-time.After(2 * time.Second):
-			t.Error("coordinator reader did not stop")
-		}
-	})
-	waitForSyncTopicState(t, "initial ready", func() bool {
-		client.mu.Lock()
-		defer client.mu.Unlock()
-		return client.ready
-	})
+	f := newSyncTopicLoopback(t)
+	f.connect(t)
+	coordinator, follower, client, native := f.coordinator, f.follower, f.client, f.native
 	binding := native.subscribe(t, "1")
 	if binding.GetHttpStatus() != 200 || binding.GetTopicBindingSeq() == 0 {
 		t.Fatal("native owner did not bind")
@@ -88,7 +25,7 @@ func TestSyncTopicFollowerExhaustionFencesNativeBinding(t *testing.T) {
 	}
 	registry := coordinator.peerRegistry()
 	registry.mu.Lock()
-	cohort := registry.byPeer[peer]
+	cohort := registry.byPeer[client.peerID]
 	cohort.lastControl = math.MaxUint64 - 1
 	registry.mu.Unlock()
 	client.mu.Lock()
