@@ -200,23 +200,26 @@ func (w *replayWindow) certifyFloor(floor uint64) {
 	if w == nil || w.ring == nil {
 		return
 	}
-	if w.leaseActive() && w.leaseFloor == floor {
-		// The promise is already standing: keep it alive for the
-		// client that is paging through it.
-		w.leaseUntil = time.Now().Add(leaseDuration)
-		return
+	if w.leaseActive() {
+		if w.leaseFloor <= floor {
+			// The standing promise starts no later, so it already
+			// covers the floor this refusal names. Keep its ring in
+			// place and extend it for the client that is coming back.
+			w.leaseUntil = time.Now().Add(leaseDuration)
+			return
+		}
+		w.endLease()
 	}
-	w.endLease()
 	w.leaseFloor = floor
 	w.leaseUntil = time.Now().Add(leaseDuration)
 	w.leaseTail = nil
 }
 
 // refreshLease keeps a standing promise alive for a client that is paging
-// through the certified bytes. It never starts one: a promise begins with
+// through the bytes it covers. It never starts one: a promise begins with
 // a refusal.
 func (w *replayWindow) refreshLease(floor uint64) {
-	if w == nil || w.leaseUntil.IsZero() || w.leaseFloor != floor {
+	if w == nil || w.leaseUntil.IsZero() || w.leaseFloor > floor {
 		return
 	}
 	if w.leaseActive() {
