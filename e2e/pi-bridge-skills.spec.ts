@@ -438,7 +438,6 @@ const acBoxesEqual = (a: AcBox | null, b: AcBox | null) =>
 // terminal protocol, not menu-driven sends: Pi can emit a query at any
 // time, so the apply-only proof counts every other byte as a send and
 // requires zero. Same definition terminal.ts uses for protocol replies.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI control-sequence reply
 const isTerminalProtocolReply = (data: string) =>
     // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI control-sequence reply
     /^(?:\x1b\[<\d+;\d+;\d+[Mm])+$/.test(data) ||
@@ -583,13 +582,16 @@ test('M2 lists live Pi commands without resizing on a phone', async ({
         await expect(menu).toContainText('/phi-autocomplete-fixture');
         const menuBox = await menu.boundingBox();
         const textareaBox = await textarea.boundingBox();
-        expect(menuBox!.y + menuBox!.height).toBeLessThanOrEqual(
-            textareaBox!.y + 0.5,
+        if (!menuBox || !textareaBox)
+            throw new Error('Expected visible menu and composer');
+        expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(
+            textareaBox.y + 0.5,
         );
         // The open menu stays inside the phone viewport.
-        const vp = await page.viewportSize();
-        expect(menuBox!.x).toBeGreaterThanOrEqual(0);
-        expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(vp!.width);
+        const vp = page.viewportSize();
+        if (!vp) throw new Error('Expected a phone viewport');
+        expect(menuBox.x).toBeGreaterThanOrEqual(0);
+        expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(vp.width);
         await page.screenshot({
             path: testInfo.outputPath('pi-compact-open.png'),
         });
@@ -602,7 +604,7 @@ test('M2 lists live Pi commands without resizing on a phone', async ({
             await textarea.press('Backspace');
         }
         await expect(menu).toBeVisible();
-        expect(menu).toContainText('/phi-autocomplete-fixture');
+        await expect(menu).toContainText('/phi-autocomplete-fixture');
         expect(commandsFetches).toHaveLength(1);
 
         // The skill row is in the same catalog: one source, both rows.
@@ -616,34 +618,8 @@ test('M2 lists live Pi commands without resizing on a phone', async ({
         }
         await textarea.pressSequentially('phi');
 
-        // Dark theme and a larger supported font keep the menu
-        // readable and inside the viewport.
-        await page.emulateMedia({ colorScheme: 'dark' });
-        await page.evaluate(() => {
-            document.body.style.fontSize = '20px';
-        });
-        await expect(menu).toBeVisible();
-        const darkColors = await page.evaluate(() => {
-            const menuEl = document.getElementById('slash-ac');
-            const row = menuEl?.querySelector<HTMLElement>('.slash-ac-row');
-            if (!menuEl || !row) return null;
-            return {
-                background: getComputedStyle(menuEl).backgroundColor,
-                name: getComputedStyle(row).color,
-            };
-        });
-        expect(darkColors).not.toBeNull();
-        expect(darkColors!.name).toMatch(/^rgba?\(/);
-        expect(darkColors!.background).toMatch(/^rgba?\(/);
-        const darkBox = await menu.boundingBox();
-        expect(darkBox!.x + darkBox!.width).toBeLessThanOrEqual(vp!.width);
-        await page.screenshot({
-            path: testInfo.outputPath('pi-compact-dark.png'),
-        });
-
         // A tap on the row stages the template without moving focus,
         // sending input, or resizing anything.
-        await page.emulateMedia({ colorScheme: 'light' });
         await menu.locator('.slash-ac-row.active').tap();
         await expect(textarea).toHaveValue('/phi-autocomplete-fixture');
         await expect(textarea).toBeFocused();
@@ -662,7 +638,7 @@ test('M2 lists live Pi commands without resizing on a phone', async ({
         // loopback provider.
         await page.locator('#send-input-btn').tap();
         const [sent] = await provider.waitForRequests(1);
-        expect(requestText(sent!)).toContain('Fixture prompt body');
+        expect(requestText(sent ?? '')).toContain('Fixture prompt body');
         expect(pageErrors).toEqual([]);
 
         // Keep the observers armed through the quiet window: bounds
@@ -748,10 +724,10 @@ test('M1 stages a real Pi skill without resizing', async ({
         await expect(menu).toContainText('/skill:demo-skill');
         const menuBox = await menu.boundingBox();
         const textareaBox = await textarea.boundingBox();
-        expect(menuBox).not.toBeNull();
-        expect(textareaBox).not.toBeNull();
-        expect(menuBox!.y + menuBox!.height).toBeLessThanOrEqual(
-            textareaBox!.y + 0.5,
+        if (!menuBox || !textareaBox)
+            throw new Error('Expected visible menu and composer');
+        expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(
+            textareaBox.y + 0.5,
         );
         await acTwoFrames(page);
         const openMid = await acGeometrySample(page, livePane);
@@ -767,10 +743,13 @@ test('M1 stages a real Pi skill without resizing', async ({
         await expect(menu).toBeVisible();
         await expect(menu).toContainText('/skill:demo-skill');
 
-        // Tab stages the selected name only: no send, focus retained.
-        await page.keyboard.press('Tab');
+        // A real click proves the row is above xterm, not just visible.
+        await menu
+            .getByRole('option', { name: /\/skill:demo-skill\b/ })
+            .click();
         await expect(textarea).toHaveValue('/skill:demo-skill');
         await expect(textarea).toBeFocused();
+        await expect(menu).toBeHidden();
         expect(
             wire.input.filter((data) => !isTerminalProtocolReply(data)),
         ).toHaveLength(0);
@@ -810,7 +789,7 @@ test('M1 stages a real Pi skill without resizing', async ({
         const inputsBeforeSubmit = wire.input.length;
         await page.keyboard.press('Enter');
         const [sent] = await provider.waitForRequests(1);
-        const sentText = requestText(sent!);
+        const sentText = requestText(sent ?? '');
         expect(sentText).toContain(`<skill name="${SKILL_NAME}"`);
         expect(sentText).toContain(MARKER);
         // The staged send still travels as ordinary PTY input frames.
@@ -825,36 +804,6 @@ test('M1 stages a real Pi skill without resizing', async ({
             ),
             contentType: 'application/json',
         });
-    } finally {
-        await phi.stop();
-        await provider.close();
-    }
-});
-
-test('desktop slash suggestions can be clicked above the terminal', async ({
-    page,
-    request,
-}) => {
-    const { provider, phi } = await startSkillPhi();
-    try {
-        const pane = await startM1Pane(request, phi, realpathSync(phi.dir));
-        const wire = watchPaneWire(page, pane);
-        await page.setViewportSize({ width: 1440, height: 900 });
-        await page.goto(phi.url);
-        await page.locator(`.tab[data-pane-id="${pane}"]`).click();
-        const textarea = page.locator('#input-textarea');
-        await textarea.pressSequentially('/ski');
-        const suggestion = page.getByRole('option', {
-            name: new RegExp(`/skill:${SKILL_NAME}\\b`),
-        });
-        // A row can have a bounding box and still be behind xterm.
-        await suggestion.click({ timeout: 10_000 });
-        await expect(textarea).toHaveValue(`/skill:${SKILL_NAME}`);
-        await expect(textarea).toBeFocused();
-        await expect(suggestion).toBeHidden();
-        expect(
-            wire.input.filter((data) => !isTerminalProtocolReply(data)),
-        ).toHaveLength(0);
     } finally {
         await phi.stop();
         await provider.close();

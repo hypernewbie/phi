@@ -1483,20 +1483,17 @@ test('M3 stages an RPC skill without sending', async ({ page }, testInfo) => {
         await expect(menu).toBeVisible();
         await expect(menu).not.toContainText('/settings');
         await expect(menu).toContainText('/skill:demo-skill');
-        for (let i = 0; i < 1; i++) await textarea.press('Backspace');
-
-        // The catalog carries the skill under its invocation name.
-        await textarea.pressSequentially('/skill:de');
-        await expect(menu).toBeVisible();
-        await expect(menu).toContainText('/skill:demo-skill');
-        expect(menu).not.toContainText('/settings');
+        await textarea.pressSequentially('skill:de');
+        const suggestion = menu.getByRole('option', {
+            name: /\/skill:demo-skill\b/,
+        });
+        await expect(suggestion).toBeVisible();
         await page.screenshot({
             path: testInfo.outputPath('pi-rpc-open.png'),
         });
 
-        // Tab stages the name only: the draft changes, focus stays,
-        // and no prompt or queue operation was sent.
-        await page.keyboard.press('Tab');
+        // A click only stages the name; the composer stays focused.
+        await suggestion.click();
         await expect(textarea).toHaveValue('/skill:demo-skill');
         await expect(textarea).toBeFocused();
         expect(promptCalls).toBe(0);
@@ -1508,7 +1505,8 @@ test('M3 stages an RPC skill without sending', async ({ page }, testInfo) => {
         // provider.
         await page.keyboard.press('Enter');
         const [sent] = await provider.waitForRequests(1);
-        const parsed = JSON.parse(sent!) as {
+        if (sent === undefined) throw new Error('Expected a provider request');
+        const parsed = JSON.parse(sent) as {
             messages?: Array<{ content?: Array<{ text?: string }> }>;
         };
         const sentText = (parsed.messages ?? [])

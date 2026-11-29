@@ -417,15 +417,7 @@ export class SlashAutocomplete {
                 route: '',
             };
         }
-        const catalog = tab._slashCatalog;
-        const rows = sanitizeLiveCommands(entries, 'commands');
-        // RPC status updates can republish the same rows while chat streams.
-        // Keep the existing DOM so an in-progress click can still land.
-        if (rows.length === catalog.entries.length &&
-            rows.every((row, index) => row.name === catalog.entries[index].name &&
-                row.description === catalog.entries[index].description))
-            return;
-        catalog.entries = rows;
+        tab._slashCatalog.entries = sanitizeLiveCommands(entries, 'commands');
         this.refreshOpenMenu(tab);
     }
     // onInput runs after every user edit of the staged draft. It is the
@@ -463,23 +455,34 @@ export class SlashAutocomplete {
     // show filters the catalog and opens (or refreshes) the menu.
     // Built-ins follow the pane's actual PTY mode. RPC chat only uses live rows.
     show(query, tab, resetSelection = true) {
-        const builtins = tab.coder === 'pi-rpc'
-            ? []
-            : tab.piMode === 'psi'
-                ? PSI_BUILTIN_COMMANDS
-                : PI_BUILTIN_COMMANDS;
         const catalog = tab._slashCatalog;
         if (catalog?.route && !this.currentOrigin(tab, catalog))
             this.invalidate(catalog);
         const live = catalog?.entries ?? [];
-        const all = mergeCatalog(builtins, live);
+        const all = tab.coder === 'pi-rpc'
+            ? live
+            : mergeCatalog(tab.piMode === 'psi'
+                ? PSI_BUILTIN_COMMANDS
+                : PI_BUILTIN_COMMANDS, live);
         const matched = all.filter((entry) => entry.name.toLowerCase().startsWith(query));
         if (matched.length === 0) {
             this.close();
             return;
         }
-        const previous = this.selected >= 0 ? this.rows[this.selected]?.name : undefined;
-        this.rows = matched.slice(0, SLASH_VISIBLE_ROWS);
+        const rows = matched.slice(0, SLASH_VISIBLE_ROWS);
+        // A catalog update that leaves the visible rows unchanged must not
+        // replace them or scroll the list during a pointer press.
+        if (!resetSelection &&
+            rows.length === this.rows.length &&
+            rows.every((row, index) => {
+                const current = this.rows[index];
+                return (row.name === current.name &&
+                    row.description === current.description &&
+                    row.live === current.live);
+            }))
+            return;
+        const previous = this.rows[this.selected]?.name;
+        this.rows = rows;
         const keep = previous
             ? this.rows.findIndex((row) => row.name === previous)
             : -1;

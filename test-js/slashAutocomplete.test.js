@@ -287,25 +287,17 @@ describe('slash autocomplete catalog', () => {
         stage(h, '/mod');
         const menu = document.getElementById('slash-ac');
         expect(menu.textContent).toContain('/model');
-        const before = [...menu.querySelectorAll('.slash-ac-row')].map((el) =>
-            el.getAttribute('aria-selected'),
-        );
-        expect(before.filter((s) => s === 'true')).toHaveLength(1);
+        const row = menu.querySelector('[aria-selected=true]');
+        row.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
         const caret = h.inputTextArea.selectionStart;
-        const selected = menu.querySelector(
-            '.slash-ac-row.active .slash-ac-name',
-        ).textContent;
         fetcher.resolve(commandsReply());
         await vi.advanceTimersByTimeAsync(0);
-        // The commit refreshes rows without moving the caret, changing
-        // the draft, or moving the selection. The narrowed query keeps
-        // its match; the full list now carries the live rows too.
+        // None of the new commands match this prefix. The slow reply must
+        // not move the caret or drop a click already in progress.
         expect(h.inputTextArea.selectionStart).toBe(caret);
         expect(h.inputTextArea.value).toBe('/mod');
-        const after = menu.querySelector(
-            '.slash-ac-row.active .slash-ac-name',
-        ).textContent;
-        expect(after).toBe(selected);
+        row.click();
+        expect(h.saved).toBe('/model');
         stage(h, '/');
         expect(menu.textContent).toContain('/skill:demo-skill');
         expect(menu.textContent).toContain('/phi-fixture');
