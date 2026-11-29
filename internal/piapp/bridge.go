@@ -609,6 +609,28 @@ func (b *Bridge) RequestPaneSkills(ctx context.Context, paneID string) (pibridge
 	return b.server.RequestSkills(ctx, processID)
 }
 
+// RequestPaneCommands resolves a pane to its bridge process and reads
+// the live host command catalog. Failure semantics mirror
+// RequestPaneSkills: the caller owns the deadline, and only a pane
+// whose peer negotiated pi.commands.v1 can answer.
+func (b *Bridge) RequestPaneCommands(ctx context.Context, paneID string) (pibridge.CommandsResult, error) {
+	if b == nil {
+		return pibridge.CommandsResult{}, fmt.Errorf("pi-bridge: disabled")
+	}
+	b.mu.Lock()
+	p, ok := b.panes[paneID]
+	var processID string
+	var managed bool
+	if ok {
+		processID, managed = p.processID, p.managed
+	}
+	b.mu.Unlock()
+	if !ok || !managed {
+		return pibridge.CommandsResult{}, fmt.Errorf("pi-bridge: pane not managed")
+	}
+	return b.server.RequestCommands(ctx, processID)
+}
+
 // RequestPaneInvokeSkill requires the origin captured by the list that
 // produced the row: it never resolves a replacement process or
 // generation on the caller's behalf. A stale origin is refused before

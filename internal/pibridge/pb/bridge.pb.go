@@ -553,6 +553,7 @@ type PiToPhi struct {
 	//	*PiToPhi_TranscriptSearchResponse
 	//	*PiToPhi_SyncboardPushAck
 	//	*PiToPhi_TerminalRefreshAck
+	//	*PiToPhi_CommandsResponse
 	Payload       isPiToPhi_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -785,6 +786,15 @@ func (x *PiToPhi) GetTerminalRefreshAck() *TerminalRefreshAck {
 	return nil
 }
 
+func (x *PiToPhi) GetCommandsResponse() *CommandsResponse {
+	if x != nil {
+		if x, ok := x.Payload.(*PiToPhi_CommandsResponse); ok {
+			return x.CommandsResponse
+		}
+	}
+	return nil
+}
+
 type isPiToPhi_Payload interface {
 	isPiToPhi_Payload()
 }
@@ -861,6 +871,10 @@ type PiToPhi_TerminalRefreshAck struct {
 	TerminalRefreshAck *TerminalRefreshAck `protobuf:"bytes,30,opt,name=terminal_refresh_ack,json=terminalRefreshAck,proto3,oneof"`
 }
 
+type PiToPhi_CommandsResponse struct {
+	CommandsResponse *CommandsResponse `protobuf:"bytes,31,opt,name=commands_response,json=commandsResponse,proto3,oneof"`
+}
+
 func (*PiToPhi_Hello) isPiToPhi_Payload() {}
 
 func (*PiToPhi_AgentStarted) isPiToPhi_Payload() {}
@@ -897,6 +911,8 @@ func (*PiToPhi_SyncboardPushAck) isPiToPhi_Payload() {}
 
 func (*PiToPhi_TerminalRefreshAck) isPiToPhi_Payload() {}
 
+func (*PiToPhi_CommandsResponse) isPiToPhi_Payload() {}
+
 // Envelope for every Phi → Pi message.
 type PhiToPi struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
@@ -925,6 +941,7 @@ type PhiToPi struct {
 	//	*PhiToPi_TranscriptSearchRequest
 	//	*PhiToPi_SyncboardNotification
 	//	*PhiToPi_TerminalRefreshRequest
+	//	*PhiToPi_CommandsRequest
 	Payload       isPhiToPi_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1148,6 +1165,15 @@ func (x *PhiToPi) GetTerminalRefreshRequest() *TerminalRefreshRequest {
 	return nil
 }
 
+func (x *PhiToPi) GetCommandsRequest() *CommandsRequest {
+	if x != nil {
+		if x, ok := x.Payload.(*PhiToPi_CommandsRequest); ok {
+			return x.CommandsRequest
+		}
+	}
+	return nil
+}
+
 type isPhiToPi_Payload interface {
 	isPhiToPi_Payload()
 }
@@ -1220,6 +1246,10 @@ type PhiToPi_TerminalRefreshRequest struct {
 	TerminalRefreshRequest *TerminalRefreshRequest `protobuf:"bytes,28,opt,name=terminal_refresh_request,json=terminalRefreshRequest,proto3,oneof"`
 }
 
+type PhiToPi_CommandsRequest struct {
+	CommandsRequest *CommandsRequest `protobuf:"bytes,29,opt,name=commands_request,json=commandsRequest,proto3,oneof"`
+}
+
 func (*PhiToPi_Accepted) isPhiToPi_Payload() {}
 
 func (*PhiToPi_ProtocolError) isPhiToPi_Payload() {}
@@ -1253,6 +1283,8 @@ func (*PhiToPi_TranscriptSearchRequest) isPhiToPi_Payload() {}
 func (*PhiToPi_SyncboardNotification) isPhiToPi_Payload() {}
 
 func (*PhiToPi_TerminalRefreshRequest) isPhiToPi_Payload() {}
+
+func (*PhiToPi_CommandsRequest) isPhiToPi_Payload() {}
 
 // Hello is the first application message on every stream. Protocol version,
 // identities, capabilities, and the replay range of the retained journal.
@@ -3282,6 +3314,185 @@ func (x *SkillRef) GetDescription() string {
 	return ""
 }
 
+// CommandRef is one host command the session knows. name is the
+// invocation form already, including a leading slash-free prefix such
+// as "skill:": it is what the user types after the slash.
+// description is short host text. Both are display fields only.
+type CommandRef struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description   string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CommandRef) Reset() {
+	*x = CommandRef{}
+	mi := &file_bridge_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommandRef) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommandRef) ProtoMessage() {}
+
+func (x *CommandRef) ProtoReflect() protoreflect.Message {
+	mi := &file_bridge_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommandRef.ProtoReflect.Descriptor instead.
+func (*CommandRef) Descriptor() ([]byte, []int) {
+	return file_bridge_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *CommandRef) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CommandRef) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+// CommandsRequest asks the extension for the session's host command
+// catalog: extensions, prompt templates, and skills. request_id
+// correlates exactly one CommandsResponse; the extension echoes it
+// verbatim. The extension bounds the list; excess entries truncate,
+// and an unrepresentable entry answers unavailable, never a partial
+// list shown as complete.
+type CommandsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CommandsRequest) Reset() {
+	*x = CommandsRequest{}
+	mi := &file_bridge_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommandsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommandsRequest) ProtoMessage() {}
+
+func (x *CommandsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_bridge_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommandsRequest.ProtoReflect.Descriptor instead.
+func (*CommandsRequest) Descriptor() ([]byte, []int) {
+	return file_bridge_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *CommandsRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// CommandsResponse carries one command catalog for request_id,
+// mirroring SkillsResponse: truncated means the catalog hit the entry
+// cap and is partial; unavailable means the answer cannot be
+// represented on the wire. An empty commands array with unavailable
+// false is a successful empty catalog, distinct from absent data.
+type CommandsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Commands      []*CommandRef          `protobuf:"bytes,2,rep,name=commands,proto3" json:"commands,omitempty"`
+	Truncated     bool                   `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	Unavailable   bool                   `protobuf:"varint,4,opt,name=unavailable,proto3" json:"unavailable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CommandsResponse) Reset() {
+	*x = CommandsResponse{}
+	mi := &file_bridge_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommandsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommandsResponse) ProtoMessage() {}
+
+func (x *CommandsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_bridge_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommandsResponse.ProtoReflect.Descriptor instead.
+func (*CommandsResponse) Descriptor() ([]byte, []int) {
+	return file_bridge_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *CommandsResponse) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *CommandsResponse) GetCommands() []*CommandRef {
+	if x != nil {
+		return x.Commands
+	}
+	return nil
+}
+
+func (x *CommandsResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *CommandsResponse) GetUnavailable() bool {
+	if x != nil {
+		return x.Unavailable
+	}
+	return false
+}
+
 // SkillsRequest asks the extension for the skills the session knows.
 // request_id correlates exactly one SkillsResponse; the extension echoes
 // it verbatim. Best-effort like history and models: the answer may be
@@ -3295,7 +3506,7 @@ type SkillsRequest struct {
 
 func (x *SkillsRequest) Reset() {
 	*x = SkillsRequest{}
-	mi := &file_bridge_proto_msgTypes[31]
+	mi := &file_bridge_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3307,7 +3518,7 @@ func (x *SkillsRequest) String() string {
 func (*SkillsRequest) ProtoMessage() {}
 
 func (x *SkillsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[31]
+	mi := &file_bridge_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3320,7 +3531,7 @@ func (x *SkillsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkillsRequest.ProtoReflect.Descriptor instead.
 func (*SkillsRequest) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{31}
+	return file_bridge_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SkillsRequest) GetRequestId() string {
@@ -3347,7 +3558,7 @@ type SkillsResponse struct {
 
 func (x *SkillsResponse) Reset() {
 	*x = SkillsResponse{}
-	mi := &file_bridge_proto_msgTypes[32]
+	mi := &file_bridge_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3359,7 +3570,7 @@ func (x *SkillsResponse) String() string {
 func (*SkillsResponse) ProtoMessage() {}
 
 func (x *SkillsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[32]
+	mi := &file_bridge_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3372,7 +3583,7 @@ func (x *SkillsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkillsResponse.ProtoReflect.Descriptor instead.
 func (*SkillsResponse) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{32}
+	return file_bridge_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *SkillsResponse) GetRequestId() string {
@@ -3416,7 +3627,7 @@ type InvokeSkillRequest struct {
 
 func (x *InvokeSkillRequest) Reset() {
 	*x = InvokeSkillRequest{}
-	mi := &file_bridge_proto_msgTypes[33]
+	mi := &file_bridge_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3428,7 +3639,7 @@ func (x *InvokeSkillRequest) String() string {
 func (*InvokeSkillRequest) ProtoMessage() {}
 
 func (x *InvokeSkillRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[33]
+	mi := &file_bridge_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3441,7 +3652,7 @@ func (x *InvokeSkillRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InvokeSkillRequest.ProtoReflect.Descriptor instead.
 func (*InvokeSkillRequest) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{33}
+	return file_bridge_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *InvokeSkillRequest) GetRequestId() string {
@@ -3476,7 +3687,7 @@ type InvokeSkillAck struct {
 
 func (x *InvokeSkillAck) Reset() {
 	*x = InvokeSkillAck{}
-	mi := &file_bridge_proto_msgTypes[34]
+	mi := &file_bridge_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3488,7 +3699,7 @@ func (x *InvokeSkillAck) String() string {
 func (*InvokeSkillAck) ProtoMessage() {}
 
 func (x *InvokeSkillAck) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[34]
+	mi := &file_bridge_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3501,7 +3712,7 @@ func (x *InvokeSkillAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InvokeSkillAck.ProtoReflect.Descriptor instead.
 func (*InvokeSkillAck) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{34}
+	return file_bridge_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *InvokeSkillAck) GetRequestId() string {
@@ -3540,7 +3751,7 @@ type AttachmentReadiness struct {
 
 func (x *AttachmentReadiness) Reset() {
 	*x = AttachmentReadiness{}
-	mi := &file_bridge_proto_msgTypes[35]
+	mi := &file_bridge_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3552,7 +3763,7 @@ func (x *AttachmentReadiness) String() string {
 func (*AttachmentReadiness) ProtoMessage() {}
 
 func (x *AttachmentReadiness) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[35]
+	mi := &file_bridge_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3565,7 +3776,7 @@ func (x *AttachmentReadiness) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachmentReadiness.ProtoReflect.Descriptor instead.
 func (*AttachmentReadiness) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{35}
+	return file_bridge_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *AttachmentReadiness) GetIdle() bool {
@@ -3618,7 +3829,7 @@ type AttachmentRef struct {
 
 func (x *AttachmentRef) Reset() {
 	*x = AttachmentRef{}
-	mi := &file_bridge_proto_msgTypes[36]
+	mi := &file_bridge_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3630,7 +3841,7 @@ func (x *AttachmentRef) String() string {
 func (*AttachmentRef) ProtoMessage() {}
 
 func (x *AttachmentRef) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[36]
+	mi := &file_bridge_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3643,7 +3854,7 @@ func (x *AttachmentRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachmentRef.ProtoReflect.Descriptor instead.
 func (*AttachmentRef) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{36}
+	return file_bridge_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *AttachmentRef) GetBasename() string {
@@ -3697,7 +3908,7 @@ type AttachmentPromptRequest struct {
 
 func (x *AttachmentPromptRequest) Reset() {
 	*x = AttachmentPromptRequest{}
-	mi := &file_bridge_proto_msgTypes[37]
+	mi := &file_bridge_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3709,7 +3920,7 @@ func (x *AttachmentPromptRequest) String() string {
 func (*AttachmentPromptRequest) ProtoMessage() {}
 
 func (x *AttachmentPromptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[37]
+	mi := &file_bridge_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3722,7 +3933,7 @@ func (x *AttachmentPromptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachmentPromptRequest.ProtoReflect.Descriptor instead.
 func (*AttachmentPromptRequest) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{37}
+	return file_bridge_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *AttachmentPromptRequest) GetRequestId() string {
@@ -3780,7 +3991,7 @@ type AttachmentPromptAck struct {
 
 func (x *AttachmentPromptAck) Reset() {
 	*x = AttachmentPromptAck{}
-	mi := &file_bridge_proto_msgTypes[38]
+	mi := &file_bridge_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3792,7 +4003,7 @@ func (x *AttachmentPromptAck) String() string {
 func (*AttachmentPromptAck) ProtoMessage() {}
 
 func (x *AttachmentPromptAck) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[38]
+	mi := &file_bridge_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3805,7 +4016,7 @@ func (x *AttachmentPromptAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachmentPromptAck.ProtoReflect.Descriptor instead.
 func (*AttachmentPromptAck) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{38}
+	return file_bridge_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *AttachmentPromptAck) GetRequestId() string {
@@ -3843,7 +4054,7 @@ type SyncboardRequest struct {
 
 func (x *SyncboardRequest) Reset() {
 	*x = SyncboardRequest{}
-	mi := &file_bridge_proto_msgTypes[39]
+	mi := &file_bridge_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3855,7 +4066,7 @@ func (x *SyncboardRequest) String() string {
 func (*SyncboardRequest) ProtoMessage() {}
 
 func (x *SyncboardRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[39]
+	mi := &file_bridge_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3868,7 +4079,7 @@ func (x *SyncboardRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncboardRequest.ProtoReflect.Descriptor instead.
 func (*SyncboardRequest) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{39}
+	return file_bridge_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *SyncboardRequest) GetRequestId() string {
@@ -3914,7 +4125,7 @@ type SyncboardResponse struct {
 
 func (x *SyncboardResponse) Reset() {
 	*x = SyncboardResponse{}
-	mi := &file_bridge_proto_msgTypes[40]
+	mi := &file_bridge_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3926,7 +4137,7 @@ func (x *SyncboardResponse) String() string {
 func (*SyncboardResponse) ProtoMessage() {}
 
 func (x *SyncboardResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[40]
+	mi := &file_bridge_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3939,7 +4150,7 @@ func (x *SyncboardResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncboardResponse.ProtoReflect.Descriptor instead.
 func (*SyncboardResponse) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{40}
+	return file_bridge_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *SyncboardResponse) GetRequestId() string {
@@ -3996,7 +4207,7 @@ type SyncboardNotification struct {
 
 func (x *SyncboardNotification) Reset() {
 	*x = SyncboardNotification{}
-	mi := &file_bridge_proto_msgTypes[41]
+	mi := &file_bridge_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4008,7 +4219,7 @@ func (x *SyncboardNotification) String() string {
 func (*SyncboardNotification) ProtoMessage() {}
 
 func (x *SyncboardNotification) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[41]
+	mi := &file_bridge_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4021,7 +4232,7 @@ func (x *SyncboardNotification) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncboardNotification.ProtoReflect.Descriptor instead.
 func (*SyncboardNotification) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{41}
+	return file_bridge_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *SyncboardNotification) GetSeq() uint64 {
@@ -4079,7 +4290,7 @@ type SyncboardPushAck struct {
 
 func (x *SyncboardPushAck) Reset() {
 	*x = SyncboardPushAck{}
-	mi := &file_bridge_proto_msgTypes[42]
+	mi := &file_bridge_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4091,7 +4302,7 @@ func (x *SyncboardPushAck) String() string {
 func (*SyncboardPushAck) ProtoMessage() {}
 
 func (x *SyncboardPushAck) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[42]
+	mi := &file_bridge_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4104,7 +4315,7 @@ func (x *SyncboardPushAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncboardPushAck.ProtoReflect.Descriptor instead.
 func (*SyncboardPushAck) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{42}
+	return file_bridge_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *SyncboardPushAck) GetSeq() uint64 {
@@ -4140,7 +4351,7 @@ type TranscriptSearchRequest struct {
 
 func (x *TranscriptSearchRequest) Reset() {
 	*x = TranscriptSearchRequest{}
-	mi := &file_bridge_proto_msgTypes[43]
+	mi := &file_bridge_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4152,7 +4363,7 @@ func (x *TranscriptSearchRequest) String() string {
 func (*TranscriptSearchRequest) ProtoMessage() {}
 
 func (x *TranscriptSearchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[43]
+	mi := &file_bridge_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4165,7 +4376,7 @@ func (x *TranscriptSearchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptSearchRequest.ProtoReflect.Descriptor instead.
 func (*TranscriptSearchRequest) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{43}
+	return file_bridge_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *TranscriptSearchRequest) GetRequestId() string {
@@ -4224,7 +4435,7 @@ type TranscriptSearchMatch struct {
 
 func (x *TranscriptSearchMatch) Reset() {
 	*x = TranscriptSearchMatch{}
-	mi := &file_bridge_proto_msgTypes[44]
+	mi := &file_bridge_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4236,7 +4447,7 @@ func (x *TranscriptSearchMatch) String() string {
 func (*TranscriptSearchMatch) ProtoMessage() {}
 
 func (x *TranscriptSearchMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[44]
+	mi := &file_bridge_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4249,7 +4460,7 @@ func (x *TranscriptSearchMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptSearchMatch.ProtoReflect.Descriptor instead.
 func (*TranscriptSearchMatch) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{44}
+	return file_bridge_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *TranscriptSearchMatch) GetEntryId() string {
@@ -4293,7 +4504,7 @@ type TranscriptSearchResponse struct {
 
 func (x *TranscriptSearchResponse) Reset() {
 	*x = TranscriptSearchResponse{}
-	mi := &file_bridge_proto_msgTypes[45]
+	mi := &file_bridge_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4305,7 +4516,7 @@ func (x *TranscriptSearchResponse) String() string {
 func (*TranscriptSearchResponse) ProtoMessage() {}
 
 func (x *TranscriptSearchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[45]
+	mi := &file_bridge_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4318,7 +4529,7 @@ func (x *TranscriptSearchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptSearchResponse.ProtoReflect.Descriptor instead.
 func (*TranscriptSearchResponse) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{45}
+	return file_bridge_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *TranscriptSearchResponse) GetRequestId() string {
@@ -4381,7 +4592,7 @@ type ProtocolError struct {
 
 func (x *ProtocolError) Reset() {
 	*x = ProtocolError{}
-	mi := &file_bridge_proto_msgTypes[46]
+	mi := &file_bridge_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4393,7 +4604,7 @@ func (x *ProtocolError) String() string {
 func (*ProtocolError) ProtoMessage() {}
 
 func (x *ProtocolError) ProtoReflect() protoreflect.Message {
-	mi := &file_bridge_proto_msgTypes[46]
+	mi := &file_bridge_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4406,7 +4617,7 @@ func (x *ProtocolError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProtocolError.ProtoReflect.Descriptor instead.
 func (*ProtocolError) Descriptor() ([]byte, []int) {
-	return file_bridge_proto_rawDescGZIP(), []int{46}
+	return file_bridge_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ProtocolError) GetCode() ProtocolErrorCode {
@@ -4427,7 +4638,7 @@ var File_bridge_proto protoreflect.FileDescriptor
 
 const file_bridge_proto_rawDesc = "" +
 	"\n" +
-	"\fbridge.proto\x12\tphi.pi.v1\"\x86\f\n" +
+	"\fbridge.proto\x12\tphi.pi.v1\"\xd2\f\n" +
 	"\aPiToPhi\x12\x17\n" +
 	"\apane_id\x18\x01 \x01(\tR\x06paneId\x12\x1d\n" +
 	"\n" +
@@ -4453,9 +4664,10 @@ const file_bridge_proto_rawDesc = "" +
 	"\x15attachment_prompt_ack\x18\x1b \x01(\v2\x1e.phi.pi.v1.AttachmentPromptAckH\x00R\x13attachmentPromptAck\x12c\n" +
 	"\x1atranscript_search_response\x18\x1c \x01(\v2#.phi.pi.v1.TranscriptSearchResponseH\x00R\x18transcriptSearchResponse\x12K\n" +
 	"\x12syncboard_push_ack\x18\x1d \x01(\v2\x1b.phi.pi.v1.SyncboardPushAckH\x00R\x10syncboardPushAck\x12Q\n" +
-	"\x14terminal_refresh_ack\x18\x1e \x01(\v2\x1d.phi.pi.v1.TerminalRefreshAckH\x00R\x12terminalRefreshAckB\t\n" +
+	"\x14terminal_refresh_ack\x18\x1e \x01(\v2\x1d.phi.pi.v1.TerminalRefreshAckH\x00R\x12terminalRefreshAck\x12J\n" +
+	"\x11commands_response\x18\x1f \x01(\v2\x1b.phi.pi.v1.CommandsResponseH\x00R\x10commandsResponseB\t\n" +
 	"\apayloadB\x0e\n" +
-	"\f_traceparentJ\x04\b\x0e\x10\x0fJ\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11R\x0esummary_resultR\rcommand_errorR\x13cancel_acknowledged\"\xf5\v\n" +
+	"\f_traceparentJ\x04\b\x0e\x10\x0fJ\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11R\x0esummary_resultR\rcommand_errorR\x13cancel_acknowledged\"\xbe\f\n" +
 	"\aPhiToPi\x12\x17\n" +
 	"\apane_id\x18\x01 \x01(\tR\x06paneId\x12\x1d\n" +
 	"\n" +
@@ -4479,7 +4691,8 @@ const file_bridge_proto_rawDesc = "" +
 	"\rstate_request\x18\x19 \x01(\v2\x17.phi.pi.v1.StateRequestH\x00R\fstateRequest\x12`\n" +
 	"\x19transcript_search_request\x18\x1a \x01(\v2\".phi.pi.v1.TranscriptSearchRequestH\x00R\x17transcriptSearchRequest\x12Y\n" +
 	"\x16syncboard_notification\x18\x1b \x01(\v2 .phi.pi.v1.SyncboardNotificationH\x00R\x15syncboardNotification\x12]\n" +
-	"\x18terminal_refresh_request\x18\x1c \x01(\v2!.phi.pi.v1.TerminalRefreshRequestH\x00R\x16terminalRefreshRequestB\t\n" +
+	"\x18terminal_refresh_request\x18\x1c \x01(\v2!.phi.pi.v1.TerminalRefreshRequestH\x00R\x16terminalRefreshRequest\x12G\n" +
+	"\x10commands_request\x18\x1d \x01(\v2\x1a.phi.pi.v1.CommandsRequestH\x00R\x0fcommandsRequestB\t\n" +
 	"\apayloadB\x0e\n" +
 	"\f_traceparentJ\x04\b\v\x10\fJ\x04\b\f\x10\rR\tsummarizeR\x06cancel\"\xe8\x02\n" +
 	"\x05Hello\x12)\n" +
@@ -4650,7 +4863,20 @@ const file_bridge_proto_rawDesc = "" +
 	"\v_high_water\"@\n" +
 	"\bSkillRef\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
-	"\vdescription\x18\x02 \x01(\tR\vdescription\".\n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\"B\n" +
+	"\n" +
+	"CommandRef\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\"0\n" +
+	"\x0fCommandsRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\"\xa4\x01\n" +
+	"\x10CommandsResponse\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x121\n" +
+	"\bcommands\x18\x02 \x03(\v2\x15.phi.pi.v1.CommandRefR\bcommands\x12\x1c\n" +
+	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x12 \n" +
+	"\vunavailable\x18\x04 \x01(\bR\vunavailable\".\n" +
 	"\rSkillsRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\"\x9c\x01\n" +
@@ -4815,7 +5041,7 @@ func file_bridge_proto_rawDescGZIP() []byte {
 }
 
 var file_bridge_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_bridge_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
+var file_bridge_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
 var file_bridge_proto_goTypes = []any{
 	(RunOutcome)(0),                  // 0: phi.pi.v1.RunOutcome
 	(LogicalState)(0),                // 1: phi.pi.v1.LogicalState
@@ -4857,22 +5083,25 @@ var file_bridge_proto_goTypes = []any{
 	(*ReloadAck)(nil),                // 37: phi.pi.v1.ReloadAck
 	(*ReloadReadiness)(nil),          // 38: phi.pi.v1.ReloadReadiness
 	(*SkillRef)(nil),                 // 39: phi.pi.v1.SkillRef
-	(*SkillsRequest)(nil),            // 40: phi.pi.v1.SkillsRequest
-	(*SkillsResponse)(nil),           // 41: phi.pi.v1.SkillsResponse
-	(*InvokeSkillRequest)(nil),       // 42: phi.pi.v1.InvokeSkillRequest
-	(*InvokeSkillAck)(nil),           // 43: phi.pi.v1.InvokeSkillAck
-	(*AttachmentReadiness)(nil),      // 44: phi.pi.v1.AttachmentReadiness
-	(*AttachmentRef)(nil),            // 45: phi.pi.v1.AttachmentRef
-	(*AttachmentPromptRequest)(nil),  // 46: phi.pi.v1.AttachmentPromptRequest
-	(*AttachmentPromptAck)(nil),      // 47: phi.pi.v1.AttachmentPromptAck
-	(*SyncboardRequest)(nil),         // 48: phi.pi.v1.SyncboardRequest
-	(*SyncboardResponse)(nil),        // 49: phi.pi.v1.SyncboardResponse
-	(*SyncboardNotification)(nil),    // 50: phi.pi.v1.SyncboardNotification
-	(*SyncboardPushAck)(nil),         // 51: phi.pi.v1.SyncboardPushAck
-	(*TranscriptSearchRequest)(nil),  // 52: phi.pi.v1.TranscriptSearchRequest
-	(*TranscriptSearchMatch)(nil),    // 53: phi.pi.v1.TranscriptSearchMatch
-	(*TranscriptSearchResponse)(nil), // 54: phi.pi.v1.TranscriptSearchResponse
-	(*ProtocolError)(nil),            // 55: phi.pi.v1.ProtocolError
+	(*CommandRef)(nil),               // 40: phi.pi.v1.CommandRef
+	(*CommandsRequest)(nil),          // 41: phi.pi.v1.CommandsRequest
+	(*CommandsResponse)(nil),         // 42: phi.pi.v1.CommandsResponse
+	(*SkillsRequest)(nil),            // 43: phi.pi.v1.SkillsRequest
+	(*SkillsResponse)(nil),           // 44: phi.pi.v1.SkillsResponse
+	(*InvokeSkillRequest)(nil),       // 45: phi.pi.v1.InvokeSkillRequest
+	(*InvokeSkillAck)(nil),           // 46: phi.pi.v1.InvokeSkillAck
+	(*AttachmentReadiness)(nil),      // 47: phi.pi.v1.AttachmentReadiness
+	(*AttachmentRef)(nil),            // 48: phi.pi.v1.AttachmentRef
+	(*AttachmentPromptRequest)(nil),  // 49: phi.pi.v1.AttachmentPromptRequest
+	(*AttachmentPromptAck)(nil),      // 50: phi.pi.v1.AttachmentPromptAck
+	(*SyncboardRequest)(nil),         // 51: phi.pi.v1.SyncboardRequest
+	(*SyncboardResponse)(nil),        // 52: phi.pi.v1.SyncboardResponse
+	(*SyncboardNotification)(nil),    // 53: phi.pi.v1.SyncboardNotification
+	(*SyncboardPushAck)(nil),         // 54: phi.pi.v1.SyncboardPushAck
+	(*TranscriptSearchRequest)(nil),  // 55: phi.pi.v1.TranscriptSearchRequest
+	(*TranscriptSearchMatch)(nil),    // 56: phi.pi.v1.TranscriptSearchMatch
+	(*TranscriptSearchResponse)(nil), // 57: phi.pi.v1.TranscriptSearchResponse
+	(*ProtocolError)(nil),            // 58: phi.pi.v1.ProtocolError
 }
 var file_bridge_proto_depIdxs = []int32{
 	11, // 0: phi.pi.v1.PiToPhi.hello:type_name -> phi.pi.v1.Hello
@@ -4885,62 +5114,65 @@ var file_bridge_proto_depIdxs = []int32{
 	31, // 7: phi.pi.v1.PiToPhi.thinking_levels_response:type_name -> phi.pi.v1.ThinkingLevelsResponse
 	33, // 8: phi.pi.v1.PiToPhi.set_thinking_ack:type_name -> phi.pi.v1.SetThinkingAck
 	35, // 9: phi.pi.v1.PiToPhi.compact_result:type_name -> phi.pi.v1.CompactResult
-	41, // 10: phi.pi.v1.PiToPhi.skills_response:type_name -> phi.pi.v1.SkillsResponse
-	43, // 11: phi.pi.v1.PiToPhi.invoke_skill_ack:type_name -> phi.pi.v1.InvokeSkillAck
+	44, // 10: phi.pi.v1.PiToPhi.skills_response:type_name -> phi.pi.v1.SkillsResponse
+	46, // 11: phi.pi.v1.PiToPhi.invoke_skill_ack:type_name -> phi.pi.v1.InvokeSkillAck
 	37, // 12: phi.pi.v1.PiToPhi.reload_ack:type_name -> phi.pi.v1.ReloadAck
-	48, // 13: phi.pi.v1.PiToPhi.syncboard_request:type_name -> phi.pi.v1.SyncboardRequest
-	47, // 14: phi.pi.v1.PiToPhi.attachment_prompt_ack:type_name -> phi.pi.v1.AttachmentPromptAck
-	54, // 15: phi.pi.v1.PiToPhi.transcript_search_response:type_name -> phi.pi.v1.TranscriptSearchResponse
-	51, // 16: phi.pi.v1.PiToPhi.syncboard_push_ack:type_name -> phi.pi.v1.SyncboardPushAck
+	51, // 13: phi.pi.v1.PiToPhi.syncboard_request:type_name -> phi.pi.v1.SyncboardRequest
+	50, // 14: phi.pi.v1.PiToPhi.attachment_prompt_ack:type_name -> phi.pi.v1.AttachmentPromptAck
+	57, // 15: phi.pi.v1.PiToPhi.transcript_search_response:type_name -> phi.pi.v1.TranscriptSearchResponse
+	54, // 16: phi.pi.v1.PiToPhi.syncboard_push_ack:type_name -> phi.pi.v1.SyncboardPushAck
 	20, // 17: phi.pi.v1.PiToPhi.terminal_refresh_ack:type_name -> phi.pi.v1.TerminalRefreshAck
-	12, // 18: phi.pi.v1.PhiToPi.accepted:type_name -> phi.pi.v1.Accepted
-	55, // 19: phi.pi.v1.PhiToPi.protocol_error:type_name -> phi.pi.v1.ProtocolError
-	23, // 20: phi.pi.v1.PhiToPi.history_request:type_name -> phi.pi.v1.HistoryRequest
-	26, // 21: phi.pi.v1.PhiToPi.models_request:type_name -> phi.pi.v1.ModelsRequest
-	28, // 22: phi.pi.v1.PhiToPi.set_model_request:type_name -> phi.pi.v1.SetModelRequest
-	30, // 23: phi.pi.v1.PhiToPi.thinking_levels_request:type_name -> phi.pi.v1.ThinkingLevelsRequest
-	32, // 24: phi.pi.v1.PhiToPi.set_thinking_request:type_name -> phi.pi.v1.SetThinkingRequest
-	34, // 25: phi.pi.v1.PhiToPi.compact_request:type_name -> phi.pi.v1.CompactRequest
-	40, // 26: phi.pi.v1.PhiToPi.skills_request:type_name -> phi.pi.v1.SkillsRequest
-	42, // 27: phi.pi.v1.PhiToPi.invoke_skill_request:type_name -> phi.pi.v1.InvokeSkillRequest
-	36, // 28: phi.pi.v1.PhiToPi.reload_request:type_name -> phi.pi.v1.ReloadRequest
-	49, // 29: phi.pi.v1.PhiToPi.syncboard_response:type_name -> phi.pi.v1.SyncboardResponse
-	46, // 30: phi.pi.v1.PhiToPi.attachment_prompt_request:type_name -> phi.pi.v1.AttachmentPromptRequest
-	18, // 31: phi.pi.v1.PhiToPi.state_request:type_name -> phi.pi.v1.StateRequest
-	52, // 32: phi.pi.v1.PhiToPi.transcript_search_request:type_name -> phi.pi.v1.TranscriptSearchRequest
-	50, // 33: phi.pi.v1.PhiToPi.syncboard_notification:type_name -> phi.pi.v1.SyncboardNotification
-	19, // 34: phi.pi.v1.PhiToPi.terminal_refresh_request:type_name -> phi.pi.v1.TerminalRefreshRequest
-	17, // 35: phi.pi.v1.Hello.current_state:type_name -> phi.pi.v1.StateSnapshot
-	0,  // 36: phi.pi.v1.AgentSettled.outcome:type_name -> phi.pi.v1.RunOutcome
-	0,  // 37: phi.pi.v1.LifecycleRecord.outcome:type_name -> phi.pi.v1.RunOutcome
-	1,  // 38: phi.pi.v1.StateSnapshot.state:type_name -> phi.pi.v1.LogicalState
-	16, // 39: phi.pi.v1.StateSnapshot.model:type_name -> phi.pi.v1.ModelSnapshot
-	15, // 40: phi.pi.v1.StateSnapshot.journal:type_name -> phi.pi.v1.LifecycleRecord
-	21, // 41: phi.pi.v1.StateSnapshot.context_usage:type_name -> phi.pi.v1.ContextUsageSnapshot
-	22, // 42: phi.pi.v1.StateSnapshot.compact_readiness:type_name -> phi.pi.v1.CompactReadiness
-	38, // 43: phi.pi.v1.StateSnapshot.reload_readiness:type_name -> phi.pi.v1.ReloadReadiness
-	44, // 44: phi.pi.v1.StateSnapshot.attachment_readiness:type_name -> phi.pi.v1.AttachmentReadiness
-	2,  // 45: phi.pi.v1.TerminalRefreshAck.outcome:type_name -> phi.pi.v1.TerminalRefreshOutcome
-	25, // 46: phi.pi.v1.ModelsResponse.models:type_name -> phi.pi.v1.ModelRef
-	16, // 47: phi.pi.v1.CompactRequest.expected_model:type_name -> phi.pi.v1.ModelSnapshot
-	3,  // 48: phi.pi.v1.CompactResult.outcome:type_name -> phi.pi.v1.CompactOutcome
-	16, // 49: phi.pi.v1.ReloadRequest.expected_model:type_name -> phi.pi.v1.ModelSnapshot
-	4,  // 50: phi.pi.v1.ReloadAck.outcome:type_name -> phi.pi.v1.ReloadDispatchOutcome
-	39, // 51: phi.pi.v1.SkillsResponse.skills:type_name -> phi.pi.v1.SkillRef
-	16, // 52: phi.pi.v1.AttachmentPromptRequest.expected_model:type_name -> phi.pi.v1.ModelSnapshot
-	45, // 53: phi.pi.v1.AttachmentPromptRequest.attachments:type_name -> phi.pi.v1.AttachmentRef
-	5,  // 54: phi.pi.v1.AttachmentPromptAck.outcome:type_name -> phi.pi.v1.AttachmentPromptOutcome
-	6,  // 55: phi.pi.v1.SyncboardRequest.operation:type_name -> phi.pi.v1.SyncboardOperation
-	7,  // 56: phi.pi.v1.SyncboardResponse.outcome:type_name -> phi.pi.v1.SyncboardOutcome
-	53, // 57: phi.pi.v1.TranscriptSearchResponse.matches:type_name -> phi.pi.v1.TranscriptSearchMatch
-	8,  // 58: phi.pi.v1.ProtocolError.code:type_name -> phi.pi.v1.ProtocolErrorCode
-	9,  // 59: phi.pi.v1.Integration.Connect:input_type -> phi.pi.v1.PiToPhi
-	10, // 60: phi.pi.v1.Integration.Connect:output_type -> phi.pi.v1.PhiToPi
-	60, // [60:61] is the sub-list for method output_type
-	59, // [59:60] is the sub-list for method input_type
-	59, // [59:59] is the sub-list for extension type_name
-	59, // [59:59] is the sub-list for extension extendee
-	0,  // [0:59] is the sub-list for field type_name
+	42, // 18: phi.pi.v1.PiToPhi.commands_response:type_name -> phi.pi.v1.CommandsResponse
+	12, // 19: phi.pi.v1.PhiToPi.accepted:type_name -> phi.pi.v1.Accepted
+	58, // 20: phi.pi.v1.PhiToPi.protocol_error:type_name -> phi.pi.v1.ProtocolError
+	23, // 21: phi.pi.v1.PhiToPi.history_request:type_name -> phi.pi.v1.HistoryRequest
+	26, // 22: phi.pi.v1.PhiToPi.models_request:type_name -> phi.pi.v1.ModelsRequest
+	28, // 23: phi.pi.v1.PhiToPi.set_model_request:type_name -> phi.pi.v1.SetModelRequest
+	30, // 24: phi.pi.v1.PhiToPi.thinking_levels_request:type_name -> phi.pi.v1.ThinkingLevelsRequest
+	32, // 25: phi.pi.v1.PhiToPi.set_thinking_request:type_name -> phi.pi.v1.SetThinkingRequest
+	34, // 26: phi.pi.v1.PhiToPi.compact_request:type_name -> phi.pi.v1.CompactRequest
+	43, // 27: phi.pi.v1.PhiToPi.skills_request:type_name -> phi.pi.v1.SkillsRequest
+	45, // 28: phi.pi.v1.PhiToPi.invoke_skill_request:type_name -> phi.pi.v1.InvokeSkillRequest
+	36, // 29: phi.pi.v1.PhiToPi.reload_request:type_name -> phi.pi.v1.ReloadRequest
+	52, // 30: phi.pi.v1.PhiToPi.syncboard_response:type_name -> phi.pi.v1.SyncboardResponse
+	49, // 31: phi.pi.v1.PhiToPi.attachment_prompt_request:type_name -> phi.pi.v1.AttachmentPromptRequest
+	18, // 32: phi.pi.v1.PhiToPi.state_request:type_name -> phi.pi.v1.StateRequest
+	55, // 33: phi.pi.v1.PhiToPi.transcript_search_request:type_name -> phi.pi.v1.TranscriptSearchRequest
+	53, // 34: phi.pi.v1.PhiToPi.syncboard_notification:type_name -> phi.pi.v1.SyncboardNotification
+	19, // 35: phi.pi.v1.PhiToPi.terminal_refresh_request:type_name -> phi.pi.v1.TerminalRefreshRequest
+	41, // 36: phi.pi.v1.PhiToPi.commands_request:type_name -> phi.pi.v1.CommandsRequest
+	17, // 37: phi.pi.v1.Hello.current_state:type_name -> phi.pi.v1.StateSnapshot
+	0,  // 38: phi.pi.v1.AgentSettled.outcome:type_name -> phi.pi.v1.RunOutcome
+	0,  // 39: phi.pi.v1.LifecycleRecord.outcome:type_name -> phi.pi.v1.RunOutcome
+	1,  // 40: phi.pi.v1.StateSnapshot.state:type_name -> phi.pi.v1.LogicalState
+	16, // 41: phi.pi.v1.StateSnapshot.model:type_name -> phi.pi.v1.ModelSnapshot
+	15, // 42: phi.pi.v1.StateSnapshot.journal:type_name -> phi.pi.v1.LifecycleRecord
+	21, // 43: phi.pi.v1.StateSnapshot.context_usage:type_name -> phi.pi.v1.ContextUsageSnapshot
+	22, // 44: phi.pi.v1.StateSnapshot.compact_readiness:type_name -> phi.pi.v1.CompactReadiness
+	38, // 45: phi.pi.v1.StateSnapshot.reload_readiness:type_name -> phi.pi.v1.ReloadReadiness
+	47, // 46: phi.pi.v1.StateSnapshot.attachment_readiness:type_name -> phi.pi.v1.AttachmentReadiness
+	2,  // 47: phi.pi.v1.TerminalRefreshAck.outcome:type_name -> phi.pi.v1.TerminalRefreshOutcome
+	25, // 48: phi.pi.v1.ModelsResponse.models:type_name -> phi.pi.v1.ModelRef
+	16, // 49: phi.pi.v1.CompactRequest.expected_model:type_name -> phi.pi.v1.ModelSnapshot
+	3,  // 50: phi.pi.v1.CompactResult.outcome:type_name -> phi.pi.v1.CompactOutcome
+	16, // 51: phi.pi.v1.ReloadRequest.expected_model:type_name -> phi.pi.v1.ModelSnapshot
+	4,  // 52: phi.pi.v1.ReloadAck.outcome:type_name -> phi.pi.v1.ReloadDispatchOutcome
+	40, // 53: phi.pi.v1.CommandsResponse.commands:type_name -> phi.pi.v1.CommandRef
+	39, // 54: phi.pi.v1.SkillsResponse.skills:type_name -> phi.pi.v1.SkillRef
+	16, // 55: phi.pi.v1.AttachmentPromptRequest.expected_model:type_name -> phi.pi.v1.ModelSnapshot
+	48, // 56: phi.pi.v1.AttachmentPromptRequest.attachments:type_name -> phi.pi.v1.AttachmentRef
+	5,  // 57: phi.pi.v1.AttachmentPromptAck.outcome:type_name -> phi.pi.v1.AttachmentPromptOutcome
+	6,  // 58: phi.pi.v1.SyncboardRequest.operation:type_name -> phi.pi.v1.SyncboardOperation
+	7,  // 59: phi.pi.v1.SyncboardResponse.outcome:type_name -> phi.pi.v1.SyncboardOutcome
+	56, // 60: phi.pi.v1.TranscriptSearchResponse.matches:type_name -> phi.pi.v1.TranscriptSearchMatch
+	8,  // 61: phi.pi.v1.ProtocolError.code:type_name -> phi.pi.v1.ProtocolErrorCode
+	9,  // 62: phi.pi.v1.Integration.Connect:input_type -> phi.pi.v1.PiToPhi
+	10, // 63: phi.pi.v1.Integration.Connect:output_type -> phi.pi.v1.PhiToPi
+	63, // [63:64] is the sub-list for method output_type
+	62, // [62:63] is the sub-list for method input_type
+	62, // [62:62] is the sub-list for extension type_name
+	62, // [62:62] is the sub-list for extension extendee
+	0,  // [0:62] is the sub-list for field type_name
 }
 
 func init() { file_bridge_proto_init() }
@@ -4967,6 +5199,7 @@ func file_bridge_proto_init() {
 		(*PiToPhi_TranscriptSearchResponse)(nil),
 		(*PiToPhi_SyncboardPushAck)(nil),
 		(*PiToPhi_TerminalRefreshAck)(nil),
+		(*PiToPhi_CommandsResponse)(nil),
 	}
 	file_bridge_proto_msgTypes[1].OneofWrappers = []any{
 		(*PhiToPi_Accepted)(nil),
@@ -4986,19 +5219,20 @@ func file_bridge_proto_init() {
 		(*PhiToPi_TranscriptSearchRequest)(nil),
 		(*PhiToPi_SyncboardNotification)(nil),
 		(*PhiToPi_TerminalRefreshRequest)(nil),
+		(*PhiToPi_CommandsRequest)(nil),
 	}
 	file_bridge_proto_msgTypes[12].OneofWrappers = []any{}
 	file_bridge_proto_msgTypes[25].OneofWrappers = []any{}
 	file_bridge_proto_msgTypes[27].OneofWrappers = []any{}
 	file_bridge_proto_msgTypes[29].OneofWrappers = []any{}
-	file_bridge_proto_msgTypes[35].OneofWrappers = []any{}
+	file_bridge_proto_msgTypes[38].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bridge_proto_rawDesc), len(file_bridge_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   47,
+			NumMessages:   50,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

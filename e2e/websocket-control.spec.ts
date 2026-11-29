@@ -101,6 +101,11 @@ test('chat control endpoint spawns, streams, reports errors, and rehydrates', as
         env: {
             PATH: bin,
             PI_FIXTURE_LOG: fixtureLog,
+            // Fixture-only flag: the spawn and this whole chat flow
+            // must work while get_commands replies are withheld, so
+            // the optional catalog read times out silently and chat
+            // readiness never waits for it.
+            PI_FIXTURE_WITHHOLD_COMMANDS: '1',
         },
         setup(dir) {
             const backends = join(dir, 'home', '.phi', 'backends');

@@ -54,6 +54,10 @@ const (
 	CapabilityReload = "pi.reload.v1"
 	// CapabilitySkills is the on-demand skill list/invocation capability name.
 	CapabilitySkills = "pi.skills.v1"
+	// CapabilityCommands is the on-demand host command-catalog capability
+	// name. It is a distinct capability from CapabilitySkills: a peer
+	// may offer skills without exposing its full command registry.
+	CapabilityCommands = "pi.commands.v1"
 	// CapabilitySyncboard is the fixed Syncboard REST capability.
 	CapabilitySyncboard = "pi.syncboard.v1"
 	// CapabilitySyncboardPush is the addressed-message injection capability.
@@ -101,6 +105,9 @@ const (
 	// peer, each, independently. Excess callers fail fast; the maps
 	// never grow under a wedged or silent extension.
 	maxSkillsPending = 4
+	// maxCommandsPending bounds command-catalog requests per peer. The
+	// catalog is one read per pane object, so four is generous headroom.
+	maxCommandsPending = 4
 	// maxSyncboardPending bounds coordinator calls awaiting dispatch or response.
 	maxSyncboardPending = 4
 	// Syncboard values and responses stay below the bridge frame limit.
@@ -121,6 +128,14 @@ const (
 	// them.
 	maxSkillNameBytes        = 64
 	maxSkillDescriptionBytes = 1024
+
+	// Command-catalog bounds use the composer limits: 200 entries,
+	// 128-byte names, 256-byte descriptions, all UTF-8. They are
+	// narrower than the skill bounds on purpose: a menu row is a
+	// display field, and the extension applies the same caps first.
+	maxCommandEntries          = 200
+	maxCommandNameBytes        = 128
+	maxCommandDescriptionBytes = 256
 
 	// Transcript search bounds mirror bonus/pi-phi/src/transcript-search.ts.
 	maxTranscriptSearchPending = 2

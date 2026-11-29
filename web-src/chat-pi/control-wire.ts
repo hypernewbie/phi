@@ -70,6 +70,18 @@ export interface WireState {
     queueDepth: number;
     cost?: number;
     sessionPath?: string;
+    /**
+     * The optional typed autocomplete catalog. null means the wire
+     * carried no catalog (absent, pending, or an older server); an
+     * array may be empty for a successful empty catalog.
+     */
+    commands: WireCommandEntry[] | null;
+}
+
+export interface WireCommandEntry {
+    name: string;
+    description: string;
+    source: string;
 }
 
 /** Queue delivery vocabulary shared with pkg/rpc. */
@@ -517,6 +529,7 @@ export function stateFromWire(
         sid: state.sid,
         title: state.title,
         cwd: state.cwd,
+        commands: null,
         inputTokens: optionalNumber(state.inputTokens, 'inputTokens'),
         outputTokens: optionalNumber(state.outputTokens, 'outputTokens'),
         contextUsedTokens: optionalNumber(
@@ -547,6 +560,16 @@ export function stateFromWire(
     if (present(state.cost)) out.cost = state.cost;
     if (present(state.sessionPath) && state.sessionPath !== '')
         out.sessionPath = state.sessionPath;
+    // Presence is the signal: an absent message is a null, so a
+    // canonical apply can clear rows an older server never sent.
+    const catalog = state.commandsCatalog;
+    out.commands = catalog
+        ? catalog.commands.map((entry) => ({
+              name: entry.name,
+              description: entry.description,
+              source: entry.source,
+          }))
+        : null;
     return out;
 }
 

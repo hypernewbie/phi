@@ -303,6 +303,29 @@ export interface ControlState {
      * the first get_session_stats response carries a value.
      */
     cost?: number | undefined;
+    /**
+     * The optional typed autocomplete catalog. An absent message is
+     * unavailable or still pending; a present empty catalog is a
+     * successful empty list. Rows are bounded display fields only.
+     */
+    commandsCatalog?: CommandsCatalog | undefined;
+}
+/**
+ * One bounded catalog: extension, prompt, and skill command rows for
+ * the composer menu.
+ */
+export interface CommandsCatalog {
+    commands: CommandEntry[];
+}
+/**
+ * One command row. name is the invocation form (including any "skill:"
+ * prefix); source is the host vocabulary "extension" | "prompt" |
+ * "skill".
+ */
+export interface CommandEntry {
+    name: string;
+    description: string;
+    source: string;
 }
 /**
  * Message is one transcript entry. message_end carries the authoritative
@@ -753,6 +776,8 @@ export declare const ControlResponse: MessageFns<ControlResponse>;
 export declare const ControlError: MessageFns<ControlError>;
 export declare const ControlEvent: MessageFns<ControlEvent>;
 export declare const ControlState: MessageFns<ControlState>;
+export declare const CommandsCatalog: MessageFns<CommandsCatalog>;
+export declare const CommandEntry: MessageFns<CommandEntry>;
 export declare const Message: MessageFns<Message>;
 export declare const SessionSummary: MessageFns<SessionSummary>;
 export declare const TranscriptSnapshot: MessageFns<TranscriptSnapshot>;

@@ -18,6 +18,15 @@ var ErrNotAlive = errors.New("rpc instance not alive")
 // captured the prompt generation and before its conditional control write.
 var ErrPromptChanged = errors.New("rpc prompt changed")
 
+// CommandInfo is one bounded autocomplete catalog row. Name is the
+// invocation form (including any "skill:" prefix); Source is the host
+// vocabulary "extension" | "prompt" | "skill".
+type CommandInfo struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Source      string `json:"source"`
+}
+
 // State is phi-synthesized session state.
 type State struct {
 	Sid                 string   `json:"sid"`
@@ -42,6 +51,11 @@ type State struct {
 	// Instance.SessionPathCopy() value only after the file exists;
 	// the raw value itself may point at a file Pi has not written yet.
 	SessionPath string `json:"sessionPath,omitempty"`
+	// Commands is the bounded autocomplete catalog. HasCommands false
+	// means absent or pending; a published catalog may be an
+	// successful empty list.
+	Commands    []CommandInfo
+	HasCommands bool
 }
 
 // Message is one transcript entry; message_end.message is authoritative.
@@ -107,6 +121,9 @@ func cloneState(state State) State {
 	state.CacheWriteTokens = cloneInt64(state.CacheWriteTokens)
 	if state.Skills != nil {
 		state.Skills = append([]string{}, state.Skills...)
+	}
+	if state.Commands != nil {
+		state.Commands = append([]CommandInfo{}, state.Commands...)
 	}
 	if state.Cost != nil {
 		cost := *state.Cost
@@ -174,6 +191,10 @@ type pendingResult struct {
 type pendingWaiter struct {
 	command string
 	result  chan pendingResult
+	// optional marks a waiter whose correlated response belongs to one
+	// caller: the read loop delivers it verbatim, without the normal
+	// metadata merge or a published rejection event.
+	optional bool
 }
 
 // Instance is one pi --mode rpc child. All methods are goroutine-safe.
@@ -204,6 +225,11 @@ type Instance struct {
 	seq     uint64
 	snap    *Snapshot
 	subs    *SubscriberSet
+	// resetGen increments only on an accepted commitReset, under
+	// eventMu. Detached optional reads capture it at dispatch and are
+	// fenced against it at publication, so no late answer can cross a
+	// reset or a child exit.
+	resetGen uint64
 
 	state State
 
@@ -329,6 +355,15 @@ func (i *Instance) commitReset() bool {
 	next := cloneState(i.state)
 	changed := next.SessionPath != ""
 	next.SessionPath = ""
+	// An accepted reset invalidates pending detached data and clears a
+	// published autocomplete catalog. The generation moves under the
+	// same lock, so a captured generation can never straddle it.
+	i.resetGen++
+	if next.HasCommands {
+		next.HasCommands = false
+		next.Commands = nil
+		changed = true
+	}
 	if i.applyTitleLocked(&next, func(src *titleSources) {
 		*src = titleSources{seeded: true}
 	}) {
@@ -340,6 +375,73 @@ func (i *Instance) commitReset() bool {
 	}
 	i.publishLocked(EvtTranscriptReset, nil, nil, true)
 	return true
+}
+
+// ResetGeneration returns the private reset fence value. A capture and
+// a later comparison bracket one detached read: an accepted reset in
+// between moves the value and refuses the publication.
+func (i *Instance) ResetGeneration() uint64 {
+	i.eventMu.Lock()
+	defer i.eventMu.Unlock()
+	return i.resetGen
+}
+
+// PublishCommands applies one optional catalog and its derived skill
+// names behind the full fence: the captured reset generation must still
+// hold, the child must still be live, and the deadline must not have
+// passed, even when the reply won a select race. The whole publication
+// is one state transaction: the picker names and the catalog land
+// together. An accepted reset clears the catalog but preserves picker names.
+func (i *Instance) PublishCommands(catalog []CommandInfo, skills []string, gen uint64, deadline time.Time) bool {
+	i.eventMu.Lock()
+	defer i.eventMu.Unlock()
+	if i.state.Status == "exited" || !i.IsAlive() {
+		return false
+	}
+	if i.resetGen != gen {
+		return false
+	}
+	if !time.Now().Before(deadline) {
+		return false
+	}
+	next := cloneState(i.state)
+	next.Commands = catalog
+	next.HasCommands = true
+	next.Skills = skills
+	i.state = cloneState(next)
+	i.publishLocked(EvtStateChanged, nil, cloneState(i.state), false)
+	return true
+}
+
+// RequestOptional reads metadata without publishing a rejection or merging
+// the response in the read loop. The deadline cannot interrupt a pipe write.
+func (i *Instance) RequestOptional(command string, deadline time.Time) (json.RawMessage, error) {
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	id := i.nextCommandID()
+	b, err := makeRequest(command, id, nil)
+	if err != nil {
+		return nil, err
+	}
+	i.writeMu.Lock()
+	if !time.Now().Before(deadline) {
+		i.writeMu.Unlock()
+		return nil, context.DeadlineExceeded
+	}
+	waiter := &pendingWaiter{command: command, result: make(chan pendingResult, 1), optional: true}
+	err = i.registerPreparedWaiter(id, waiter)
+	if err == nil {
+		err = i.writeBytesLocked(b, false)
+	}
+	i.writeMu.Unlock()
+	if err != nil {
+		i.removeWaiter(id, waiter)
+		return nil, err
+	}
+	return i.waitFor(ctx, id, waiter)
 }
 
 // updateState applies one current-state transaction and publishes its detached
@@ -478,9 +580,9 @@ func (i *Instance) nextCommandID() string {
 	return fmt.Sprintf("rpc-%d", n)
 }
 
-func (i *Instance) registerWaiter(id, command string) (*pendingWaiter, error) {
+func (i *Instance) registerPreparedWaiter(id string, waiter *pendingWaiter) error {
 	if id == "" {
-		return nil, errors.New("empty Pi command id")
+		return errors.New("empty Pi command id")
 	}
 	i.pendingMu.Lock()
 	defer i.pendingMu.Unlock()
@@ -488,13 +590,20 @@ func (i *Instance) registerWaiter(id, command string) (*pendingWaiter, error) {
 	alive := i.alive
 	i.mu.Unlock()
 	if !alive {
-		return nil, ErrNotAlive
+		return ErrNotAlive
 	}
 	if i.pending == nil {
 		i.pending = make(map[string]*pendingWaiter)
 	}
-	waiter := &pendingWaiter{command: command, result: make(chan pendingResult, 1)}
 	i.pending[id] = waiter
+	return nil
+}
+
+func (i *Instance) registerWaiter(id, command string) (*pendingWaiter, error) {
+	waiter := &pendingWaiter{command: command, result: make(chan pendingResult, 1)}
+	if err := i.registerPreparedWaiter(id, waiter); err != nil {
+		return nil, err
+	}
 	return waiter, nil
 }
 
@@ -725,3 +834,7 @@ func (i *Instance) subscribeWithCallback(callback func()) *Subscriber {
 	}
 	return i.subs.SubscribeWithCallback(callback)
 }
+
+// OptionalCommandsDeadline bounds one detached get_commands read. It is
+// a startup nicety: chat readiness never waits for it.
+const OptionalCommandsDeadline = 2 * time.Second

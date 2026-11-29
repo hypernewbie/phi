@@ -33,7 +33,7 @@ const (
 var errExternalBound = errors.New("external value exceeds bound")
 
 func stateToWire(st rpc.State) *wspb.ControlState {
-	return &wspb.ControlState{
+	out := &wspb.ControlState{
 		Sid:                 st.Sid,
 		Title:               st.Title,
 		Cwd:                 st.Cwd,
@@ -52,6 +52,21 @@ func stateToWire(st rpc.State) *wspb.ControlState {
 		QueueDepth:          uint32(st.QueueDepth),
 		SessionPath:         optionalString(st.SessionPath),
 	}
+	// The catalog is optional typed data: an absent message means
+	// pending or unavailable, a present one may be a successful empty
+	// list. The state carries the deep-copied rows.
+	if st.HasCommands {
+		entries := make([]*wspb.CommandEntry, 0, len(st.Commands))
+		for _, command := range st.Commands {
+			entries = append(entries, &wspb.CommandEntry{
+				Name:        command.Name,
+				Description: command.Description,
+				Source:      command.Source,
+			})
+		}
+		out.CommandsCatalog = &wspb.CommandsCatalog{Commands: entries}
+	}
+	return out
 }
 
 func queueItemToWire(item rpc.QueueItem) *wspb.QueueItem {

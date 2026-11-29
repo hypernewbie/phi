@@ -24596,6 +24596,7 @@ var CAPABILITY_CONTEXT = "pi.context.v1";
 var CAPABILITY_COMPACT = "pi.compact.v1";
 var CAPABILITY_RELOAD = "pi.reload.v1";
 var CAPABILITY_SKILLS = "pi.skills.v1";
+var CAPABILITY_COMMANDS = "pi.commands.v1";
 var CAPABILITY_SYNCBOARD = "pi.syncboard.v1";
 var CAPABILITY_SYNCBOARD_PUSH = "pi.syncboard.push.v1";
 var MAX_SYNCBOARD_VALUE_BYTES = 64 * 1024;
@@ -24607,6 +24608,9 @@ var CAPABILITY_STATE = "pi.state.v2";
 var CAPABILITY_TERMINAL_REFRESH = "pi.terminal-refresh.v1";
 var CAPABILITY_TRANSCRIPT_SEARCH = "pi.transcript-search.v2";
 var MAX_SKILL_ENTRIES = 200;
+var MAX_COMMAND_ENTRIES = 200;
+var MAX_COMMAND_NAME_BYTES = 128;
+var MAX_COMMAND_DESCRIPTION_BYTES = 256;
 var MAX_SKILL_NAME_BYTES = 64;
 var MAX_SKILL_DESCRIPTION_BYTES = 1024;
 function isAddressableSkillName(name) {
@@ -26062,6 +26066,9 @@ var PiToPhi = {
       case "terminalRefreshAck":
         TerminalRefreshAck.encode(message.payload.value, writer.uint32(242).fork()).join();
         break;
+      case "commandsResponse":
+        CommandsResponse.encode(message.payload.value, writer.uint32(250).fork()).join();
+        break;
     }
     return writer;
   },
@@ -26244,6 +26251,13 @@ var PiToPhi = {
             };
             continue;
           }
+          case 31: {
+            if (tag !== 250) {
+              break;
+            }
+            message.payload = { $case: "commandsResponse", value: CommandsResponse.decode(reader, reader.uint32()) };
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -26385,6 +26399,12 @@ var PiToPhi = {
         }
         break;
       }
+      case "commandsResponse": {
+        if (object.payload?.value !== void 0 && object.payload?.value !== null) {
+          message.payload = { $case: "commandsResponse", value: CommandsResponse.fromPartial(object.payload.value) };
+        }
+        break;
+      }
     }
     return message;
   }
@@ -26460,6 +26480,9 @@ var PhiToPi = {
         break;
       case "terminalRefreshRequest":
         TerminalRefreshRequest.encode(message.payload.value, writer.uint32(226).fork()).join();
+        break;
+      case "commandsRequest":
+        CommandsRequest.encode(message.payload.value, writer.uint32(234).fork()).join();
         break;
     }
     return writer;
@@ -26645,6 +26668,13 @@ var PhiToPi = {
             };
             continue;
           }
+          case 29: {
+            if (tag !== 234) {
+              break;
+            }
+            message.payload = { $case: "commandsRequest", value: CommandsRequest.decode(reader, reader.uint32()) };
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -26786,6 +26816,12 @@ var PhiToPi = {
             $case: "terminalRefreshRequest",
             value: TerminalRefreshRequest.fromPartial(object.payload.value)
           };
+        }
+        break;
+      }
+      case "commandsRequest": {
+        if (object.payload?.value !== void 0 && object.payload?.value !== null) {
+          message.payload = { $case: "commandsRequest", value: CommandsRequest.fromPartial(object.payload.value) };
         }
         break;
       }
@@ -29172,6 +29208,200 @@ var SkillRef = {
     return message;
   }
 };
+function createBaseCommandRef() {
+  return { name: "", description: "" };
+}
+var CommandRef = {
+  encode(message, writer = new BinaryWriter()) {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.description !== "") {
+      writer.uint32(18).string(message.description);
+    }
+    return writer;
+  },
+  decode(input, length) {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = reader.__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    reader.__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === void 0 ? reader.len : reader.pos + length;
+      const message = createBaseCommandRef();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+            message.name = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+            message.description = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      reader.__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+  create(base) {
+    return CommandRef.fromPartial(base ?? {});
+  },
+  fromPartial(object) {
+    const message = createBaseCommandRef();
+    message.name = object.name ?? "";
+    message.description = object.description ?? "";
+    return message;
+  }
+};
+function createBaseCommandsRequest() {
+  return { requestId: "" };
+}
+var CommandsRequest = {
+  encode(message, writer = new BinaryWriter()) {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    return writer;
+  },
+  decode(input, length) {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = reader.__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    reader.__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === void 0 ? reader.len : reader.pos + length;
+      const message = createBaseCommandsRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+            message.requestId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      reader.__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+  create(base) {
+    return CommandsRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object) {
+    const message = createBaseCommandsRequest();
+    message.requestId = object.requestId ?? "";
+    return message;
+  }
+};
+function createBaseCommandsResponse() {
+  return { requestId: "", commands: [], truncated: false, unavailable: false };
+}
+var CommandsResponse = {
+  encode(message, writer = new BinaryWriter()) {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    for (const v of message.commands) {
+      CommandRef.encode(v, writer.uint32(18).fork()).join();
+    }
+    if (message.truncated !== false) {
+      writer.uint32(24).bool(message.truncated);
+    }
+    if (message.unavailable !== false) {
+      writer.uint32(32).bool(message.unavailable);
+    }
+    return writer;
+  },
+  decode(input, length) {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = reader.__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    reader.__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === void 0 ? reader.len : reader.pos + length;
+      const message = createBaseCommandsResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+            message.commands.push(CommandRef.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+            message.truncated = reader.bool();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+            message.unavailable = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      reader.__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+  create(base) {
+    return CommandsResponse.fromPartial(base ?? {});
+  },
+  fromPartial(object) {
+    const message = createBaseCommandsResponse();
+    message.requestId = object.requestId ?? "";
+    message.commands = object.commands?.map((e) => CommandRef.fromPartial(e)) || [];
+    message.truncated = object.truncated ?? false;
+    message.unavailable = object.unavailable ?? false;
+    return message;
+  }
+};
 function createBaseSkillsRequest() {
   return { requestId: "" };
 }
@@ -31201,6 +31431,19 @@ function representableSkill(skill) {
     return null;
   return { name: skill.name, description: skill.description };
 }
+function representableCommand(command) {
+  if (!command || typeof command.name !== "string") return null;
+  const name = command.name;
+  if (name === "" || /\s/.test(name) || /[\\/]/.test(name) || // biome-ignore lint/suspicious/noControlCharactersInRegex: control-character bound
+  /[\u0000-\u001f\u007f]/.test(name))
+    return null;
+  if (Buffer.byteLength(name, "utf8") > MAX_COMMAND_NAME_BYTES) return null;
+  let description = "";
+  if (typeof command.description === "string" && command.description !== "" && Buffer.byteLength(command.description, "utf8") <= MAX_COMMAND_DESCRIPTION_BYTES && // biome-ignore lint/suspicious/noControlCharactersInRegex: control-character bound
+  !/[\u0000-\u001f\u007f]/.test(command.description))
+    description = command.description;
+  return { name, description };
+}
 function freshCompactLatch() {
   return { pending: null, highWater: null, active: null };
 }
@@ -31348,6 +31591,7 @@ var Runtime = class {
   compactAccepted = false;
   reloadAccepted = false;
   skillsAccepted = false;
+  commandsAccepted = false;
   syncboardAccepted = false;
   syncboardSeq = 0n;
   syncboardPending = /* @__PURE__ */ new Map();
@@ -32046,6 +32290,7 @@ var Runtime = class {
       caps.push(CAPABILITY_TRANSCRIPT_SEARCH);
     if (this.opts.getSkills && this.opts.invokeSkill)
       caps.push(CAPABILITY_SKILLS);
+    if (this.opts.getCommands) caps.push(CAPABILITY_COMMANDS);
     if (this.opts.syncboardEnabled) caps.push(CAPABILITY_SYNCBOARD);
     if (this.opts.injectSyncboardMessage)
       caps.push(CAPABILITY_SYNCBOARD_PUSH);
@@ -32103,6 +32348,7 @@ var Runtime = class {
     this.compactAccepted = false;
     this.reloadAccepted = false;
     this.skillsAccepted = false;
+    this.commandsAccepted = false;
     this.setSyncboardAccepted(false);
     this.syncboardPushAccepted = false;
     this.attachmentsAccepted = false;
@@ -32130,6 +32376,7 @@ var Runtime = class {
         this.compactAccepted = accepted.capabilities.includes(CAPABILITY_COMPACT);
         this.reloadAccepted = accepted.capabilities.includes(CAPABILITY_RELOAD);
         this.skillsAccepted = accepted.capabilities.includes(CAPABILITY_SKILLS);
+        this.commandsAccepted = accepted.capabilities.includes(CAPABILITY_COMMANDS);
         this.setSyncboardAccepted(
           this.opts.syncboardEnabled === true && accepted.capabilities.includes(CAPABILITY_SYNCBOARD)
         );
@@ -32182,6 +32429,8 @@ var Runtime = class {
       this.onReloadRequest(msg.payload.value);
     } else if (msg.payload?.$case === "skillsRequest" && this.skillsAccepted) {
       this.onSkillsRequest(msg.payload.value.requestId);
+    } else if (msg.payload?.$case === "commandsRequest" && this.commandsAccepted) {
+      this.onCommandsRequest(msg.payload.value.requestId);
     } else if (msg.payload?.$case === "invokeSkillRequest" && this.skillsAccepted) {
       this.onInvokeSkillRequest(
         msg.payload.value.requestId,
@@ -32841,6 +33090,83 @@ var Runtime = class {
         this.channel.sendNonfatal(this.skillsResponse(requestId, null));
       }
     }
+  }
+  /**
+   * Answer one commands request with the session's host command
+   * catalog: names and short descriptions only, never source info,
+   * paths, file bodies, or arguments. A host failure or a
+   * name-unrepresentable entry replies unavailable; excess entries
+   * truncate; an empty catalog is a successful empty list. Nothing
+   * here closes the stream, and a catalog failure never disconnects
+   * the peer.
+   */
+  onCommandsRequest(requestId) {
+    if (typeof requestId !== "string" || requestId === "") return;
+    if (!this.channel) return;
+    const getCommands = this.opts.getCommands;
+    if (!getCommands) {
+      this.channel.sendNonfatal(this.commandsResponse(requestId, null));
+      return;
+    }
+    let raw;
+    try {
+      raw = getCommands();
+    } catch {
+      this.channel.sendNonfatal(this.commandsResponse(requestId, null));
+      return;
+    }
+    if (!Array.isArray(raw)) {
+      this.channel.sendNonfatal(this.commandsResponse(requestId, null));
+      return;
+    }
+    const entries = [];
+    for (const command of raw) {
+      if (entries.length >= MAX_COMMAND_ENTRIES) break;
+      const entry = representableCommand(command);
+      if (!entry) {
+        this.channel.sendNonfatal(
+          this.commandsResponse(requestId, null)
+        );
+        return;
+      }
+      entries.push(entry);
+    }
+    let msg = this.commandsResponse(
+      requestId,
+      entries,
+      raw.length > entries.length
+    );
+    if (PiToPhi.encode(msg).finish().length > MAX_MESSAGE_BYTES) {
+      msg = this.commandsResponse(requestId, null);
+    }
+    if (!this.channel.sendNonfatal(msg)) {
+      const sent = msg.payload;
+      if (sent?.$case === "commandsResponse" && !sent.value.unavailable) {
+        this.channel.sendNonfatal(
+          this.commandsResponse(requestId, null)
+        );
+      }
+    }
+  }
+  /** Build one CommandsResponse; null entries mean unavailable. */
+  commandsResponse(requestId, entries, truncated = false) {
+    return {
+      paneId: this.opts.creds.pane,
+      processId: this.opts.creds.process,
+      runtimeGeneration: this.opts.generation,
+      payload: {
+        $case: "commandsResponse",
+        value: entries === null ? CommandsResponse.create({
+          requestId,
+          unavailable: true
+        }) : CommandsResponse.create({
+          requestId,
+          commands: entries,
+          truncated,
+          unavailable: false
+        })
+      }
+    };
   }
   /**
    * Answer one skill invocation. The name must be known to the live
@@ -38361,6 +38687,7 @@ function createExtension(pi, deps = {}) {
     ...getThinkingLevel ? { getThinkingLevel } : {},
     ...setThinkingLevel ? { setThinkingLevel } : {},
     ...hasSkillsApi ? { getSkills: () => hostSkills(pi) } : {},
+    ...hasSkillsApi ? { getCommands: () => nativeSkills.getCommands?.() ?? [] } : {},
     ...hasInvokeApi ? {
       invokeSkill: (name) => hostInvokeSkill(pi, name)
     } : {},

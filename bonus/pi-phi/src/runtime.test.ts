@@ -3844,6 +3844,39 @@ describe('Runtime compact dispatch', () => {
     });
 });
 
+it('marks an oversized host command catalog as truncated on the wire', async () => {
+    const ch = mockChannel();
+    const rt = new Runtime({
+        creds: CREDS,
+        generation: 1n,
+        compactState: freshCompactLatch(),
+        makeChannel: wired(ch),
+        getCommands: () =>
+            Array.from({ length: 201 }, (_, i) => ({
+                name: `cmd-${i}`,
+                description: '',
+            })),
+    });
+    try {
+        rt.start(ctx());
+        await sleep(10);
+        ch.hooks!.onMessage({
+            paneId: 'pane',
+            processId: 'proc',
+            runtimeGeneration: 1n,
+            payload: { $case: 'commandsRequest', value: { requestId: 'c1' } },
+        });
+        const reply = payloadOf(ch.nonfatalSends[0]!);
+        if (reply.$case !== 'commandsResponse')
+            throw new Error('missing catalog response');
+        expect(reply.value.truncated).toBe(true);
+        expect(reply.value.commands).toHaveLength(200);
+        expect(reply.value.unavailable).toBe(false);
+    } finally {
+        rt.shutdown();
+    }
+});
+
 function skillsRequest(id: string): PhiToPi {
     return {
         paneId: 'pane',

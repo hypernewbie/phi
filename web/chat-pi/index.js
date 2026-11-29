@@ -11,6 +11,9 @@ function cloneStatus(status) {
     return {
         ...status,
         skills: status.skills ? [...status.skills] : status.skills,
+        commands: status.commands
+            ? status.commands.map((entry) => ({ ...entry }))
+            : status.commands,
     };
 }
 const stateMetricFields = [
@@ -58,6 +61,17 @@ function isCanonicalState(state, sid) {
     if (skills !== null &&
         !(Array.isArray(skills) &&
             skills.every((item) => typeof item === 'string')))
+        return false;
+    // A canonical state always carries the catalog field: null is
+    // absent or pending, an array holds bounded display rows.
+    if (!Object.hasOwn(source, 'commands'))
+        return false;
+    const commands = source.commands;
+    if (commands !== null &&
+        !(Array.isArray(commands) &&
+            commands.every((item) => item !== null &&
+                typeof item === 'object' &&
+                typeof item.name === 'string')))
         return false;
     for (const field of stateOptionalFields) {
         if (Object.hasOwn(source, field) && typeof source[field] !== 'string')
@@ -132,6 +146,30 @@ function mergeState(status, state, canonical = false) {
                 value.every((item) => typeof item === 'string'))) {
             status.skills = value === null ? null : [...value];
             changed = true;
+        }
+    }
+    // The catalog applies as a whole: a canonical state without one is
+    // a clear, never a merge that retains old rows.
+    if (Object.hasOwn(source, 'commands')) {
+        const value = source.commands;
+        if (value === null) {
+            if (status.commands !== null) {
+                status.commands = null;
+                changed = true;
+            }
+        }
+        else if (Array.isArray(value)) {
+            const rows = value.map((row) => ({
+                name: row.name,
+                description: row.description,
+                source: row.source,
+            }));
+            const before = JSON.stringify(status.commands ?? null);
+            const after = JSON.stringify(rows);
+            if (before !== after) {
+                status.commands = rows;
+                changed = true;
+            }
         }
     }
     return changed;
@@ -367,6 +405,9 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
         model: localStatus.model ?? '',
         thinking: localStatus.thinking ?? '',
         skills: localStatus.skills ? [...localStatus.skills] : [],
+        commands: localStatus.commands
+            ? localStatus.commands.map((entry) => ({ ...entry }))
+            : null,
     });
     const applyState = (state) => {
         const source = state;
@@ -455,6 +496,7 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
     };
     onStatusChange(cloneStatus(localStatus));
     onControlChange({
+        commands: null,
         ready,
         exited,
         busy,

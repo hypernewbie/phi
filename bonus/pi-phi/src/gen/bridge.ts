@@ -170,6 +170,7 @@ export interface PiToPhi {
     | { $case: "transcriptSearchResponse"; value: TranscriptSearchResponse }
     | { $case: "syncboardPushAck"; value: SyncboardPushAck }
     | { $case: "terminalRefreshAck"; value: TerminalRefreshAck }
+    | { $case: "commandsResponse"; value: CommandsResponse }
     | undefined;
 }
 
@@ -201,6 +202,7 @@ export interface PhiToPi {
     | { $case: "transcriptSearchRequest"; value: TranscriptSearchRequest }
     | { $case: "syncboardNotification"; value: SyncboardNotification }
     | { $case: "terminalRefreshRequest"; value: TerminalRefreshRequest }
+    | { $case: "commandsRequest"; value: CommandsRequest }
     | undefined;
 }
 
@@ -629,6 +631,43 @@ export interface SkillRef {
 }
 
 /**
+ * CommandRef is one host command the session knows. name is the
+ * invocation form already, including a leading slash-free prefix such
+ * as "skill:": it is what the user types after the slash.
+ * description is short host text. Both are display fields only.
+ */
+export interface CommandRef {
+  name: string;
+  description: string;
+}
+
+/**
+ * CommandsRequest asks the extension for the session's host command
+ * catalog: extensions, prompt templates, and skills. request_id
+ * correlates exactly one CommandsResponse; the extension echoes it
+ * verbatim. The extension bounds the list; excess entries truncate,
+ * and an unrepresentable entry answers unavailable, never a partial
+ * list shown as complete.
+ */
+export interface CommandsRequest {
+  requestId: string;
+}
+
+/**
+ * CommandsResponse carries one command catalog for request_id,
+ * mirroring SkillsResponse: truncated means the catalog hit the entry
+ * cap and is partial; unavailable means the answer cannot be
+ * represented on the wire. An empty commands array with unavailable
+ * false is a successful empty catalog, distinct from absent data.
+ */
+export interface CommandsResponse {
+  requestId: string;
+  commands: CommandRef[];
+  truncated: boolean;
+  unavailable: boolean;
+}
+
+/**
  * SkillsRequest asks the extension for the skills the session knows.
  * request_id correlates exactly one SkillsResponse; the extension echoes
  * it verbatim. Best-effort like history and models: the answer may be
@@ -899,6 +938,9 @@ export const PiToPhi: MessageFns<PiToPhi> = {
       case "terminalRefreshAck":
         TerminalRefreshAck.encode(message.payload.value, writer.uint32(242).fork()).join();
         break;
+      case "commandsResponse":
+        CommandsResponse.encode(message.payload.value, writer.uint32(250).fork()).join();
+        break;
     }
     return writer;
   },
@@ -1104,6 +1146,14 @@ export const PiToPhi: MessageFns<PiToPhi> = {
             };
             continue;
           }
+          case 31: {
+            if (tag !== 250) {
+              break;
+            }
+
+            message.payload = { $case: "commandsResponse", value: CommandsResponse.decode(reader, reader.uint32()) };
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1248,6 +1298,12 @@ export const PiToPhi: MessageFns<PiToPhi> = {
         }
         break;
       }
+      case "commandsResponse": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = { $case: "commandsResponse", value: CommandsResponse.fromPartial(object.payload.value) };
+        }
+        break;
+      }
     }
     return message;
   },
@@ -1325,6 +1381,9 @@ export const PhiToPi: MessageFns<PhiToPi> = {
         break;
       case "terminalRefreshRequest":
         TerminalRefreshRequest.encode(message.payload.value, writer.uint32(226).fork()).join();
+        break;
+      case "commandsRequest":
+        CommandsRequest.encode(message.payload.value, writer.uint32(234).fork()).join();
         break;
     }
     return writer;
@@ -1532,6 +1591,14 @@ export const PhiToPi: MessageFns<PhiToPi> = {
             };
             continue;
           }
+          case 29: {
+            if (tag !== 234) {
+              break;
+            }
+
+            message.payload = { $case: "commandsRequest", value: CommandsRequest.decode(reader, reader.uint32()) };
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1676,6 +1743,12 @@ export const PhiToPi: MessageFns<PhiToPi> = {
             $case: "terminalRefreshRequest",
             value: TerminalRefreshRequest.fromPartial(object.payload.value),
           };
+        }
+        break;
+      }
+      case "commandsRequest": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = { $case: "commandsRequest", value: CommandsRequest.fromPartial(object.payload.value) };
         }
         break;
       }
@@ -4321,6 +4394,219 @@ export const SkillRef: MessageFns<SkillRef> = {
     const message = createBaseSkillRef();
     message.name = object.name ?? "";
     message.description = object.description ?? "";
+    return message;
+  },
+};
+
+function createBaseCommandRef(): CommandRef {
+  return { name: "", description: "" };
+}
+
+export const CommandRef: MessageFns<CommandRef> = {
+  encode(message: CommandRef, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.description !== "") {
+      writer.uint32(18).string(message.description);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommandRef {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCommandRef();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.description = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CommandRef>, I>>(base?: I): CommandRef {
+    return CommandRef.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommandRef>, I>>(object: I): CommandRef {
+    const message = createBaseCommandRef();
+    message.name = object.name ?? "";
+    message.description = object.description ?? "";
+    return message;
+  },
+};
+
+function createBaseCommandsRequest(): CommandsRequest {
+  return { requestId: "" };
+}
+
+export const CommandsRequest: MessageFns<CommandsRequest> = {
+  encode(message: CommandsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommandsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCommandsRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CommandsRequest>, I>>(base?: I): CommandsRequest {
+    return CommandsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommandsRequest>, I>>(object: I): CommandsRequest {
+    const message = createBaseCommandsRequest();
+    message.requestId = object.requestId ?? "";
+    return message;
+  },
+};
+
+function createBaseCommandsResponse(): CommandsResponse {
+  return { requestId: "", commands: [], truncated: false, unavailable: false };
+}
+
+export const CommandsResponse: MessageFns<CommandsResponse> = {
+  encode(message: CommandsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    for (const v of message.commands) {
+      CommandRef.encode(v!, writer.uint32(18).fork()).join();
+    }
+    if (message.truncated !== false) {
+      writer.uint32(24).bool(message.truncated);
+    }
+    if (message.unavailable !== false) {
+      writer.uint32(32).bool(message.unavailable);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommandsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCommandsResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.commands.push(CommandRef.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.truncated = reader.bool();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.unavailable = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CommandsResponse>, I>>(base?: I): CommandsResponse {
+    return CommandsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommandsResponse>, I>>(object: I): CommandsResponse {
+    const message = createBaseCommandsResponse();
+    message.requestId = object.requestId ?? "";
+    message.commands = object.commands?.map((e) => CommandRef.fromPartial(e)) || [];
+    message.truncated = object.truncated ?? false;
+    message.unavailable = object.unavailable ?? false;
     return message;
   },
 };

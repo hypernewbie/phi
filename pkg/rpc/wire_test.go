@@ -597,6 +597,32 @@ func TestPiRejectionUnblocksRequestAndRemovesWaiter(t *testing.T) {
 	}
 }
 
+func TestOptionalRequestRejectsWrongCommandAndStaysSilent(t *testing.T) {
+	fp, inst, _ := wireFixture(t)
+	result := make(chan error, 1)
+	go func() {
+		_, err := inst.RequestOptional("get_commands", time.Now().Add(time.Second))
+		result <- err
+	}()
+	request := <-fp.commands
+	id, _ := request["id"].(string)
+	line := fmt.Sprintf(`{"type":"response","id":%q,"command":"get_state","success":true,"data":{"model":{"name":"wrong"},"commands":[]}}`+"\n", id)
+	if _, err := fp.stdoutW.Write([]byte(line)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("optional command accepted a response for a different command")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("optional command did not complete")
+	}
+	if state := inst.StateCopy(); state.Model == "wrong" || state.HasCommands || !inst.IsAlive() {
+		t.Fatalf("optional response changed state: %+v", state)
+	}
+}
+
 func TestMetadataResponsesMergeState(t *testing.T) {
 	fp, inst, sub := wireFixture(t)
 	wireResponse(t, fp, inst, "get_state", `{"model":{"name":"pi-4"},"thinkingLevel":"high"}`)
@@ -634,11 +660,11 @@ func TestMetadataResponsesMergeState(t *testing.T) {
 	if state.Cost != nil {
 		t.Fatalf("omitted cost should clear cached cost: %+v", state)
 	}
-	wireResponse(t, fp, inst, "get_commands", `{"commands":[{"source":"skill","name":"one","path":"/secret"},{"source":"extension","name":"nope"},{"source":"skill","name":"one"},{"source":"skill","name":"two"}]}`)
-	nextWireEvent(t, sub)
-	state = inst.StateCopy()
-	if len(state.Skills) != 2 || state.Skills[0] != "one" || state.Skills[1] != "two" {
-		t.Fatalf("skills metadata not filtered: %+v", state.Skills)
+	// A regular get_commands waiter owns no metadata: the read loop
+	// delivers the response verbatim and publishes nothing.
+	wireResponse(t, fp, inst, "get_commands", `{"commands":[{"source":"skill","name":"one"}]}`)
+	if state = inst.StateCopy(); len(state.Skills) != 0 || state.HasCommands {
+		t.Fatalf("regular get_commands merged metadata: %+v", state)
 	}
 }
 
@@ -671,10 +697,16 @@ func TestMetadataStatsUnknownContextAndResponses(t *testing.T) {
 
 func TestMetadataEmptySkillsAndSettledRefresh(t *testing.T) {
 	fp, inst, sub := wireFixture(t)
-	wireResponse(t, fp, inst, "get_commands", `{"commands":[]}`)
+	// Publish a successful empty catalog through the real publication
+	// function: absent stays distinct from an empty success.
+	gen := inst.ResetGeneration()
+	future := time.Now().Add(time.Hour)
+	if !inst.PublishCommands([]CommandInfo{}, []string{}, gen, future) {
+		t.Fatal("empty catalog publication refused")
+	}
 	nextWireEvent(t, sub)
-	if state := inst.StateCopy(); state.Skills == nil || len(state.Skills) != 0 {
-		t.Fatalf("empty successful skill list should be []: %#v", state.Skills)
+	if state := inst.StateCopy(); !state.HasCommands || state.Commands == nil || len(state.Commands) != 0 {
+		t.Fatalf("empty successful catalog should be present and []: %#v", state)
 	}
 	go func() { _, _ = fp.stdoutW.Write([]byte(`{"type":"agent_start"}` + "\n")) }()
 	nextWireEvent(t, sub)
@@ -1644,5 +1676,130 @@ func TestStateTransactionLifecycleNoOpsAndSettleOrder(t *testing.T) {
 	idleState, ok := idleEvent.Data.(State)
 	if !ok || idleState.Busy || idleState.SessionPath != path {
 		t.Fatalf("settled idle state is inconsistent: %+v", idleEvent.Data)
+	}
+}
+
+// The commands catalog decode applies the composer bounds, strips
+// display-unsafe fields, and keeps absent data distinct from a
+// successful empty list. The skill-name projection stays intact.
+func TestCommandsCatalogDecodeBounds(t *testing.T) {
+	raw := `{"commands":[` +
+		`{"source":"skill","name":"one","path":"/secret","description":"d"},` +
+		`{"source":"extension","name":"nope"},` +
+		`{"source":"model","name":"bad-source"},` +
+		`{"source":"skill","name":"one"},` +
+		`{"source":"skill","name":"two"},` +
+		`{"source":"prompt","name":"has space"},` +
+		`{"source":"prompt","name":"with/slash"},` +
+		`{"source":"prompt","name":""},` +
+		`{"source":"prompt","name":"long-desc","description":"` + strings.Repeat("x", maxCommandDescBytes+1) + `"},` +
+		`{"source":"prompt","name":"ok-desc","description":"` + strings.Repeat("y", maxCommandDescBytes) + `"}` +
+		`]}`
+	catalog, skills, ok := DecodeCommandsCatalog([]byte(raw))
+	if !ok {
+		t.Fatal("valid catalog decode failed")
+	}
+	// The deduplicated skill-name projection follows the old rule.
+	if len(skills) != 2 || skills[0] != "one" || skills[1] != "two" {
+		t.Fatalf("skills projection = %v", skills)
+	}
+	// Rows carry name, description, and source only; the /secret path
+	// and the unknown source are stripped, unsafe names are dropped,
+	// and an overlong description is omitted rather than fatal.
+	var names []string
+	for _, command := range catalog {
+		names = append(names, command.Name)
+		if command.Name == "long-desc" && command.Description != "" {
+			t.Fatalf("overlong description survived: %+v", command)
+		}
+	}
+	// long-desc stays: its name is valid, only its description was
+	// omitted.
+	want := []string{"one", "nope", "two", "long-desc", "ok-desc"}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Fatalf("catalog rows = %v, want %v", names, want)
+	}
+	// The catalog is bounded: a longer answer stops growing at the cap.
+	many := `{"commands":[`
+	for i := 0; i < maxCommandCatalogEntries+10; i++ {
+		if i > 0 {
+			many += ","
+		}
+		many += fmt.Sprintf(`{"source":"prompt","name":"cmd-%d"}`, i)
+	}
+	many += `]}`
+	catalog, _, _ = DecodeCommandsCatalog([]byte(many))
+	if len(catalog) != maxCommandCatalogEntries {
+		t.Fatalf("catalog = %d rows, want the cap %d", len(catalog), maxCommandCatalogEntries)
+	}
+
+	// Absent and malformed answers are not ok; a real empty list is a
+	// successful empty catalog.
+	if _, _, ok := DecodeCommandsCatalog([]byte(`{}`)); ok {
+		t.Fatal("absent commands decoded as ok")
+	}
+	if _, _, ok := DecodeCommandsCatalog([]byte(`{"commands":null}`)); ok {
+		t.Fatal("null commands decoded as ok")
+	}
+	if _, _, ok := DecodeCommandsCatalog([]byte(`not json`)); ok {
+		t.Fatal("malformed commands decoded as ok")
+	}
+	catalog, skills, ok = DecodeCommandsCatalog([]byte(`{"commands":[]}`))
+	if !ok || catalog == nil || len(catalog) != 0 || skills == nil {
+		t.Fatalf("empty success = %v %v %v", catalog, skills, ok)
+	}
+}
+
+// The reset fence lives at the real publication function: a captured
+// generation refuses a publication after an accepted reset, and a past
+// deadline refuses at commit even with a valid reply. No timer races.
+func TestCommandsCatalogPublishFence(t *testing.T) {
+	fp, inst, sub := wireFixture(t)
+	gen := inst.ResetGeneration()
+	catalog := []CommandInfo{{Name: "review", Source: "skill"}}
+	skills := []string{"review"}
+	future := time.Now().Add(time.Hour)
+	if !inst.PublishCommands(catalog, skills, gen, future) {
+		t.Fatal("publication with a live fence refused")
+	}
+	event := nextWireEvent(t, sub)
+	state := inst.StateCopy()
+	if event.Evt != EvtStateChanged || !state.HasCommands ||
+		len(state.Commands) != 1 || state.Commands[0].Name != "review" ||
+		len(state.Skills) != 1 || state.Skills[0] != "review" {
+		t.Fatalf("catalog publication = event %+v state %+v", event, state)
+	}
+	// An accepted reset clears the published catalog and moves the
+	// generation.
+	inst.commitReset()
+	nextWireEvent(t, sub)
+	if state = inst.StateCopy(); state.HasCommands || state.Commands != nil {
+		t.Fatalf("reset did not clear the catalog: %+v", state)
+	}
+	// The old reply cannot restore the cleared catalog.
+	if inst.PublishCommands(catalog, skills, gen, future) {
+		t.Fatal("stale generation published")
+	}
+	if state = inst.StateCopy(); state.HasCommands {
+		t.Fatalf("stale publication restored the catalog: %+v", state)
+	}
+	// A past deadline refuses at commit even with a valid fence.
+	gen = inst.ResetGeneration()
+	if inst.PublishCommands(catalog, skills, gen, time.Now().Add(-time.Second)) {
+		t.Fatal("expired deadline published")
+	}
+	if state = inst.StateCopy(); state.HasCommands {
+		t.Fatalf("expired publication landed: %+v", state)
+	}
+	// A detached read with an already-past deadline never touches the
+	// pipe: the deadline is checked before registration and before
+	// the write.
+	if _, err := inst.RequestOptional("get_commands", time.Now().Add(-time.Second)); err == nil {
+		t.Fatal("late deadline returned a result")
+	}
+	select {
+	case command := <-fp.commands:
+		t.Fatalf("expired read wrote to the pipe: %v", command)
+	default:
 	}
 }

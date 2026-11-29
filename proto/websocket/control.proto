@@ -155,6 +155,25 @@ message ControlState {
   // cost is the session's accumulated spend as Pi reports it. Absent until
   // the first get_session_stats response carries a value.
   optional double cost = 17;
+  // The optional typed autocomplete catalog. An absent message is
+  // unavailable or still pending; a present empty catalog is a
+  // successful empty list. Rows are bounded display fields only.
+  optional CommandsCatalog commands_catalog = 18;
+}
+
+// One bounded catalog: extension, prompt, and skill command rows for
+// the composer menu.
+message CommandsCatalog {
+  repeated CommandEntry commands = 1;
+}
+
+// One command row. name is the invocation form (including any "skill:"
+// prefix); source is the host vocabulary "extension" | "prompt" |
+// "skill".
+message CommandEntry {
+  string name = 1;
+  string description = 2;
+  string source = 3;
 }
 
 // Message is one transcript entry. message_end carries the authoritative

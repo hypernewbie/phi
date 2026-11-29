@@ -37,6 +37,7 @@ import {
     RunOutcome,
     SetModelAck,
     SkillsResponse,
+    CommandsResponse,
     StateSnapshot,
     ThinkingLevelsResponse,
     SetThinkingAck,
@@ -63,6 +64,7 @@ import { CAPABILITY_LIFECYCLE } from './protocol.js';
 import { CAPABILITY_MODELS } from './protocol.js';
 import { CAPABILITY_RELOAD } from './protocol.js';
 import { CAPABILITY_SKILLS } from './protocol.js';
+import { CAPABILITY_COMMANDS } from './protocol.js';
 import { CAPABILITY_SYNCBOARD } from './protocol.js';
 import { CAPABILITY_SYNCBOARD_PUSH } from './protocol.js';
 import {
@@ -78,6 +80,11 @@ import { MAX_MESSAGE_BYTES } from './protocol.js';
 import { MAX_MODELS_ENTRIES } from './protocol.js';
 import { MAX_SKILL_DESCRIPTION_BYTES } from './protocol.js';
 import { MAX_SKILL_ENTRIES } from './protocol.js';
+import {
+    MAX_COMMAND_DESCRIPTION_BYTES,
+    MAX_COMMAND_ENTRIES,
+    MAX_COMMAND_NAME_BYTES,
+} from './protocol.js';
 import { MAX_SKILL_NAME_BYTES } from './protocol.js';
 import { MAX_SYNCBOARD_PENDING } from './protocol.js';
 import { MAX_SYNCBOARD_RESPONSE_BYTES } from './protocol.js';
@@ -147,6 +154,12 @@ export interface PiSkillView {
     readonly description: string;
 }
 
+/** One host command row: invocation name plus short display text. */
+export interface PiCommandView {
+    readonly name: string;
+    readonly description?: string | undefined;
+}
+
 /**
  * One skill entry when it fits the wire bounds, else null. The bounds
  * are UTF-8 byte limits: Pi checks character counts and only warns, so
@@ -166,6 +179,40 @@ function representableSkill(
     )
         return null;
     return { name: skill.name, description: skill.description };
+}
+
+/**
+ * One command row when its name fits the composer bounds, else null.
+ * The name is the typed token, so it rejects whitespace, path
+ * separators, and control characters. An overlong or unsafe
+ * description only omits its description field. The bounds are UTF-8
+ * byte limits; they mirror internal/pibridge/commands.go.
+ */
+function representableCommand(
+    command: PiCommandView | undefined,
+): { name: string; description: string } | null {
+    if (!command || typeof command.name !== 'string') return null;
+    const name = command.name;
+    if (
+        name === '' ||
+        /\s/.test(name) ||
+        /[\\/]/.test(name) ||
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: control-character bound
+        /[\u0000-\u001f\u007f]/.test(name)
+    )
+        return null;
+    if (Buffer.byteLength(name, 'utf8') > MAX_COMMAND_NAME_BYTES) return null;
+    let description = '';
+    if (
+        typeof command.description === 'string' &&
+        command.description !== '' &&
+        Buffer.byteLength(command.description, 'utf8') <=
+            MAX_COMMAND_DESCRIPTION_BYTES &&
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: control-character bound
+        !/[\u0000-\u001f\u007f]/.test(command.description)
+    )
+        description = command.description;
+    return { name, description };
 }
 
 /** Structural Pi event-context view; satisfied by both pinned versions. */
@@ -276,6 +323,12 @@ export interface RuntimeOptions {
      * together.
      */
     readonly getSkills?: (() => readonly PiSkillView[]) | undefined;
+    /**
+     * Full host command catalog for the composer menu. Present only
+     * when the host exposes its command registry; the capability
+     * needs nothing else.
+     */
+    readonly getCommands?: (() => readonly PiCommandView[]) | undefined;
     /**
      * Host skill invocation. Present only when the host exposes it.
      * Fire-and-forget: a later host-side failure is not observable
@@ -569,6 +622,7 @@ export class Runtime {
     private compactAccepted = false;
     private reloadAccepted = false;
     private skillsAccepted = false;
+    private commandsAccepted = false;
     private syncboardAccepted = false;
     private syncboardSeq = 0n;
     private syncboardPending = new Map<string, SyncboardWaiter>();
@@ -1414,6 +1468,8 @@ export class Runtime {
         // Skills need both host calls: the list and the invocation.
         if (this.opts.getSkills && this.opts.invokeSkill)
             caps.push(CAPABILITY_SKILLS);
+        // The composer catalog is one read-only host call.
+        if (this.opts.getCommands) caps.push(CAPABILITY_COMMANDS);
         if (this.opts.syncboardEnabled) caps.push(CAPABILITY_SYNCBOARD);
         // Injection needs the host hook; without it the capability is not
         // advertised and Phi never sends a notification this runtime cannot
@@ -1487,6 +1543,7 @@ export class Runtime {
         this.compactAccepted = false;
         this.reloadAccepted = false;
         this.skillsAccepted = false;
+        this.commandsAccepted = false;
         this.setSyncboardAccepted(false);
         this.syncboardPushAccepted = false;
         this.attachmentsAccepted = false;
@@ -1522,6 +1579,8 @@ export class Runtime {
                     accepted.capabilities.includes(CAPABILITY_RELOAD);
                 this.skillsAccepted =
                     accepted.capabilities.includes(CAPABILITY_SKILLS);
+                this.commandsAccepted =
+                    accepted.capabilities.includes(CAPABILITY_COMMANDS);
                 this.setSyncboardAccepted(
                     this.opts.syncboardEnabled === true &&
                         accepted.capabilities.includes(CAPABILITY_SYNCBOARD),
@@ -1617,6 +1676,11 @@ export class Runtime {
             this.skillsAccepted
         ) {
             this.onSkillsRequest(msg.payload.value.requestId);
+        } else if (
+            msg.payload?.$case === 'commandsRequest' &&
+            this.commandsAccepted
+        ) {
+            this.onCommandsRequest(msg.payload.value.requestId);
         } else if (
             msg.payload?.$case === 'invokeSkillRequest' &&
             this.skillsAccepted
@@ -2501,6 +2565,96 @@ export class Runtime {
                 this.channel.sendNonfatal(this.skillsResponse(requestId, null));
             }
         }
+    }
+
+    /**
+     * Answer one commands request with the session's host command
+     * catalog: names and short descriptions only, never source info,
+     * paths, file bodies, or arguments. A host failure or a
+     * name-unrepresentable entry replies unavailable; excess entries
+     * truncate; an empty catalog is a successful empty list. Nothing
+     * here closes the stream, and a catalog failure never disconnects
+     * the peer.
+     */
+    private onCommandsRequest(requestId: string): void {
+        if (typeof requestId !== 'string' || requestId === '') return;
+        if (!this.channel) return;
+        const getCommands = this.opts.getCommands;
+        if (!getCommands) {
+            this.channel.sendNonfatal(this.commandsResponse(requestId, null));
+            return;
+        }
+        let raw: readonly PiCommandView[];
+        try {
+            raw = getCommands();
+        } catch {
+            this.channel.sendNonfatal(this.commandsResponse(requestId, null));
+            return;
+        }
+        if (!Array.isArray(raw)) {
+            this.channel.sendNonfatal(this.commandsResponse(requestId, null));
+            return;
+        }
+        const entries: { name: string; description: string }[] = [];
+        for (const command of raw) {
+            // Stop growing the list at the cap; the truncated flag
+            // says the catalog is partial. One name that cannot be
+            // represented makes the whole catalog unavailable: a
+            // partial catalog must never look complete.
+            if (entries.length >= MAX_COMMAND_ENTRIES) break;
+            const entry = representableCommand(command);
+            if (!entry) {
+                this.channel.sendNonfatal(
+                    this.commandsResponse(requestId, null),
+                );
+                return;
+            }
+            entries.push(entry);
+        }
+        let msg = this.commandsResponse(
+            requestId,
+            entries,
+            raw.length > entries.length,
+        );
+        if (PiToPhi.encode(msg).finish().length > MAX_MESSAGE_BYTES) {
+            msg = this.commandsResponse(requestId, null);
+        }
+        if (!this.channel.sendNonfatal(msg)) {
+            const sent = msg.payload;
+            if (sent?.$case === 'commandsResponse' && !sent.value.unavailable) {
+                this.channel.sendNonfatal(
+                    this.commandsResponse(requestId, null),
+                );
+            }
+        }
+    }
+
+    /** Build one CommandsResponse; null entries mean unavailable. */
+    private commandsResponse(
+        requestId: string,
+        entries: { name: string; description: string }[] | null,
+        truncated = false,
+    ): PiToPhi {
+        return {
+            paneId: this.opts.creds.pane,
+            processId: this.opts.creds.process,
+            runtimeGeneration: this.opts.generation,
+            payload: {
+                $case: 'commandsResponse',
+                value:
+                    entries === null
+                        ? CommandsResponse.create({
+                              requestId,
+                              unavailable: true,
+                          })
+                        : CommandsResponse.create({
+                              requestId,
+                              commands: entries,
+                              truncated,
+                              unavailable: false,
+                          }),
+            },
+        };
     }
 
     /**

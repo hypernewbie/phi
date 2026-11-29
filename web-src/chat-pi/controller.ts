@@ -20,6 +20,9 @@ function cloneStatus(status: PiRpcStatus): PiRpcStatus {
     return {
         ...status,
         skills: status.skills ? [...status.skills] : status.skills,
+        commands: status.commands
+            ? status.commands.map((entry) => ({ ...entry }))
+            : status.commands,
     };
 }
 

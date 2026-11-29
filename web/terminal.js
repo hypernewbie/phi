@@ -1,4 +1,5 @@
 /* Φ phi — Terminal & Tab Manager */
+import { SlashAutocomplete } from './slash-autocomplete.js';
 import { PTYWebSocket } from './ws.js';
 import { modelRequestJson } from './model-request.js';
 import { terminalSnapshot, resetTerminalState } from './terminal-state.js';
@@ -221,7 +222,7 @@ function piBridgeReadinessBool(raw) {
 // managed lease, connected peer, negotiated capability. Never
 // sticky, never cached across reconnects. Module-level so the
 // ordered-view key can use it without new prototype surface.
-function piBridgeCapable(tab, capability) {
+export function piBridgeCapable(tab, capability) {
     return (tab?.coder === 'pi' &&
         !tab.isDead &&
         !!tab.ws &&
@@ -749,6 +750,7 @@ export class TabManager {
     _historyLoaded;
     _historyPreCycleValue;
     _piRecall;
+    _slashMenu;
     selfHudOpen;
     selfHudCloseTimer;
     _closeSelfHudNow;
@@ -862,6 +864,7 @@ export class TabManager {
         this._historyLoaded = false; // first Alt+Up needs a fetch
         // One Pi snapshot per staged-box recall cycle; never persisted.
         this._piRecall = null;
+        this._slashMenu = null;
         this.selfHudEl = document.getElementById('self-hud-popover');
         this.selfHudOpen = false;
         this.selfHudCloseTimer = null;
@@ -938,8 +941,13 @@ export class TabManager {
                 }
             }
             const tab = this.tabs.get(paneId);
-            if (tab?.coder === 'pi-rpc')
+            if (tab?.coder === 'pi-rpc') {
                 this._flushPiRpcCompactQueue(tab);
+                // The chat catalog rides the same sequenced status:
+                // null is a clear, rows are a publish. Absence never
+                // retains old rows.
+                this._slashMenu?.applyChatCatalog(tab, status?.commands ?? null);
+            }
             this.renderPiRpcStatusBar();
             const activeTab = this.getActiveTab();
             if (activeTab?.paneId === paneId &&
@@ -2137,6 +2145,7 @@ export class TabManager {
             }
         });
         this.inputTextArea.addEventListener('blur', () => {
+            this._slashMenu?.onBlur();
             if (isCoarseViewport()) {
                 // Keyboard hiding: refresh the var only. No fit, no PTY
                 // send, no scroll touch — frozen rows both ways.
@@ -2145,14 +2154,14 @@ export class TabManager {
                 }, 150);
             }
         });
-        // Trigger spam scroll on transition from empty to typed content
-        this.inputTextArea.addEventListener('input', () => {
+        this.inputTextArea.addEventListener('input', (event) => {
             const currentVal = this.inputTextArea.value;
             // Typing is not a submit: it must leave a scrolled-up reader where
             // they are. Follow is re-applied by the submit paths only.
             this.lastInputValue = currentVal;
             this.saveActiveDraft();
             this.adjustInputHeight();
+            this._slashMenu?.onInput(event.isComposing);
             // Cursor-reset-on-type for prompt history lives in
             // _initPromptHistoryKeydown's own 'input' listener (kept
             // separate so it's independently unit-testable).
@@ -2160,6 +2169,11 @@ export class TabManager {
         // Staged input send on Enter
         this.inputTextArea.addEventListener('keydown', (e) => {
             if (this.handleInputToggleShortcut?.(e))
+                return;
+            // The menu check runs after the toggle shortcut and before
+            // recall, forwarding, and submit branches. Only unmodified
+            // menu keys are consumed; everything else keeps its path.
+            if (this._slashMenu?.handleKeydown(e))
                 return;
             // When input is empty, capture arrows, enter, escape and ctrl key
             // shortcuts to control PTY directly. The map lives in
@@ -2262,6 +2276,14 @@ export class TabManager {
         this._initAttachmentPasteHandler();
         this._initPromptHistoryKeydown();
         this._initBrandHud();
+        this._slashMenu = new SlashAutocomplete({
+            getActiveTab: () => this.getActiveTab(),
+            getTab: (paneId) => this.tabs.get(paneId) ?? null,
+            inputTextArea: this.inputTextArea,
+            inputBarContainer: this.inputBarContainer,
+            saveActiveDraft: () => this.saveActiveDraft(),
+        });
+        this._slashMenu.attach();
         // Global Ctrl+Shift+X -> send staged input. Fires regardless of
         // which element is focused (textarea, terminal, anywhere). The
         // row has no chip for it, so the shortcut is keyboard-only.
@@ -2420,6 +2442,7 @@ export class TabManager {
             if (!activeTab || activeTab.coder === 'pi-rpc')
                 return;
             activeTab.directMode = !activeTab.directMode;
+            this._slashMenu?.onDirectModeChange();
             this.updateDirectModeUI(activeTab);
             if (activeTab.directMode) {
                 this.focusActiveTerminal();
@@ -5398,6 +5421,7 @@ export class TabManager {
                 // resumed tab, null for a fresh tab (Clear also sets null).
                 tabInfo.sessionPath = piRpcSessionPath || null;
             }
+            this._slashMenu?.armCatalog(tabInfo);
             this.tabs.set(paneId, tabInfo);
             this._placeNewTabByWorkspace(paneId);
             this.switchTab(paneId);
@@ -5813,6 +5837,7 @@ export class TabManager {
             tabInfo.directMode = false;
             tabInfo._inputRestriction = this._pasteRecoveryStatusText(tabInfo);
         }
+        this._slashMenu?.armCatalog(tabInfo);
         this.tabs.set(paneId, tabInfo);
         this._placeNewTabByWorkspace(paneId);
         // Seed the spawn/resume/restore HTTP bridge baseline before
@@ -6137,6 +6162,7 @@ export class TabManager {
     _handleTerminalDisconnect(tabInfo, message = 'Connection lost') {
         if (this.tabs.get(tabInfo.paneId) !== tabInfo || tabInfo.finalizing)
             return;
+        this._slashMenu?.onSocketLost(tabInfo);
         for (const timer of [
             'reconnectWatchdogTimer',
             'reconnectStableTimer',
@@ -6506,6 +6532,7 @@ export class TabManager {
             skills: Array.isArray(state?.skills)
                 ? state.skills.filter((item) => typeof item === 'string' && item !== '')
                 : [],
+            commands: Array.isArray(state?.commands) ? state.commands : null,
         };
     }
     // Pi PTY tabs share the Pi RPC model picker: their current model is
@@ -8773,6 +8800,7 @@ export class TabManager {
     }
     switchTab(paneId, { userInitiated = false } = {}) {
         this._closePiRpcDropups();
+        this._slashMenu?.onPaneSwitch();
         if (this.tabs?.has?.(paneId))
             this.app?.removeReadyPane?.(paneId);
         if (this.activePaneId === paneId) {
@@ -9445,6 +9473,7 @@ export class TabManager {
         const tab = this.tabs.get(paneId);
         if (!tab)
             return;
+        this._slashMenu?.onSocketLost(tab);
         if (!preserveStorage)
             this.app?.removeReadyPane?.(paneId);
         tab.finalizing = true;
@@ -12055,6 +12084,7 @@ export class TabManager {
         const activeTab = this.getActiveTab();
         if (!activeTab)
             return;
+        this._slashMenu?.onSend();
         const val = this.inputTextArea.value;
         const attachments = this.stagedAttachments;
         // Empty guard now also allows attachments-only sends. Without
@@ -13756,6 +13786,8 @@ export class TabManager {
         tabInfo.termContainer.appendChild(overlay);
     }
     _setCurrentTabSocket(tabInfo, socket) {
+        if (tabInfo.ws !== socket)
+            this._slashMenu?.onSocketLost(tabInfo);
         tabInfo._piTitleRevision = -1;
         tabInfo.ws = socket;
         // A new browser socket restarts bridge ordering: never carry
@@ -14142,6 +14174,11 @@ export class TabManager {
             return;
         const prevKeys = this._piBridgeKeys(tabInfo);
         const accepted = this._acceptOrderedBridgeView(tabInfo, control, socket);
+        // The slash menu rides accepted views: it dispatches its one
+        // startup lookup here and fences a pending one against
+        // identity moves and capability loss. Rejected frames move
+        // nothing.
+        this._slashMenu?.onBridgeView(tabInfo, accepted);
         // A retained view that no longer supports the pending native
         // Compact waiter — runtime generation moved, peer lost, or
         // capability revoked — orphans it silently; the late HTTP
@@ -14614,6 +14651,11 @@ export class TabManager {
             tabInfo.termContainer.id = `term-${data.pane_id}`;
             // Update TabManager map tracking
             this.tabs.delete(oldPaneId);
+            // A restart provisions a fresh lease and pane id: abort
+            // any pending catalog read from the old socket, then
+            // arm a fresh startup window for the new one.
+            this._slashMenu?.onSocketLost(tabInfo);
+            this._slashMenu?.armCatalog(tabInfo);
             this.tabs.set(data.pane_id, tabInfo);
             if (this.activePaneId === oldPaneId) {
                 this.activePaneId = data.pane_id;

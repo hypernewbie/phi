@@ -7,6 +7,25 @@ import (
 	"testing"
 )
 
+func TestCommandsCatalogRouteUsesAccessAuthGate(t *testing.T) {
+	withTempConfig(t)
+	auth := useTestAccessAuth(t)
+	if err := setTestAccessRecord(auth, testAccessHash()); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/pi-bridge/commands"
+	protected := testServer.Handler()
+	req := httptest.NewRequest(http.MethodGet, path+"?pane=unknown", nil)
+	if _, pattern := testServer.mux.Handler(req); pattern != path {
+		t.Fatalf("commands matched %q, want %q", pattern, path)
+	}
+	rec := httptest.NewRecorder()
+	protected.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status %d, want 401", rec.Code)
+	}
+}
+
 func TestTranscriptSearchRouteUsesAccessAuthGate(t *testing.T) {
 	withTempConfig(t)
 	auth := useTestAccessAuth(t)

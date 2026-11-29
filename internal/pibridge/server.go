@@ -40,6 +40,7 @@ type Server struct {
 	setThinkingSeq   atomic.Uint64
 	skillsSeq        atomic.Uint64
 	invokeSkillSeq   atomic.Uint64
+	commandsSeq      atomic.Uint64
 	syncboardHandler SyncboardHandler
 	// syncboardPush enables outbound addressed-message delivery. Only the
 	// negotiated capability unlocks it; the flag alone sends nothing.
@@ -881,6 +882,9 @@ func (s *Server) dispatchMessage(ctx context.Context, l *lease, p *peer, msg *pi
 		return nil
 	case msg.GetSkillsResponse() != nil:
 		s.deliverSkills(l, p, msg.GetSkillsResponse())
+		return nil
+	case msg.GetCommandsResponse() != nil:
+		s.deliverCommands(l, p, msg.GetCommandsResponse())
 		return nil
 	case msg.GetInvokeSkillAck() != nil:
 		s.deliverInvokeSkill(l, p, msg.GetInvokeSkillAck())

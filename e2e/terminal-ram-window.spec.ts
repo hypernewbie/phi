@@ -42,14 +42,14 @@ type Tracked = {
         element?: { closest: (s: string) => { id: string } | null };
         getLine?: unknown;
     }>;
-    replayPending: number;
+    replayPaints: number;
 };
 
 async function installTermTracker(page: Page): Promise<void> {
     await page.addInitScript(() => {
         const w = window as unknown as Tracked & Record<string, unknown>;
         w.replayTerms = [];
-        w.replayPending = 0;
+        w.replayPaints = 0;
         let Base: unknown;
         Object.defineProperty(window, 'Terminal', {
             configurable: true,
@@ -72,7 +72,7 @@ const paneBody = (page: Page, pane: string) =>
         const term = w.replayTerms.find(
             (t) => t.element?.closest('.term-container')?.id === `term-${id}`,
         );
-        if (!term || w.replayPending !== 0) return '';
+        if (!term) return '';
         const buf = term.buffer.active as unknown as {
             length: number;
             getLine?: (i: number) => { translateToString(t: boolean): string };
@@ -82,6 +82,36 @@ const paneBody = (page: Page, pane: string) =>
             lines.push(buf.getLine?.(i)?.translateToString(true) ?? '');
         return lines.join('\n');
     }, pane);
+
+async function trackReload(page: Page, pane: string) {
+    await page.evaluate(async (id) => {
+        const path = '/terminal.js';
+        const { TabManager } = await import(path);
+        const redraw = TabManager.prototype._debugRedraw;
+        const w = window as unknown as Tracked;
+        TabManager.prototype._debugRedraw = function (
+            tab: { paneId: string },
+            outcome: 'painted' | 'suppressed',
+            key: string,
+        ) {
+            redraw.call(this, tab, outcome, key);
+            if (tab.paneId === id && outcome === 'painted') w.replayPaints++;
+        };
+    }, pane);
+    const reload = page.getByRole('button', {
+        name: 'Reload current terminal',
+    });
+    const paints = () =>
+        page.evaluate(() => (window as unknown as Tracked).replayPaints);
+    return async () => {
+        const before = await paints();
+        await reload.click();
+        // The old screen stays visible until replay replaces it. Wait for a
+        // new paint before reading the marker, not for the marker itself.
+        await expect.poll(paints, { timeout: 60_000 }).toBeGreaterThan(before);
+        return paneBody(page, pane);
+    };
+}
 
 const countIn = (text: string, needle: string) => text.split(needle).length - 1;
 
@@ -119,35 +149,21 @@ test('retained window repaints once and keeps input live', async ({ page }) => {
         .poll(() => paneBody(page, pane), { timeout: 120_000 })
         .toContain('TAIL-MARKER-ZZZ');
 
-    const reload = page.getByRole('button', {
-        name: 'Reload current terminal',
-    });
-    await reload.click();
-    await expect
-        .poll(() => paneBody(page, pane), { timeout: 60_000 })
-        .toContain('TAIL-MARKER-ZZZ');
-    expect(await atBottom(page, pane)).toBe(true);
-    // The client keeps its own history; the server window bounds the replay.
-    // The tail must appear exactly once, not once per repaint.
-    // The marker exists only in output: the echoed command is assembled by
-    // the shell, so a second occurrence means the window was appended twice.
-    const afterFirst = await paneBody(page, pane);
+    const reload = await trackReload(page, pane);
+    const afterFirst = await reload();
+    // The marker appears only in shell output. A duplicate means replay
+    // appended the retained window instead of replacing it.
     expect(countIn(afterFirst, 'TAIL-MARKER-ZZZ')).toBe(1);
+    expect(await atBottom(page, pane)).toBe(true);
 
-    // A second reload must not repaint the same window twice.
-    await reload.click();
-    await expect
-        .poll(() => paneBody(page, pane), { timeout: 60_000 })
-        .toContain('TAIL-MARKER-ZZZ');
-    await page.waitForTimeout(1500);
-    const afterSecond = await paneBody(page, pane);
+    const afterSecond = await reload();
     expect(countIn(afterSecond, 'TAIL-MARKER-ZZZ')).toBe(1);
     expect(afterSecond.length).toBeLessThanOrEqual(afterFirst.length + 64);
     expect(await atBottom(page, pane)).toBe(true);
 
     // Input still reaches the same child after the redraws.
     await screen.click();
-    await page.keyboard.type('echo INPUT-OK-MARK');
+    await page.keyboard.type('echo "INPUT-OK-$(printf MARK)"');
     await page.keyboard.press('Enter');
     await expect
         .poll(() => paneBody(page, pane), { timeout: 30_000 })
@@ -207,20 +223,8 @@ test.describe('mobile', () => {
             .poll(() => paneBody(page, pane), { timeout: 120_000 })
             .toContain('TAIL-MARKER-ZZZ');
 
-        const reload = page.getByRole('button', {
-            name: 'Reload current terminal',
-        });
-        await reload.click();
-        // paneBody reports '' while a replay is pending, so a single sample
-        // after the reload races the next replay. Poll the counted value: a
-        // real duplicate replay renders 2 and never settles at 1.
-        await expect
-            .poll(
-                async () =>
-                    countIn(await paneBody(page, pane), 'TAIL-MARKER-ZZZ'),
-                { timeout: 60_000 },
-            )
-            .toBe(1);
+        const reload = await trackReload(page, pane);
+        expect(countIn(await reload(), 'TAIL-MARKER-ZZZ')).toBe(1);
         expect(await atBottom(page, pane)).toBe(true);
 
         // The touch layout must not grow a horizontal scrollbar.

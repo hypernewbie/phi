@@ -110,7 +110,13 @@ const handlers = {
             tokens: { input: 11, output: 22, cacheRead: 0, cacheWrite: 0 },
             contextUsage: { tokens: 3, contextWindow: 200000 },
         }),
-    get_commands: (id) => respond(id, 'get_commands', { commands: [] }),
+    get_commands: (id) => {
+        // PI_FIXTURE_WITHHOLD_COMMANDS proves ordinary chat works
+        // without a catalog: the spawn must not wait for or fail on
+        // this answer, and the optional read times out silently.
+        if (process.env.PI_FIXTURE_WITHHOLD_COMMANDS) return;
+        respond(id, 'get_commands', { commands: [] });
+    },
     get_available_models: (id) =>
         respond(id, 'get_available_models', {
             models: [

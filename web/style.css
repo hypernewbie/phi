@@ -3716,6 +3716,81 @@ body.has-terminal-bg
     overscroll-behavior: contain;
 }
 
+/* The composer's backdrop filter creates a stacking context. Raise the
+   open menu's parent above .term-container, not just the menu itself. */
+.input-bar-container:has(> .slash-ac:not(.hidden)) {
+    z-index: 3;
+}
+
+/* Slash-command autocomplete: an out-of-flow overlay above the staged
+   input. Absolute positioning keeps it out of the composer's flex row,
+   so opening, filtering, and dismissing it never resize the composer,
+   the terminal, or the xterm grid. Theme tokens only. */
+.slash-ac {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 12px;
+    right: 12px;
+    z-index: 1000;
+    display: flex;
+    flex-direction: column;
+    max-height: min(300px, 40vh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background-color: var(--bg-panel);
+    border: 1px solid var(--bg-border);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+    animation: slideUp 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.slash-ac.hidden {
+    display: none;
+}
+
+.slash-ac-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 0.3572rem 0.8571rem;
+    cursor: pointer;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.02);
+}
+
+.slash-ac-row:hover {
+    background-color: var(--accent-trace);
+}
+
+.slash-ac-row.active {
+    background-color: var(--accent-trace);
+}
+
+.slash-ac-name {
+    flex-shrink: 0;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 0.7857rem;
+    white-space: nowrap;
+}
+
+.slash-ac-row.active .slash-ac-name {
+    color: var(--accent-bright);
+}
+
+.slash-ac-desc {
+    flex: 1;
+    color: var(--text-muted);
+    font-size: 0.7143rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.slash-ac-row:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
 .model-presets-dropup {
     position: absolute;
     /* Fallback only: _toggleDropup sets the live presets-bar height. */

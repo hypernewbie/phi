@@ -1824,14 +1824,18 @@ describe('Pi RPC TabManager real Escape listener (textarea + document)', () => {
     // the real listener code under test. Heavy init helpers are stubbed
     // so the run only exercises the Escape-relevant branches.
     function installRealEscapeListeners() {
+        const inputBar = document.createElement('div');
+        inputBar.id = 'input-bar-container';
         const textarea = document.createElement('textarea');
         textarea.id = 'input-textarea';
         const sendBtn = document.createElement('button');
         sendBtn.id = 'send-input-btn';
-        document.body.append(textarea, sendBtn);
+        inputBar.append(textarea, sendBtn);
+        document.body.append(inputBar);
 
         const tab = { paneId: 'pi-rpc:escape-real', coder: 'pi-rpc' };
         const tm = Object.create(TabManager.prototype);
+        tm.inputBarContainer = inputBar;
         tm.inputTextArea = textarea;
         tm.sendInputBtn = sendBtn;
         tm.cancelInputBtn = document.createElement('button');
@@ -1882,6 +1886,7 @@ describe('Pi RPC TabManager real Escape listener (textarea + document)', () => {
             textarea,
             cancelInputBtn: tm.cancelInputBtn,
             cleanup: () => {
+                tm._slashMenu.destroy();
                 for (const listener of capturedKeydown) {
                     realRemove('keydown', listener);
                 }
@@ -2155,14 +2160,18 @@ describe('Pi RPC chat input plain-arrow keydown (real listener)', () => {
     // Mirrors installRealEscapeListeners: setupEventListeners is the
     // production wiring for the textarea keydown listener under test.
     function installRealChatKeydown() {
+        const inputBar = document.createElement('div');
+        inputBar.id = 'input-bar-container';
         const textarea = document.createElement('textarea');
         textarea.id = 'input-textarea';
         const sendBtn = document.createElement('button');
         sendBtn.id = 'send-input-btn';
-        document.body.append(textarea, sendBtn);
+        inputBar.append(textarea, sendBtn);
+        document.body.append(inputBar);
 
         const tab = { paneId: 'pi-rpc:arrows', coder: 'pi-rpc' };
         const tm = Object.create(TabManager.prototype);
+        tm.inputBarContainer = inputBar;
         tm.inputTextArea = textarea;
         tm.sendInputBtn = sendBtn;
         tm.cancelInputBtn = document.createElement('button');
@@ -2201,6 +2210,7 @@ describe('Pi RPC chat input plain-arrow keydown (real listener)', () => {
             tab,
             textarea,
             cleanup: () => {
+                tm._slashMenu.destroy();
                 for (const listener of capturedKeydown) {
                     realRemove('keydown', listener);
                 }

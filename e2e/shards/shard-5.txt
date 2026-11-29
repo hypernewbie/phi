@@ -30,6 +30,7 @@ pi-native-history.spec.ts › native Pi regular: populated resume, wheel, reload
 pi-rpc-state.spec.ts › M1 real offline Pi rename keeps metadata and the later hydrate coherent
 pi-rpc-state.spec.ts › M2 real offline Pi reset invalidates the old boundary exactly once
 pi-rpc-state.spec.ts › M3 real offline Pi UI reset clears the transcript, keeps narrow and keyboard behavior
+pi-rpc-state.spec.ts › M3 stages an RPC skill without sending
 pi-rpc-state.spec.ts › composer compatibility
 pi-rpc-transcript-search.spec.ts › Pi RPC active-session search reveals local transcript rows while offline on desktop and touch
 pi-scroll.spec.ts › Pi scroll-up reaches older rows in staged mode: new pane

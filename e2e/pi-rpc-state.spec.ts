@@ -29,6 +29,10 @@ import type {
 } from '../web-src/proto/control.js';
 import { configToToml, startPhi, type PhiServer } from './_server.js';
 import { isCancelledBackgroundRead } from './_session-requests.js';
+import {
+    startSkillProvider,
+    type SkillProvider,
+} from './_pi-skill-provider.js';
 
 // The served codec carries no types; bind its runtime decoders to the
 // generated declarations so spec-side decoding is fully checked.
@@ -526,6 +530,110 @@ async function startFixture(sessionID: string): Promise<Fixture> {
         sessionPath,
         cliMarker,
         piPidFile: join(phi.dir, 'home', 'pi-child.pid'),
+    };
+}
+
+const RPC_SKILL_MARKER = 'PHI_RPC_SKILL_MARKER_7c31';
+const RPC_SKILL_NAME = 'demo-skill';
+const RPC_SKILL_DESCRIPTION = 'Demo skill for the phi RPC chat spec.';
+
+async function startSkillRpcFixture(sessionID: string): Promise<{
+    fixture: Fixture;
+    provider: SkillProvider;
+}> {
+    const initialTitle = `${sessionID} synthetic session`;
+    const provider = await startSkillProvider();
+    const piBin = realpathSync(
+        join(process.cwd(), 'node_modules', '.bin', 'pi'),
+    );
+    const cliMarker = piCliMarker(piBin);
+    const fixtureEnv: Record<string, string> = {
+        PI_OFFLINE: '1',
+        PI_SKIP_VERSION_CHECK: '1',
+        PATH: process.env.PATH ?? '',
+    };
+    let sessionPath = '';
+    const phi = await startPhi({
+        env: fixtureEnv,
+        setup(dir) {
+            const home = join(dir, 'home');
+            const fixtureCwd = realpathSync(dir);
+            const piBinDir = join(dir, 'bin');
+            mkdirSync(piBinDir, { recursive: true });
+            fixtureEnv.PATH = `${piBinDir}:${process.env.PATH ?? ''}`;
+            writeFileSync(
+                join(piBinDir, 'pi'),
+                `#!/bin/sh\nprintf '%s\\n' "$$" > "$HOME/pi-child.pid"\nexec ${shellQuote(piBin)} --offline --no-extensions --no-prompt-templates --no-context-files --no-approve --skill ${shellQuote(join(dir, 'skills'))} --model phi-fixture/fixture-model "$@"\n`,
+                { mode: 0o755 },
+            );
+            const agent = join(home, '.pi', 'agent');
+            mkdirSync(agent, { recursive: true });
+            writeFileSync(
+                join(agent, 'settings.json'),
+                JSON.stringify({
+                    defaultProjectTrust: 'never',
+                    quietStartup: true,
+                    enableInstallTelemetry: false,
+                    cacheWarming: 'off',
+                }),
+            );
+            // The loopback provider: no credential, no network, and the
+            // skill expansion is proven by the request Pi sends.
+            writeFileSync(
+                join(agent, 'models.json'),
+                JSON.stringify({
+                    providers: {
+                        'phi-fixture': {
+                            baseUrl: `http://127.0.0.1:${provider.port}`,
+                            api: 'anthropic-messages',
+                            apiKey: 'fixture-key',
+                            models: [{ id: 'fixture-model' }],
+                        },
+                    },
+                }),
+            );
+            const skillDir = join(dir, 'skills', RPC_SKILL_NAME);
+            mkdirSync(skillDir, { recursive: true });
+            writeFileSync(
+                join(skillDir, 'SKILL.md'),
+                [
+                    '---',
+                    `name: ${RPC_SKILL_NAME}`,
+                    `description: ${RPC_SKILL_DESCRIPTION}`,
+                    '---',
+                    '',
+                    '# Demo skill',
+                    '',
+                    `Follow the demo instructions. ${RPC_SKILL_MARKER}`,
+                    '',
+                ].join('\n'),
+            );
+            mkdirSync(join(home, '.phi'), { recursive: true });
+            writeFileSync(
+                join(home, '.phi', 'config.toml'),
+                configToToml({
+                    workspaces: [fixtureCwd],
+                    active_cwd: fixtureCwd,
+                }),
+            );
+            sessionPath = writeSession(
+                home,
+                fixtureCwd,
+                sessionID,
+                initialTitle,
+            );
+        },
+    });
+    return {
+        fixture: {
+            phi,
+            sessionID,
+            initialTitle,
+            sessionPath,
+            cliMarker,
+            piPidFile: join(phi.dir, 'home', 'pi-child.pid'),
+        },
+        provider,
     };
 }
 
@@ -1302,5 +1410,124 @@ test('composer compatibility', async ({ page }) => {
         expect(box?.height ?? 0).toBeLessThan(140);
     } finally {
         await fixture.phi.stop();
+    }
+});
+
+// The RPC chat reuses the shared composer menu with the chat catalog
+// only: no PTY built-ins, no startup lookup of its own, and no send
+// until the user's own distinct Enter.
+test('M3 stages an RPC skill without sending', async ({ page }, testInfo) => {
+    test.setTimeout(240_000);
+    const { fixture, provider } = await startSkillRpcFixture('m3-rpc-skill');
+
+    try {
+        // Count prompt and queue operations on the control socket:
+        // staging must produce zero of either.
+        let promptCalls = 0;
+        let queueCalls = 0;
+        await page.routeWebSocket('**/ws/control', (pageSocket) => {
+            const serverSocket = pageSocket.connectToServer();
+            pageSocket.onMessage((message) => {
+                if (Buffer.isBuffer(message)) {
+                    try {
+                        const frame = ClientCodec.decode(
+                            new Uint8Array(message),
+                        ) as {
+                            payload?: {
+                                $case?: string;
+                                value?: {
+                                    id?: string;
+                                    call?: { $case?: string };
+                                };
+                            };
+                        };
+                        const call = frame.payload?.value;
+                        if (frame.payload?.$case === 'call') {
+                            const kind = call?.call?.$case ?? '';
+                            if (kind === 'prompt') promptCalls += 1;
+                            if (kind.startsWith('queue')) queueCalls += 1;
+                        }
+                    } catch {
+                        /* non-control frames are not counted */
+                    }
+                }
+                serverSocket.send(message);
+            });
+            serverSocket.onMessage((message) => pageSocket.send(message));
+        });
+
+        const pageErrors: string[] = [];
+        page.on('pageerror', (error) => pageErrors.push(error.message));
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(fixture.phi.url);
+        await openPiSession(page, fixture);
+
+        // The catalog rides the sequenced state: the skills picker
+        // becomes available once State.Skills is derived from the
+        // optional get_commands answer. Any of spawn snapshot,
+        // stateChanged, or hydrate can deliver it; this wait accepts
+        // the winner.
+        const trigger = page.locator(
+            '#presets-container button.pi-rpc-skills-trigger',
+        );
+        await expect(trigger).toBeVisible({ timeout: 60_000 });
+
+        const textarea = page.locator('#input-textarea');
+        await expect(textarea).toBeVisible();
+        await textarea.click();
+        const menu = page.locator('#slash-ac');
+
+        // RPC chat has no built-in text commands: a bare slash lists
+        // the live catalog only, and no PTY built-in row may appear.
+        await textarea.pressSequentially('/');
+        await expect(menu).toBeVisible();
+        await expect(menu).not.toContainText('/settings');
+        await expect(menu).toContainText('/skill:demo-skill');
+        await textarea.pressSequentially('skill:de');
+        const suggestion = menu.getByRole('option', {
+            name: /\/skill:demo-skill\b/,
+        });
+        await expect(suggestion).toBeVisible();
+        await page.screenshot({
+            path: testInfo.outputPath('pi-rpc-open.png'),
+        });
+
+        // A click only stages the name; the composer stays focused.
+        await suggestion.click();
+        await expect(textarea).toHaveValue('/skill:demo-skill');
+        await expect(textarea).toBeFocused();
+        expect(promptCalls).toBe(0);
+        expect(queueCalls).toBe(0);
+        expect(menu).toBeHidden();
+
+        // A distinct Enter takes the ordinary submit path: exactly one
+        // prompt op, and the expanded skill body reaches the loopback
+        // provider.
+        await page.keyboard.press('Enter');
+        const [sent] = await provider.waitForRequests(1);
+        if (sent === undefined) throw new Error('Expected a provider request');
+        const parsed = JSON.parse(sent) as {
+            messages?: Array<{ content?: Array<{ text?: string }> }>;
+        };
+        const sentText = (parsed.messages ?? [])
+            .map((message) =>
+                (message.content ?? [])
+                    .map((part) => part.text ?? '')
+                    .join('\n'),
+            )
+            .join('\n');
+        expect(sentText).toContain(`<skill name="${RPC_SKILL_NAME}"`);
+        expect(sentText).toContain(RPC_SKILL_MARKER);
+        expect(promptCalls).toBe(1);
+        expect(queueCalls).toBe(0);
+        expect(pageErrors).toEqual([]);
+
+        testInfo.attach('rpc-counters', {
+            body: JSON.stringify({ promptCalls, queueCalls }, null, 2),
+            contentType: 'application/json',
+        });
+    } finally {
+        await fixture.phi.stop();
+        await provider.close();
     }
 });
