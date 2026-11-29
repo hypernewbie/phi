@@ -412,6 +412,13 @@ func (b *Bridge) RetireSyncboardTopicBindings(reason string) {
 	}
 }
 
+// RetireSyncboardTopicBindingsInEpoch fences bindings under the captured epoch.
+func (b *Bridge) RetireSyncboardTopicBindingsInEpoch(epoch, reason string) {
+	if b != nil && b.server != nil {
+		b.server.RetireSyncboardTopicBindingsInEpoch(epoch, reason)
+	}
+}
+
 // SetSyncboardTopicRetireHandler installs the native generation fence callback.
 func (b *Bridge) SetSyncboardTopicRetireHandler(fn func(pibridge.SyncboardTopicRetirement)) {
 	if b != nil && b.server != nil {

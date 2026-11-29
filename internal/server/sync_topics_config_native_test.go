@@ -98,13 +98,18 @@ func (n syncTopicNativeFixture) subscribe(t *testing.T, id string) *pibridgepb.S
 
 func (n syncTopicNativeFixture) assertFenced(t *testing.T, app *Server, binding *pibridgepb.SyncboardResponse) {
 	t.Helper()
+	n.assertFencedFor(t, app, binding, "peer-config-changed")
+}
+
+func (n syncTopicNativeFixture) assertFencedFor(t *testing.T, app *Server, binding *pibridgepb.SyncboardResponse, reason string) {
+	t.Helper()
 	for {
 		frame, err := n.stream.Recv()
 		if err != nil {
 			t.Fatal("native retirement marker was not received")
 		}
 		if marker := frame.GetSyncboardTopicRetired(); marker != nil {
-			if marker.GetReason() != "peer-config-changed" || marker.GetRetiredEpoch() != binding.GetCoordinatorEpoch() || marker.GetThroughBindingSeq() < binding.GetTopicBindingSeq() {
+			if marker.GetReason() != reason || marker.GetRetiredEpoch() != binding.GetCoordinatorEpoch() || marker.GetThroughBindingSeq() < binding.GetTopicBindingSeq() {
 				t.Fatal("native marker did not fence the captured binding")
 			}
 			break

@@ -136,11 +136,22 @@ func (s *Server) fenceSyncboardTopicEpoch(epoch, reason string, permanent bool) 
 // The reason is retained in the retirement marker. Callers use it when peer
 // authority or the native generation is revoked.
 func (s *Server) RetireSyncboardTopicBindings(reason string) {
-	s.topicEpochMu.Lock()
-	epoch := s.syncboardTopicEpoch
-	var retirements []SyncboardTopicRetirement
+	s.retireSyncboardTopicBindings("", reason)
+}
+
+// RetireSyncboardTopicBindingsInEpoch fences only the captured authority.
+func (s *Server) RetireSyncboardTopicBindingsInEpoch(epoch, reason string) {
 	if epoch != "" {
-		retirements = s.fenceSyncboardTopicEpoch(epoch, reason, true)
+		s.retireSyncboardTopicBindings(epoch, reason)
+	}
+}
+
+func (s *Server) retireSyncboardTopicBindings(epoch, reason string) {
+	s.topicEpochMu.Lock()
+	current := s.syncboardTopicEpoch
+	var retirements []SyncboardTopicRetirement
+	if current != "" && (epoch == "" || epoch == current) {
+		retirements = s.fenceSyncboardTopicEpoch(current, reason, true)
 	}
 	s.topicEpochMu.Unlock()
 	for _, retirement := range retirements {

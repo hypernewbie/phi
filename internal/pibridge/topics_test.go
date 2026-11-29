@@ -147,6 +147,10 @@ func TestSyncTopicRetireBindingsFiresForPeerRevocationAndFencesGeneration(t *tes
 	if n := recvNotification(t, stream); n.GetTopic() != "alerts" {
 		t.Fatalf("pending notification = %v", n)
 	}
+	s.RetireSyncboardTopicBindingsInEpoch("former-epoch", "peer-control-exhausted")
+	if len(retirements) != 0 || leaseFor(t, s, "pane-revoke").pendingTopicCount() != 1 {
+		t.Fatal("stale terminal retirement fenced the current epoch")
+	}
 	s.RetireSyncboardTopicBindings("peer-revoked")
 	if len(retirements) != 1 || retirements[0].Reason != "peer-revoked" ||
 		retirements[0].Through != binding || retirements[0].Epoch != "epoch-1" {

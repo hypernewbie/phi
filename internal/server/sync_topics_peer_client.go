@@ -258,7 +258,6 @@ func (c *syncTopicPeerClient) connect(secret string) error {
 	}
 	bound := *boundFrame
 	c.mu.Lock()
-	wasTerminal := c.terminal
 	writer := newSyncTopicPeerWriter(ws)
 	c.ws = ws
 	c.writer = writer
@@ -267,37 +266,37 @@ func (c *syncTopicPeerClient) connect(secret string) error {
 	c.active = true
 	c.ready = false
 	c.readySent = false
-	c.terminal = bound.State == "terminal" || wasTerminal
-	if c.terminal {
-		c.control = math.MaxUint64
-		c.pending = nil
-		c.dirtyRetire = make(map[string]syncTopicPeerRetire)
-		_ = c.writeLocked(syncTopicPeerFrame{
-			Type: "control", Epoch: c.epoch, Fence: c.fence, Stream: c.stream,
-			Control: canonicalCounter(math.MaxUint64), Action: "retire_cohort",
-		})
-	}
-	if bound.Retired {
+	terminalEpoch := ""
+	if c.terminal || bound.State == "terminal" {
+		c.exhaustControlLocked()
+		// Replay the terminal control on this stream, even if it was confirmed
+		// on the previous one.
+		c.cancelPendingLocked()
+		terminalEpoch = c.epoch
+	} else if bound.Retired {
 		c.retired = true
 		c.intents = make(map[string]syncTopicPeerIntent)
 		c.batches = make(map[string]syncTopicWireOwn)
 	}
-	pending := c.pending
-	if c.retired {
-		c.mu.Unlock()
-		if c.app.bridge != nil {
-			c.app.bridge.RetireSyncboardTopicBindings("peer-retired")
+	if terminalEpoch == "" {
+		pending := c.pending
+		if c.retired {
+			c.mu.Unlock()
+			if c.app.bridge != nil {
+				c.app.bridge.RetireSyncboardTopicBindingsInEpoch(bound.Epoch, "peer-retired")
+			}
+			c.mu.Lock()
 		}
-		c.mu.Lock()
-	}
-	if c.terminal {
-		// The terminal reservation was sent above. No ready is permitted.
-	} else if pending != nil {
-		_ = c.startPendingLocked(pending)
-	} else {
-		c.pumpControlLocked()
+		if c.active && !c.terminal {
+			if pending != nil && pending == c.pending {
+				_ = c.startPendingLocked(pending)
+			} else {
+				terminalEpoch = c.pumpControlLocked()
+			}
+		}
 	}
 	c.mu.Unlock()
+	c.finishTerminal(terminalEpoch)
 	heartbeatStop, heartbeatDone := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(heartbeatDone)
@@ -361,19 +360,18 @@ func (c *syncTopicPeerClient) handleReadyAck(frame *syncTopicPeerFrame) {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.blocked || !c.active || frame.Epoch != c.epoch || frame.Fence != c.fence || frame.Stream != c.stream {
-		return
-	}
 	last, ok := parsePeerCounter(frame.Last, true)
-	if !ok || last != c.control {
+	if c.blocked || c.terminal || !c.active || frame.Epoch != c.epoch || frame.Fence != c.fence || frame.Stream != c.stream || !ok || last != c.control {
+		c.mu.Unlock()
 		return
 	}
 	c.ready = true
 	c.readySent = false
 	c.retired = false
 	c.hadReady = true
-	c.pumpControlLocked()
+	terminalEpoch := c.pumpControlLocked()
+	c.mu.Unlock()
+	c.finishTerminal(terminalEpoch)
 }
 
 func (c *syncTopicPeerClient) handleResult(frame *syncTopicPeerFrame) {
@@ -387,7 +385,7 @@ func (c *syncTopicPeerClient) handleResult(frame *syncTopicPeerFrame) {
 		return
 	}
 	seq, ok := parsePeerCounter(frame.Control, false)
-	if !ok || seq != pending.seq {
+	if !ok || seq != pending.seq || (c.terminal && frame.Result != "ok") {
 		c.mu.Unlock()
 		return
 	}
@@ -396,15 +394,18 @@ func (c *syncTopicPeerClient) handleResult(frame *syncTopicPeerFrame) {
 		c.writer.confirmControl(frame.Control)
 	}
 	c.pending = nil
-	if frame.Result == "ok" && pending.action == "register" && !pending.retired {
+	if c.terminal {
+		clear(c.intents)
+	} else if frame.Result == "ok" && pending.action == "register" && !pending.retired {
 		c.intents[pending.ownerKey()] = syncTopicPeerIntent{owner: pending.owner, topic: pending.topic}
 	}
 	if frame.Result != "ok" || pending.retired {
 		pending.result = errSyncTopicPeerNotReady
 	}
 	close(pending.done)
-	c.pumpControlLocked()
+	terminalEpoch := c.pumpControlLocked()
 	c.mu.Unlock()
+	c.finishTerminal(terminalEpoch)
 }
 
 func (p *syncTopicPeerPending) ownerKey() string {
@@ -470,7 +471,10 @@ func (c *syncTopicPeerClient) Register(owner pibridge.SyncboardOwner, topic stri
 		})
 	}
 	if exhausted {
-		c.exhaustControlLocked()
+		terminalEpoch := c.exhaustControlLocked()
+		c.mu.Unlock()
+		c.finishTerminal(terminalEpoch)
+		return err
 	}
 	if err != nil || pending == nil {
 		c.mu.Unlock()
@@ -501,10 +505,14 @@ func waitPeerResult(pending *syncTopicPeerPending) error {
 }
 
 func (c *syncTopicPeerClient) writePendingLocked(pending *syncTopicPeerPending) error {
+	var owner *syncTopicWireOwn
+	if pending.action != "retire_cohort" {
+		owner = &pending.owner
+	}
 	return c.writeLocked(syncTopicPeerFrame{
 		Type: "control", Epoch: c.epoch, Fence: c.fence, Stream: c.stream,
 		Control: canonicalCounter(pending.seq), Action: pending.action,
-		Owner: &pending.owner, Topic: pending.topic,
+		Owner: owner, Topic: pending.topic,
 	})
 }
 
@@ -558,7 +566,11 @@ func (c *syncTopicPeerClient) RetireOwner(owner pibridge.SyncboardOwner, epoch s
 	wire := *wireOwnerFromPibridge(owner)
 	key := wire.Pane + "\x00" + wire.Process
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	var terminalEpoch string
+	defer func() {
+		c.mu.Unlock()
+		c.finishTerminal(terminalEpoch)
+	}()
 	if c.epoch == "" || epoch != c.epoch || c.terminal {
 		return
 	}
@@ -574,21 +586,20 @@ func (c *syncTopicPeerClient) RetireOwner(owner pibridge.SyncboardOwner, epoch s
 		return
 	}
 	if _, exists := c.dirtyRetire[key]; !exists && len(c.dirtyRetire) >= maxSyncTopicPeerIntents {
-		c.exhaustControlLocked()
+		terminalEpoch = c.exhaustControlLocked()
 		return
 	}
 	c.dirtyRetire[key] = syncTopicPeerRetire{owner: wire, key: key}
-	c.pumpControlLocked()
+	terminalEpoch = c.pumpControlLocked()
 }
 
-func (c *syncTopicPeerClient) pumpControlLocked() {
+func (c *syncTopicPeerClient) pumpControlLocked() string {
 	if !c.active || c.terminal || c.pending != nil || len(c.dirtyRetire) == 0 {
 		c.sendReadyLocked()
-		return
+		return ""
 	}
 	if c.control >= math.MaxUint64-1 {
-		c.exhaustControlLocked()
-		return
+		return c.exhaustControlLocked()
 	}
 	keys := make([]string, 0, len(c.dirtyRetire))
 	for key := range c.dirtyRetire {
@@ -597,10 +608,6 @@ func (c *syncTopicPeerClient) pumpControlLocked() {
 	sort.Strings(keys)
 	item := c.dirtyRetire[keys[0]]
 	delete(c.dirtyRetire, keys[0])
-	if c.control == math.MaxUint64 {
-		c.dirtyRetire[keys[0]] = item
-		return
-	}
 	pending := &syncTopicPeerPending{
 		seq: c.control + 1, action: "retire_owner", owner: item.owner,
 		done: make(chan struct{}),
@@ -611,24 +618,49 @@ func (c *syncTopicPeerClient) pumpControlLocked() {
 		c.pending = nil
 		c.dirtyRetire[keys[0]] = item
 	}
+	return ""
 }
 
-func (c *syncTopicPeerClient) exhaustControlLocked() {
+func (c *syncTopicPeerClient) cancelPendingLocked() {
+	if pending := c.pending; pending != nil {
+		if c.writer != nil {
+			c.writer.confirmControl(canonicalCounter(pending.seq))
+		}
+		pending.result = errSyncTopicPeerNotReady
+		close(pending.done)
+		c.pending = nil
+	}
+}
+
+func (c *syncTopicPeerClient) exhaustControlLocked() string {
 	if c.terminal {
-		return
+		return ""
 	}
 	c.terminal = true
+	c.ready = false
+	c.readySent = false
 	c.control = math.MaxUint64
-	c.pending = nil
-	c.dirtyRetire = make(map[string]syncTopicPeerRetire)
-	c.intents = make(map[string]syncTopicPeerIntent)
-	c.batches = make(map[string]syncTopicWireOwn)
-	if c.ws != nil {
-		_ = c.writeLocked(syncTopicPeerFrame{
-			Type: "control", Epoch: c.epoch, Fence: c.fence, Stream: c.stream,
-			Control: canonicalCounter(math.MaxUint64), Action: "retire_cohort",
-		})
+	c.cancelPendingLocked()
+	clear(c.dirtyRetire)
+	clear(c.batches)
+	return c.epoch
+}
+
+// Fence before sending the final control. The native callback can take c.mu.
+func (c *syncTopicPeerClient) finishTerminal(epoch string) {
+	if epoch == "" {
+		return
 	}
+	if c.app.bridge != nil {
+		c.app.bridge.RetireSyncboardTopicBindingsInEpoch(epoch, "peer-control-exhausted")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.terminal || !c.active || c.blocked || c.epoch != epoch || c.pending != nil {
+		return
+	}
+	c.pending = &syncTopicPeerPending{seq: math.MaxUint64, action: "retire_cohort", done: make(chan struct{})}
+	_ = c.startPendingLocked(c.pending)
 }
 
 func (c *syncTopicPeerClient) Ack(owner pibridge.SyncboardOwner, epoch string, seq uint64, batchID string) bool {
