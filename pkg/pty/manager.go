@@ -625,7 +625,8 @@ func (inst *PTYInstance) savedTab() SavedTab {
 
 // Snapshot returns a lock-free, JSON-safe copy of the instance's
 // serialisable fields. The copy is taken under inst.mu so it doesn't
-// race with concurrent writers. Used by SaveState.
+// race with concurrent writers. It serves the public terminal view;
+// SaveState uses savedTab to add the private restore hint.
 func (inst *PTYInstance) Snapshot() PTYInstanceSnapshot {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
