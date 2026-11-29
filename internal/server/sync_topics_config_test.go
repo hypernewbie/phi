@@ -14,6 +14,7 @@ import (
 
 	"github.com/hypernewbie/phi/internal/config"
 	"github.com/hypernewbie/phi/internal/pibridge"
+	pibridgepb "github.com/hypernewbie/phi/internal/pibridge/pb"
 )
 
 func TestSyncTopicLiveAuthorityChangeRequiresRestart(t *testing.T) {
@@ -127,10 +128,15 @@ func TestSyncTopicFollowerLiveAuthorityChangeRetainsFormerCoordinatorWork(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
+			native := startSyncTopicNative(t, follower)
 			client := newSyncTopicPeerClient(follower, *target, srv.URL, "f1", secret)
 			follower.syncTopicPeer = client
-			connectDone := make(chan error, 1)
-			go func() { connectDone <- client.connect(secret) }()
+			follower.bridge.SetSyncboardTopicSubscriber(client.Register)
+			connectDone := make(chan struct{})
+			go func() {
+				defer close(connectDone)
+				_ = client.connect(secret)
+			}()
 			defer func() {
 				client.mu.Lock()
 				conn := client.ws
@@ -149,28 +155,60 @@ func TestSyncTopicFollowerLiveAuthorityChangeRetainsFormerCoordinatorWork(t *tes
 					t.Error("former coordinator reader did not stop")
 				}
 			}()
-			owner := pibridge.SyncboardOwner{PaneID: "pane", ProcessID: "proc", Generation: 1}
-			deadline := time.Now().Add(2 * time.Second)
+			deadline := time.NewTimer(2 * time.Second)
+			defer deadline.Stop()
+			ticker := time.NewTicker(time.Millisecond)
+			defer ticker.Stop()
 			for {
-				if err := client.Register(owner, "alerts"); err == nil {
+				client.mu.Lock()
+				ready := client.ready
+				client.mu.Unlock()
+				if ready {
 					break
 				}
-				if time.Now().After(deadline) {
-					t.Fatal("follower did not register its owner")
+				select {
+				case <-ticker.C:
+				case <-connectDone:
+					t.Fatal("follower feed closed before ready")
+				case <-deadline.C:
+					t.Fatal("follower did not reach ready")
 				}
-				time.Sleep(time.Millisecond)
 			}
-			wire := *wireOwnerFromPibridge(owner)
+			binding := native.subscribe(t, "1")
+			if binding.GetHttpStatus() != 200 || binding.GetTopicBindingSeq() == 0 || binding.GetCoordinatorEpoch() != coordinator.syncTopics.epoch {
+				t.Fatal("native subscription was not bound to the former coordinator epoch")
+			}
+			owner := native.owner
+			now := time.Now()
+			sealedAt := now.Add(syncTopicBatchWindow)
 			coordinator.syncMu.Lock()
-			_, err = coordinator.syncTopics.admitPostLocked("alerts", "retained", time.Now())
-			batch := coordinator.syncTopics.owners[syncTopicOwnerKey(syncTopicOwnerFromWire("f1", wire))].batches[0]
-			coordinator.syncMu.Unlock()
-			if err != nil {
-				t.Fatal(err)
+			queued, err := coordinator.syncTopics.admitPostLocked("alerts", "retained", now)
+			deliveries := coordinator.syncTopics.pumpLocked(sealedAt)
+			if err != nil || !queued || len(deliveries) != 1 {
+				coordinator.syncMu.Unlock()
+				t.Fatal("former coordinator did not reserve one deliverable batch")
 			}
-			client.mu.Lock()
-			client.batches[batch.id] = wire
-			client.mu.Unlock()
+			delivery := deliveries[0]
+			batch := delivery.batch
+			coordinator.syncTopics.markSentLocked(delivery.owner, batch.id, sealedAt)
+			coordinator.syncMu.Unlock()
+			if err := delivery.owner.remoteSend(batch); err != nil {
+				t.Fatal("former coordinator could not send the reserved batch")
+			}
+			// Receive the complete batch on the native stream but hold its ACK.
+			for {
+				frame, err := native.stream.Recv()
+				if err != nil {
+					t.Fatal("native stream did not receive the batch")
+				}
+				if push := frame.GetSyncboardNotification(); push != nil {
+					if push.GetMessageId() != batch.id || push.GetSeq() != batch.seq || push.GetCoordinatorEpoch() != binding.GetCoordinatorEpoch() ||
+						push.GetTopic() != batch.topic || string(push.GetValue()) != string(batch.text) {
+						t.Fatal("native stream received the wrong batch")
+					}
+					break
+				}
+			}
 			if _, err := followerStore.Update(func(cfg *config.Config) error {
 				switch change {
 				case "role":
@@ -187,6 +225,7 @@ func TestSyncTopicFollowerLiveAuthorityChangeRetainsFormerCoordinatorWork(t *tes
 			if client.Ack(owner, coordinator.syncTopics.epoch, batch.seq, batch.id) {
 				t.Fatal("changed authority sent an old-target ACK")
 			}
+			native.assertFenced(t, follower, binding)
 			if _, err := followerStore.Update(func(cfg *config.Config) error {
 				cfg.SyncCoordinator, cfg.SyncTopicsPeerID = initial.SyncCoordinator, initial.SyncTopicsPeerID
 				return nil
@@ -195,6 +234,11 @@ func TestSyncTopicFollowerLiveAuthorityChangeRetainsFormerCoordinatorWork(t *tes
 			}
 			if err := client.Register(owner, "alerts"); err == nil || client.checkConfig() {
 				t.Fatal("restored configuration revived a restart-required follower")
+			}
+			response := native.subscribe(t, "2")
+			if response.GetOutcome() != pibridgepb.SyncboardOutcome_SYNCBOARD_OUTCOME_NOT_SENT ||
+				response.GetReason() != pibridge.SyncboardReasonUnavailable || response.GetTopicBindingSeq() != 0 {
+				t.Fatal("restored config revived the retired native binding")
 			}
 			select {
 			case <-handlerDone:

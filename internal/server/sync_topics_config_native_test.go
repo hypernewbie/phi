@@ -18,28 +18,21 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
-func TestSyncTopicLiveRoleChangeFencesNativeBinding(t *testing.T) {
-	withTempConfig(t)
-	app := testServer
+type syncTopicNativeFixture struct {
+	stream pibridgepb.Integration_ConnectClient
+	owner  pibridge.SyncboardOwner
+}
+
+func startSyncTopicNative(t *testing.T, app *Server) syncTopicNativeFixture {
+	t.Helper()
 	app.hub = ws.NewHub(0)
 	app.bridge = piapp.StartBridge(app.hub, func() ([]byte, error) { return []byte("test runtime"), nil }, "0.0.0-test", nil)
 	if app.bridge == nil {
 		t.Fatal("bridge did not start")
 	}
-	defer app.bridge.Stop()
-	if _, err := app.loadSyncConfig(); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(app.bridge.Stop)
 	app.bridge.SetSyncboardTopicEpoch(app.syncTopics.epoch)
 	app.bridge.SetSyncboardTopicRetireHandler(app.retireSyncTopicOwner)
-	owners := make(chan pibridge.SyncboardOwner, 1)
-	app.bridge.SetSyncboardTopicSubscriber(func(owner pibridge.SyncboardOwner, topic string) error {
-		app.syncMu.Lock()
-		err := app.syncTopics.subscribeLocked(syncTopicOwnerFromBridge(owner), topic)
-		app.syncMu.Unlock()
-		owners <- owner
-		return err
-	})
 	env, _, managed := app.bridge.Provision("pane", true)
 	if !managed {
 		t.Fatal("pane was not managed")
@@ -55,47 +48,100 @@ func TestSyncTopicLiveRoleChangeFencesNativeBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	md := metadata.Pairs("phi-pi-pane", "pane", "phi-pi-process", env["PHI_PI_BRIDGE_PROCESS_ID"], "phi-pi-token", env["PHI_PI_BRIDGE_TOKEN"])
-	ctx, cancel := context.WithTimeout(metadata.NewOutgoingContext(context.Background(), md), 5*time.Second)
-	defer cancel()
+	t.Cleanup(func() { _ = conn.Close() })
+	owner := pibridge.SyncboardOwner{
+		PaneID: "pane", ProcessID: env["PHI_PI_BRIDGE_PROCESS_ID"], Generation: 1,
+		RuntimeID: "runtime", SessionID: "session",
+	}
+	md := metadata.Pairs("phi-pi-pane", owner.PaneID, "phi-pi-process", owner.ProcessID, "phi-pi-token", env["PHI_PI_BRIDGE_TOKEN"])
+	ctx, cancel := context.WithTimeout(metadata.NewOutgoingContext(context.Background(), md), 10*time.Second)
+	t.Cleanup(cancel)
 	stream, err := pibridgepb.NewIntegrationClient(conn).Connect(ctx)
 	if err != nil {
 		t.Fatal("native stream did not connect")
 	}
-	envelope := func(payload *pibridgepb.PiToPhi) error {
-		payload.PaneId, payload.ProcessId, payload.RuntimeGeneration = "pane", env["PHI_PI_BRIDGE_PROCESS_ID"], 1
-		return stream.Send(payload)
-	}
-	if err := envelope(&pibridgepb.PiToPhi{Payload: &pibridgepb.PiToPhi_Hello{Hello: &pibridgepb.Hello{
-		ProtocolVersion: 1, RuntimeId: "runtime", SessionId: "session",
+	native := syncTopicNativeFixture{stream: stream, owner: owner}
+	native.send(t, &pibridgepb.PiToPhi{Payload: &pibridgepb.PiToPhi_Hello{Hello: &pibridgepb.Hello{
+		ProtocolVersion: 1, RuntimeId: owner.RuntimeID, SessionId: owner.SessionID,
 		Capabilities: []string{pibridge.CapabilityLifecycle, pibridge.CapabilitySyncboard, pibridge.CapabilitySyncboardTopics},
-		CurrentState: &pibridgepb.StateSnapshot{State: pibridgepb.LogicalState_LOGICAL_STATE_IDLE, SessionId: "session"},
-	}}}); err != nil {
-		t.Fatal("native hello failed")
-	}
+		CurrentState: &pibridgepb.StateSnapshot{State: pibridgepb.LogicalState_LOGICAL_STATE_IDLE, SessionId: owner.SessionID},
+	}}})
 	if _, err := stream.Recv(); err != nil {
 		t.Fatal("native hello was not accepted")
 	}
-	if err := envelope(&pibridgepb.PiToPhi{Payload: &pibridgepb.PiToPhi_SyncboardRequest{SyncboardRequest: &pibridgepb.SyncboardRequest{
-		RequestId: "1", Operation: pibridgepb.SyncboardOperation_SYNCBOARD_OPERATION_SUBSCRIBE, Key: "alerts",
-	}}}); err != nil {
-		t.Fatal("native subscribe failed")
+	return native
+}
+
+func (n syncTopicNativeFixture) send(t *testing.T, frame *pibridgepb.PiToPhi) {
+	t.Helper()
+	frame.PaneId, frame.ProcessId, frame.RuntimeGeneration = n.owner.PaneID, n.owner.ProcessID, n.owner.Generation
+	if err := n.stream.Send(frame); err != nil {
+		t.Fatal("native send failed")
 	}
-	var binding uint64
-	for binding == 0 {
-		frame, err := stream.Recv()
+}
+
+func (n syncTopicNativeFixture) subscribe(t *testing.T, id string) *pibridgepb.SyncboardResponse {
+	t.Helper()
+	n.send(t, &pibridgepb.PiToPhi{Payload: &pibridgepb.PiToPhi_SyncboardRequest{SyncboardRequest: &pibridgepb.SyncboardRequest{
+		RequestId: id, Operation: pibridgepb.SyncboardOperation_SYNCBOARD_OPERATION_SUBSCRIBE, Key: "alerts",
+	}}})
+	for {
+		frame, err := n.stream.Recv()
 		if err != nil {
 			t.Fatal("native subscribe response was not received")
 		}
-		if response := frame.GetSyncboardResponse(); response != nil {
-			if response.GetHttpStatus() != 200 {
-				t.Fatal("native subscription was refused")
-			}
-			binding = response.GetTopicBindingSeq()
+		if response := frame.GetSyncboardResponse(); response != nil && response.GetRequestId() == id {
+			return response
 		}
 	}
-	owner := <-owners
+}
+
+func (n syncTopicNativeFixture) assertFenced(t *testing.T, app *Server, binding *pibridgepb.SyncboardResponse) {
+	t.Helper()
+	for {
+		frame, err := n.stream.Recv()
+		if err != nil {
+			t.Fatal("native retirement marker was not received")
+		}
+		if marker := frame.GetSyncboardTopicRetired(); marker != nil {
+			if marker.GetReason() != "peer-config-changed" || marker.GetRetiredEpoch() != binding.GetCoordinatorEpoch() || marker.GetThroughBindingSeq() < binding.GetTopicBindingSeq() {
+				t.Fatal("native marker did not fence the captured binding")
+			}
+			break
+		}
+	}
+	if err := app.bridge.WithSyncboardTopicOwners([]pibridge.SyncboardOwner{n.owner}, binding.GetCoordinatorEpoch(), func(valid []pibridge.SyncboardOwner) error {
+		if len(valid) != 0 {
+			t.Error("native generation remained eligible after its authority fence")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSyncTopicLiveRoleChangeFencesNativeBinding(t *testing.T) {
+	withTempConfig(t)
+	app := testServer
+	if _, err := app.loadSyncConfig(); err != nil {
+		t.Fatal(err)
+	}
+	native := startSyncTopicNative(t, app)
+	app.bridge.SetSyncboardTopicSubscriber(func(owner pibridge.SyncboardOwner, topic string) error {
+		app.syncMu.Lock()
+		defer app.syncMu.Unlock()
+		return app.syncTopics.subscribeLocked(syncTopicOwnerFromBridge(owner), topic)
+	})
+	binding := native.subscribe(t, "1")
+	if binding.GetHttpStatus() != 200 || binding.GetTopicBindingSeq() == 0 || binding.GetCoordinatorEpoch() != app.syncTopics.epoch {
+		t.Fatal("native subscription was not bound to the coordinator epoch")
+	}
+	app.syncMu.Lock()
+	queued, err := app.syncTopics.admitPostLocked("alerts", "retained", time.Now())
+	app.syncMu.Unlock()
+	if err != nil || !queued {
+		t.Fatal("native batch was not reserved")
+	}
 	if _, err := testStore.Update(func(cfg *config.Config) error {
 		cfg.SyncCoordinator = "http://replacement.invalid"
 		return nil
@@ -105,27 +151,11 @@ func TestSyncTopicLiveRoleChangeFencesNativeBinding(t *testing.T) {
 	if _, err := app.loadSyncConfig(); err == nil {
 		t.Fatal("live role change was not refused")
 	}
-	for {
-		frame, err := stream.Recv()
-		if err != nil {
-			t.Fatal("native retirement marker was not received")
-		}
-		if marker := frame.GetSyncboardTopicRetired(); marker != nil {
-			if marker.GetReason() != "peer-config-changed" || marker.GetRetiredEpoch() != app.syncTopics.epoch || marker.GetThroughBindingSeq() < binding {
-				t.Fatal("native marker did not fence the captured binding")
-			}
-			break
-		}
-	}
-	if err := app.bridge.WithSyncboardTopicOwners([]pibridge.SyncboardOwner{owner}, app.syncTopics.epoch, func(valid []pibridge.SyncboardOwner) error {
-		if len(valid) != 0 {
-			t.Fatal("native generation remained eligible after its role-change fence")
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if app.syncTopics.totalSubs != 0 || app.syncTopics.totalBatches != 0 {
+	native.assertFenced(t, app, binding)
+	app.syncMu.RLock()
+	_, subs, batches := app.syncTopics.statsLocked()
+	app.syncMu.RUnlock()
+	if subs != 0 || batches != 0 {
 		t.Fatal("native retirement did not cancel its local topic reservations")
 	}
 }

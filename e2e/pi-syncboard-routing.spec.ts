@@ -1,4 +1,6 @@
+import { once } from 'node:events';
 import { realpathSync } from 'node:fs';
+import { createConnection, createServer } from 'node:net';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { startPhi, type PhiServer } from './_server.js';
 import {
@@ -8,6 +10,7 @@ import {
     SYNCBOARD_KEY,
     SYNCBOARD_MODEL,
     SYNCBOARD_PROVIDER,
+    type SyncboardFollowupStep,
     type SyncboardProvider,
 } from './_pi-syncboard.js';
 
@@ -59,6 +62,7 @@ async function waitForTool(
     owner: PhiServer,
     paneID: string,
     observerPath: string,
+    observerOffset = 0,
 ): Promise<void> {
     await expect
         .poll(() => paneBridge(request, owner.url, paneID), { timeout: 30_000 })
@@ -69,7 +73,9 @@ async function waitForTool(
             capabilities: expect.arrayContaining(['pi.syncboard.v1']),
         });
     await expect
-        .poll(() => readSyncboardObserver(observerPath), { timeout: 30_000 })
+        .poll(() => readSyncboardObserver(observerPath).slice(observerOffset), {
+            timeout: 30_000,
+        })
         .toContainEqual(expect.objectContaining({ available: true }));
 }
 
@@ -82,7 +88,38 @@ function expectedMessage(value: unknown) {
     };
 }
 
-test('each real Pi session routes the same key to its owning coordinator', async ({
+// Only owner A uses this listener when configured for B. A connection here
+// proves contact even if it never reaches the coordinator's board handler.
+async function observeCoordinatorConnections(coordinator: PhiServer) {
+    let connections = 0;
+    const relay = createServer((client) => {
+        connections += 1;
+        const upstream = createConnection(
+            coordinator.identity.port,
+            '127.0.0.1',
+        );
+        client.on('error', () => upstream.destroy());
+        upstream.on('error', () => client.destroy());
+        client.on('close', () => upstream.destroy());
+        upstream.on('close', () => client.destroy());
+        client.pipe(upstream).pipe(client);
+    });
+    relay.listen(0, '127.0.0.1');
+    await once(relay, 'listening');
+    const address = relay.address();
+    if (!address || typeof address === 'string')
+        throw new Error('coordinator relay did not bind TCP');
+    return {
+        url: `http://127.0.0.1:${address.port}`,
+        connections: () => connections,
+        close: () =>
+            new Promise<void>((resolve, reject) => {
+                relay.close((error) => (error ? reject(error) : resolve()));
+            }),
+    };
+}
+
+test('real Pi routes to its own coordinator; switching requires a Phi restart', async ({
     request,
 }) => {
     test.setTimeout(180_000);
@@ -90,6 +127,9 @@ test('each real Pi session routes the same key to its owning coordinator', async
     const servers: PhiServer[] = [];
     let fixtureA: ReturnType<typeof seedSyncboardPi> | undefined;
     let fixtureB: ReturnType<typeof seedSyncboardPi> | undefined;
+    let relayB:
+        | Awaited<ReturnType<typeof observeCoordinatorConnections>>
+        | undefined;
     try {
         const providerA = await startSyncboardProvider({
             value: OWNER_A_VALUE,
@@ -110,6 +150,7 @@ test('each real Pi session routes the same key to its owning coordinator', async
             env: { PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1' },
         });
         servers.push(coordinatorB);
+        relayB = await observeCoordinatorConnections(coordinatorB);
         const ownerA = await startPhi({
             config: {
                 auto_reconnect: 'off',
@@ -194,7 +235,88 @@ test('each real Pi session routes the same key to its owning coordinator', async
             marker: 'PHI_SYNCBOARD_AFTER_COORDINATOR_SWITCH_6f2c',
             count: 5,
         };
-        providerA.queueFollowup([
+        const coordinatorBefore = await Promise.all(
+            [coordinatorA, coordinatorB].map((server) =>
+                request.get(`${server.url}/api/sync/messages`),
+            ),
+        );
+        expect(coordinatorBefore.map((response) => response.status())).toEqual([
+            200, 200,
+        ]);
+        const [boardA, boardB] = await Promise.all(
+            coordinatorBefore.map((response) => response.json()),
+        );
+        expect(boardA).toEqual([expectedMessage(OWNER_A_VALUE)]);
+        expect(boardB).toEqual([expectedMessage(OWNER_B_VALUE)]);
+
+        const ownerABeforeRestart = ownerA.identity;
+        const beforeChange = await paneBridge(request, ownerA.url, paneA);
+        expect(beforeChange?.generation).toBeTruthy();
+        const setTarget = async (target: string) => {
+            const changed = await request.post(
+                `${ownerA.url}/api/config/sync-coordinator`,
+                {
+                    data: { sync_coordinator: target },
+                },
+            );
+            expect(changed.status()).toBe(200);
+            const config = await request.get(`${ownerA.url}/api/config`);
+            expect(config.status()).toBe(200);
+            expect(await config.json()).toMatchObject({
+                sync_coordinator: target,
+            });
+        };
+        const refusedSteps: SyncboardFollowupStep[] = [
+            {
+                operation: 'list',
+                expectedKey: SYNCBOARD_KEY,
+                expectedNotSent: 'invalid-config',
+            },
+            {
+                operation: 'upsert',
+                key: changedKey,
+                value: changedValue,
+                expectedKey: changedKey,
+                expectedNotSent: 'invalid-config',
+            },
+        ];
+        const modelRefusals = [];
+        for (const target of [relayB.url, coordinatorA.url]) {
+            await setTarget(target);
+            expect(
+                (await request.get(`${ownerA.url}/api/sync/messages`)).status(),
+            ).toBe(503);
+            expect(await paneBridge(request, ownerA.url, paneA)).toMatchObject({
+                state: 'managed',
+                connected: true,
+                generation: beforeChange?.generation,
+                capabilities: expect.arrayContaining(['pi.syncboard.v1']),
+            });
+            const expectedCalls =
+                providerA.requestCount() + 1 + refusedSteps.length;
+            providerA.queueFollowup(refusedSteps);
+            const prompt = await request.post(
+                `${ownerA.url}/api/terminals/${paneA}/input`,
+                {
+                    data: {
+                        text: 'List Syncboard, then upsert the new owner key.',
+                    },
+                },
+            );
+            expect(prompt.status()).toBe(204);
+            await providerA.waitForRequestCount(expectedCalls, 30_000);
+            const results = providerA.resultChecks();
+            expect(results).toMatchObject({
+                followup: [true, true],
+                error: '',
+            });
+            expect(providerA.requestCount()).toBe(expectedCalls);
+            expect(relayB.connections()).toBe(0);
+            modelRefusals.push({ target, passed: results.followup });
+        }
+        const contactsBeforeRestart = relayB.connections();
+
+        const restartSteps: SyncboardFollowupStep[] = [
             {
                 operation: 'list',
                 expectedKey: SYNCBOARD_KEY,
@@ -231,56 +353,56 @@ test('each real Pi session routes the same key to its owning coordinator', async
                 expectedKey: changedKey,
                 expectedAlreadyAbsent: true,
             },
-        ]);
-        const beforeChange = await paneBridge(request, ownerA.url, paneA);
-        expect(beforeChange).toMatchObject({
-            state: 'managed',
-            connected: true,
-            capabilities: expect.arrayContaining(['pi.syncboard.v1']),
+        ];
+        const providerAfterRestart = await startSyncboardProvider({
+            firstTurn: restartSteps,
         });
-        expect(beforeChange?.generation).toBeTruthy();
-        const configChange = await request.post(
-            `${ownerA.url}/api/config/sync-coordinator`,
-            {
-                data: { sync_coordinator: coordinatorB.url },
-            },
+        providers.push(providerAfterRestart);
+        await setTarget(relayB.url);
+        expect(
+            (await request.get(`${ownerA.url}/api/sync/messages`)).status(),
+        ).toBe(503);
+        expect(relayB.connections()).toBe(0);
+        const observerOffset = readSyncboardObserver(
+            fixtureA.observerPath,
+        ).length;
+        await ownerA.restart(() => {
+            seedSyncboardPi(ownerA.dir, providerAfterRestart.port);
+        });
+        expect(ownerA.identity.pid).not.toBe(ownerABeforeRestart.pid);
+        const restartedPane = await spawnPi(
+            request,
+            ownerA,
+            'Pi Syncboard owner A after restart',
         );
-        expect(configChange.status()).toBe(200);
-        const effectiveConfig = await request.get(`${ownerA.url}/api/config`);
-        expect(effectiveConfig.status()).toBe(200);
-        const effectiveConfigBody = (await effectiveConfig.json()) as Record<
-            string,
-            unknown
-        >;
-        expect(effectiveConfigBody['sync_coordinator']).toBe(coordinatorB.url);
-        await expect
-            .poll(() => paneBridge(request, ownerA.url, paneA), {
-                timeout: 10_000,
-            })
-            .toMatchObject({
-                state: beforeChange?.state,
-                connected: beforeChange?.connected,
-                model: beforeChange?.model,
-                generation: beforeChange?.generation,
-                capabilities: expect.arrayContaining(['pi.syncboard.v1']),
-            });
-        const switchedPrompt = await request.post(
-            `${ownerA.url}/api/terminals/${paneA}/input`,
+        await waitForTool(
+            request,
+            ownerA,
+            restartedPane,
+            fixtureA.observerPath,
+            observerOffset,
+        );
+        const restartedPrompt = await request.post(
+            `${ownerA.url}/api/terminals/${restartedPane}/input`,
             {
                 data: {
-                    text: 'List the current Syncboard board, then upsert my new owner key.',
+                    text: 'List Syncboard, then upsert, read, and delete the new owner key.',
                 },
             },
         );
-        expect(switchedPrompt.status()).toBe(204);
-        await providerA.waitForRequestCount(10, 30_000);
-        await expect
-            .poll(() => providerA.resultChecks(), { timeout: 10_000 })
-            .toMatchObject({
-                followup: [true, true, true, true, true, true],
-                error: '',
-            });
-        expect(providerA.requestCount()).toBe(10);
+        expect(restartedPrompt.status()).toBe(204);
+        await providerAfterRestart.waitForRequestCount(
+            1 + restartSteps.length,
+            30_000,
+        );
+        expect(providerAfterRestart.resultChecks()).toMatchObject({
+            followup: restartSteps.map(() => true),
+            error: '',
+        });
+        expect(providerAfterRestart.requestCount()).toBe(
+            1 + restartSteps.length,
+        );
+        expect(relayB.connections()).toBeGreaterThan(contactsBeforeRestart);
         expect(providerB.requestCount()).toBe(3);
         const [configBResponse, bridgeBAfterSwitch] = await Promise.all([
             request.get(`${ownerB.url}/api/config`),
@@ -320,11 +442,8 @@ test('each real Pi session routes the same key to its owning coordinator', async
         }>;
         const localMessagesA = (await localA.json()) as Array<{ key: string }>;
         const localMessagesB = (await localB.json()) as Array<{ key: string }>;
-        expect(remoteMessagesA).toEqual([expectedMessage(OWNER_A_VALUE)]);
-        expect(remoteMessagesB).toEqual([expectedMessage(OWNER_B_VALUE)]);
-        expect(
-            remoteMessagesA.some((message) => message.key === changedKey),
-        ).toBe(false);
+        expect(remoteMessagesA).toEqual(boardA);
+        expect(remoteMessagesB).toEqual(boardB);
         expect(localMessagesA).toEqual(remoteMessagesB);
         expect(localMessagesB).toEqual(remoteMessagesB);
 
@@ -334,7 +453,8 @@ test('each real Pi session routes the same key to its owning coordinator', async
                     {
                         coordinatorA: coordinatorA.identity,
                         coordinatorB: coordinatorB.identity,
-                        ownerA: ownerA.identity,
+                        ownerABeforeRestart,
+                        ownerAAfterRestart: ownerA.identity,
                         ownerB: ownerB.identity,
                         capability: 'pi.syncboard.v1',
                         piToolAvailabilityA: readSyncboardObserver(
@@ -346,12 +466,18 @@ test('each real Pi session routes the same key to its owning coordinator', async
                         providerCalls: {
                             ownerA: providerA.requestCount(),
                             ownerB: providerB.requestCount(),
+                            ownerAAfterRestart:
+                                providerAfterRestart.requestCount(),
                         },
-                        configAfterOwnerASwitch:
-                            effectiveConfigBody['sync_coordinator'],
+                        ownerATargetAfterRestart: relayB.url,
+                        contactsBeforeRestart,
+                        contactsAfterRestart: relayB.connections(),
+                        modelRefusals,
                         toolResults: {
                             ownerA: providerA.resultChecks(),
                             ownerB: providerB.resultChecks(),
+                            ownerAAfterRestart:
+                                providerAfterRestart.resultChecks(),
                         },
                         coordinatorMessagesA: remoteMessagesA,
                         coordinatorMessagesB: remoteMessagesB,
@@ -368,7 +494,10 @@ test('each real Pi session routes the same key to its owning coordinator', async
         try {
             await Promise.all(servers.reverse().map((server) => server.stop()));
         } finally {
-            await Promise.all(providers.map((provider) => provider.close()));
+            await Promise.all([
+                ...providers.map((provider) => provider.close()),
+                relayB?.close(),
+            ]);
         }
     }
 });

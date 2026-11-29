@@ -26,6 +26,7 @@ export interface SyncboardProviderOptions {
     value?: unknown;
     expectUnknownUpsert?: boolean;
     expectImage?: boolean;
+    firstTurn?: readonly SyncboardFollowupStep[];
 }
 
 export interface SyncboardFollowupStep {
@@ -36,6 +37,7 @@ export interface SyncboardFollowupStep {
     expectedValue?: unknown;
     expectedFound?: boolean;
     expectedAlreadyAbsent?: boolean;
+    expectedNotSent?: 'invalid-config';
 }
 
 export interface SyncboardProvider {
@@ -148,6 +150,13 @@ function validateFollowupResult(
     raw: string,
     step: SyncboardFollowupStep,
 ): void {
+    if (step.expectedNotSent) {
+        if (raw !== `Syncboard request not sent (${step.expectedNotSent}).`)
+            throw new Error(
+                `follow-up ${step.operation} was not refused before sending`,
+            );
+        return;
+    }
     const result = JSON.parse(raw) as unknown;
     if (step.operation === 'delete') {
         if (
@@ -229,8 +238,10 @@ export async function startSyncboardProvider(
         steps: readonly SyncboardFollowupStep[];
         offset: number;
         completed: number;
-    } | null = null;
-    let followupChecks: boolean[] = [];
+    } | null = options.firstTurn?.length
+        ? { steps: options.firstTurn, offset: 0, completed: 0 }
+        : null;
+    let followupChecks = followup?.steps.map(() => false) ?? [];
 
     const server: Server = createServer((req, res) => {
         const chunks: Buffer[] = [];
@@ -292,7 +303,10 @@ export async function startSyncboardProvider(
                     if (!step)
                         throw new Error('follow-up request exceeded its steps');
                     if (received === followup.completed) {
-                        reply = followupToolCall(step, followup.completed);
+                        reply = followupToolCall(
+                            step,
+                            followup.offset + followup.completed,
+                        );
                     } else if (received === followup.completed + 1) {
                         validateFollowupResult(
                             results[followup.offset + followup.completed] ??
@@ -303,7 +317,10 @@ export async function startSyncboardProvider(
                         followup.completed += 1;
                         const next = followup.steps[followup.completed];
                         reply = next
-                            ? followupToolCall(next, followup.completed)
+                            ? followupToolCall(
+                                  next,
+                                  followup.offset + followup.completed,
+                              )
                             : { type: 'text' };
                         if (!next) followup = null;
                     } else {
@@ -402,8 +419,8 @@ export async function startSyncboardProvider(
         }),
         queueFollowup: (steps) => {
             const initialComplete = options.expectUnknownUpsert
-                ? unknownUpsertChecked && seenResultCount === 1
-                : upsertChecked && listChecked && seenResultCount === 2;
+                ? unknownUpsertChecked
+                : upsertChecked && listChecked;
             if (followup || !initialComplete || steps.length === 0)
                 throw new Error(
                     'follow-up requires a completed initial Syncboard turn',
