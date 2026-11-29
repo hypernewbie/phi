@@ -40,6 +40,16 @@ When a task looks impossible under these rules, do the hard design work. Do
 not remove a rule to make a task easy. We do the not-easy thing, and we
 solve it.
 
+## Deterministic tests and review
+
+- Do not use fixed sleeps or delays in tests. This includes `sleep` and
+  `waitForTimeout`.
+- Wait for an event or state change caused by the action under test. A
+  timeout sets a limit on the wait. It does not signal completion.
+- Use a controlled clock to test time-based behavior.
+- Block review approval if a new or changed test uses a fixed delay or
+  depends on wall-clock scheduling. Do not use retries to hide a race.
+
 ## UI acceptance
 
 - Reuse Phi's existing controls, typography, spacing, and CSS conventions.
