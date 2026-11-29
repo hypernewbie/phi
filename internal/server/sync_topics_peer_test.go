@@ -743,7 +743,7 @@ func TestSyncTopicStaleStreamControlCannotMutateReplacement(t *testing.T) {
 	}
 }
 
-func TestSyncTopicPeerHalfOpenPingExpiresWithoutTopicTraffic(t *testing.T) {
+func TestSyncTopicPeerHeartbeatExpiryPermitsTakeover(t *testing.T) {
 	withTempConfig(t)
 	secret := strings.Repeat("a", 64)
 	if _, err := testStore.Update(func(cfg *config.Config) error {
@@ -794,6 +794,24 @@ func TestSyncTopicPeerHalfOpenPingExpiresWithoutTopicTraffic(t *testing.T) {
 	if err := ws.ReadJSON(&bound); err != nil || bound.Type != "bound" {
 		t.Fatalf("bound = %+v err=%v", bound, err)
 	}
+	owner := syncTopicWireOwn{Pane: "pane", Process: "proc", Generation: 1, RuntimeID: "rt", SessionID: "s"}
+	if err := ws.WriteJSON(syncTopicPeerFrame{
+		Type: "control", Epoch: bound.Epoch, Fence: bound.Fence, Stream: bound.Stream,
+		Control: "1", Action: "register", Owner: &owner, Topic: "alerts",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var result syncTopicPeerFrame
+	if err := ws.ReadJSON(&result); err != nil || result.Type != "result" || result.Result != "ok" {
+		t.Fatal("original stream did not register the owner")
+	}
+	coordinator := testServer
+	coordinator.syncMu.Lock()
+	queued, err := coordinator.syncTopics.admitPostLocked("alerts", "retained", time.Now())
+	coordinator.syncMu.Unlock()
+	if err != nil || !queued {
+		t.Fatal("original stream did not reserve a batch")
+	}
 	_ = ws.SetReadDeadline(time.Now().Add(2 * time.Second))
 	writerDone := make(chan struct{})
 	go func() {
@@ -802,7 +820,7 @@ func TestSyncTopicPeerHalfOpenPingExpiresWithoutTopicTraffic(t *testing.T) {
 		defer ticker.Stop()
 		for range ticker.C {
 			if err := ws.WriteJSON(syncTopicPeerFrame{
-				Type: "ready", Epoch: bound.Epoch, Fence: bound.Fence, Stream: bound.Stream, Last: "0",
+				Type: "ready", Epoch: bound.Epoch, Fence: bound.Fence, Stream: bound.Stream, Last: "1",
 			}); err != nil {
 				return
 			}
@@ -815,8 +833,61 @@ func TestSyncTopicPeerHalfOpenPingExpiresWithoutTopicTraffic(t *testing.T) {
 			if errors.As(err, &netErr) && netErr.Timeout() {
 				t.Fatal("application traffic without Pong kept the coordinator stream alive")
 			}
-			return
+			break
 		}
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expired coordinator handler did not stop")
+	}
+	coordinator.syncMu.RLock()
+	_, subs, batches := coordinator.syncTopics.statsLocked()
+	coordinator.syncMu.RUnlock()
+	if subs != 1 || batches != 1 {
+		t.Fatal("heartbeat expiry did not retain the original cohort's work")
+	}
+
+	// A distinct instance may take over the offline cohort using its exact fence.
+	replacementDone := make(chan struct{})
+	replacementServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(replacementDone)
+		coordinator.handleSyncTopicPeer(w, r)
+	}))
+	defer replacementServer.Close()
+	replacementURL := "ws" + strings.TrimPrefix(replacementServer.URL, "http") + syncTopicsPeerPath
+	replacement, _, err := websocket.DefaultDialer.Dial(replacementURL, header)
+	if err != nil {
+		t.Fatal("replacement did not open the peer feed")
+	}
+	defer func() {
+		_ = replacement.Close()
+		select {
+		case <-replacementDone:
+		case <-time.After(2 * time.Second):
+			t.Error("replacement coordinator handler did not stop")
+		}
+	}()
+	_ = replacement.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var offline syncTopicPeerFrame
+	if err := replacement.ReadJSON(&offline); err != nil || offline.Type != "offer" || offline.State != "offline" || offline.Fence != bound.Fence {
+		t.Fatal("offer did not retain the offline cohort's fence")
+	}
+	if err := replacement.WriteJSON(syncTopicPeerFrame{
+		Type: "bind", Version: syncTopicsPeerVersion, Epoch: offline.Epoch, Prior: offline.Fence, Instance: "replacement",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var next syncTopicPeerFrame
+	if err := replacement.ReadJSON(&next); err != nil || next.Type != "bound" || next.State != "online" ||
+		next.Epoch != bound.Epoch || next.Fence == bound.Fence || next.Stream == bound.Stream {
+		t.Fatal("replacement did not bind to a fresh cohort in the same epoch")
+	}
+	coordinator.syncMu.RLock()
+	_, subs, batches = coordinator.syncTopics.statsLocked()
+	coordinator.syncMu.RUnlock()
+	if subs != 0 || batches != 0 {
+		t.Fatal("distinct-instance takeover did not cancel the old cohort's work")
 	}
 }
 

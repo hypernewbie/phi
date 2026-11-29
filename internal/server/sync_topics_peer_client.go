@@ -233,12 +233,8 @@ func (c *syncTopicPeerClient) connect(secret string) error {
 			c.app.bridge.SetSyncboardTopicEpoch(offer.Epoch)
 		}
 		c.mu.Lock()
-	} else if c.expectedPrior == "" && offer.Fence != "" {
-		c.expectedPrior = offer.Fence
 	}
-	if c.expectedPrior == "" {
-		c.expectedPrior = offer.Fence
-	}
+	// An empty first fence also stays frozen until the epoch changes.
 	prior := c.expectedPrior
 	c.mu.Unlock()
 	_ = ws.SetWriteDeadline(time.Now().Add(syncTopicsPeerHandshakeTimeout))
