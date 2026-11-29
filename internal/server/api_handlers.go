@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -882,11 +883,16 @@ func proxyHostMatches(configured, host string) bool {
 
 // proxySyncPath reports whether the path is one of the sync mesh's own
 // endpoints.
-func proxySyncPath(path string) bool {
-	if path == "/api/sync/messages" || path == "/api/sync/pushes" {
+func proxySyncPath(pathValue string) bool {
+	// Traversal and repeated slashes must not reach a different handler at
+	// an upstream that normalizes paths differently from Phi.
+	if path.Clean(pathValue) != strings.TrimSuffix(pathValue, "/") && pathValue != "/api/sync/messages/" {
+		return false
+	}
+	if pathValue == "/api/sync/messages" || pathValue == "/api/sync/pushes" {
 		return true
 	}
-	return strings.HasPrefix(path, "/api/sync/messages/")
+	return strings.HasPrefix(pathValue, "/api/sync/messages/")
 }
 
 // proxyTargetIsThisMachine reports whether the target is this machine.
@@ -905,18 +911,28 @@ func (app *Server) proxyTargetIsThisMachine(target *url.URL) bool {
 		return false
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		return app.proxyAddressAllowed(ip, target.Port())
+		return app.proxyAddressAllowed(ip, proxyTargetPort(target))
 	}
 	ips, err := net.LookupIP(host)
 	if err != nil {
 		return false
 	}
 	for _, ip := range ips {
-		if app.proxyAddressAllowed(ip, target.Port()) {
+		if app.proxyAddressAllowed(ip, proxyTargetPort(target)) {
 			return true
 		}
 	}
 	return false
+}
+
+func proxyTargetPort(target *url.URL) string {
+	if port := target.Port(); port != "" {
+		return port
+	}
+	if target.Scheme == "https" {
+		return "443"
+	}
+	return "80"
 }
 
 // proxyAddressAllowed reports whether one address belongs to this machine.
@@ -933,7 +949,7 @@ func (app *Server) proxyAddressAllowed(ip net.IP, port string) bool {
 	if ip.IsLoopback() {
 		return true
 	}
-	if port != "" && port != strconv.Itoa(app.port) {
+	if port != strconv.Itoa(app.port) {
 		return false
 	}
 	addrs, err := net.InterfaceAddrs()
@@ -969,7 +985,7 @@ func (app *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, err := http.NewRequest(r.Method, target, r.Body)
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, r.Body)
 	if err != nil {
 		http.Error(w, "Failed to create proxy request: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -992,9 +1008,35 @@ func (app *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 		req.Header.Set("Authorization", up)
 	}
 
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	defer transport.CloseIdleConnections()
+	cfg := app.loadConfig()
+	if !proxyHostMatches(cfg.KanbanURL, parsed.Host) && !proxyHostMatches(cfg.SyncCoordinator, parsed.Host) {
+		// Resolve again at connection time and dial only an approved local IP.
+		// This closes the DNS rebinding gap between validation and dialing.
+		transport.Proxy = nil
+		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			for _, ip := range ips {
+				if app.proxyAddressAllowed(ip.IP, port) {
+					return (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+				}
+			}
+			return nil, fmt.Errorf("proxy target no longer resolves to this machine")
+		}
+	}
 	client := &http.Client{
-		Transport: obs.Transport(nil),
+		Transport: obs.Transport(transport),
 		Timeout:   10 * time.Second,
+		// A configured peer must not redirect this proxy to an arbitrary URL.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	resp, err := client.Do(req)
 	if err != nil {

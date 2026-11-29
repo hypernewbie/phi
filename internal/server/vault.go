@@ -69,14 +69,36 @@ func (app *Server) vaultKey() ([]byte, error) {
 			return nil, err
 		}
 	}
-	// Write through a temporary file so a crash never leaves a half key.
-	tmp := fmt.Sprintf("%s.tmp-%d", path, os.Getpid())
-	if err := os.WriteFile(tmp, key, 0o600); err != nil {
+	// Publish a fully written key without replacing a key created by another
+	// goroutine or process. Rename would overwrite the winner on Unix.
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".kanban-key-*")
+	if err != nil {
 		return nil, err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(key); err != nil {
+		tmp.Close()
 		return nil, err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return nil, err
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, err
+	}
+	if err := os.Link(tmp.Name(), path); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		existing, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return nil, readErr
+		}
+		if len(existing) != 32 {
+			return nil, fmt.Errorf("the vault key file is malformed")
+		}
+		return existing, nil
 	}
 	return key, nil
 }

@@ -43,6 +43,12 @@ const (
 	kanbanMaxErrorBytes = 64 << 10
 )
 
+// Do not let an upstream redirect send a password, token, or request body
+// to a different origin. The configured instance must serve its own API.
+var kanbanHTTPClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 // kanbanUpstreamError is one upstream failure with the status the client
 // should see and the wait before a retry is allowed.
 type kanbanUpstreamError struct {
@@ -59,6 +65,7 @@ type kanbanLoginCall struct {
 	done  chan struct{}
 	token string
 	err   error
+	stale bool
 }
 
 // kanbanCredentials reads the configured Vikunja instance and its credentials.
@@ -121,6 +128,9 @@ func (app *Server) kanbanEnsureToken(ctx context.Context) (string, error) {
 			app.kanbanMu.Unlock()
 			select {
 			case <-call.done:
+				if call.stale {
+					continue
+				}
 				if call.err != nil {
 					return "", call.err
 				}
@@ -145,6 +155,7 @@ func (app *Server) kanbanEnsureToken(ctx context.Context) (string, error) {
 			}
 		}
 		call := &kanbanLoginCall{done: make(chan struct{})}
+		generation := app.kanbanGeneration
 		app.kanbanLoginCall = call
 		app.kanbanMu.Unlock()
 
@@ -152,6 +163,12 @@ func (app *Server) kanbanEnsureToken(ctx context.Context) (string, error) {
 
 		app.kanbanMu.Lock()
 		app.kanbanLoginCall = nil
+		if generation != app.kanbanGeneration {
+			call.stale = true
+			app.kanbanMu.Unlock()
+			close(call.done)
+			continue
+		}
 		app.kanbanLastLogin = time.Now()
 		app.kanbanLoginFailed = err != nil
 		if err != nil {
@@ -206,7 +223,7 @@ func (app *Server) kanbanLogin(ctx context.Context) (kanbanLoginToken, error) {
 		}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := kanbanHTTPClient.Do(req)
 	if err != nil {
 		return kanbanLoginToken{}, &kanbanUpstreamError{
 			status:  http.StatusBadGateway,
@@ -334,12 +351,14 @@ func kanbanTokenExpiry(token string) (time.Time, bool) {
 	return expiry, true
 }
 
-// kanbanDropToken forgets the cached token but keeps the cooldown: a 401
-// means the token was stale, not that the instance is angry.
-func (app *Server) kanbanDropToken() {
+// kanbanDropToken forgets the token only if the 401 used the current one.
+// A late response for a previous token must not invalidate its replacement.
+func (app *Server) kanbanDropToken(used string) {
 	app.kanbanMu.Lock()
-	app.kanbanToken = ""
-	app.kanbanTokenExpiry = time.Time{}
+	if used != "" && app.kanbanToken == used {
+		app.kanbanToken = ""
+		app.kanbanTokenExpiry = time.Time{}
+	}
 	app.kanbanMu.Unlock()
 }
 

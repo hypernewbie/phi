@@ -113,6 +113,7 @@ type Server struct {
 	kanbanLastLogin     time.Time
 	kanbanLoginFailed   bool
 	kanbanLoginCall     *kanbanLoginCall
+	kanbanGeneration    uint64
 }
 
 // New constructs an application without opening files, starting goroutines, or

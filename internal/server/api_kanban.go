@@ -86,9 +86,10 @@ func (app *Server) handleKanbanVault(w http.ResponseWriter, r *http.Request) {
 // disconnect, or a changed instance all start from scratch.
 func (app *Server) kanbanDropSession() {
 	app.kanbanMu.Lock()
+	app.kanbanGeneration++
 	app.kanbanToken = ""
 	app.kanbanTokenExpiry = time.Time{}
-	app.kanbanCooldownUntil = time.Time{}
+	// An upstream rate limit applies across credential changes too.
 	app.kanbanMu.Unlock()
 }
 
@@ -102,7 +103,7 @@ func (app *Server) handleKanbanSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	token, err := app.kanbanEnsureToken(r.Context())
+	_, err := app.kanbanEnsureToken(r.Context())
 	if err != nil {
 		app.kanbanWriteError(w, err)
 		return
@@ -115,9 +116,8 @@ func (app *Server) handleKanbanSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":      true,
-		"url":     baseURL,
-		"session": strings.TrimSpace(token[:min(len(token), 8)]) + "…",
+		"ok":  true,
+		"url": baseURL,
 	})
 }
 
@@ -143,9 +143,14 @@ func (app *Server) handleKanbanAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Bad Kanban path", http.StatusBadRequest)
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, kanbanMaxBodyBytes))
+	body, err := io.ReadAll(io.LimitReader(r.Body, kanbanMaxBodyBytes+1))
 	if err != nil {
 		http.Error(w, "Could not read the request body", http.StatusBadRequest)
+		return
+	}
+
+	if len(body) > kanbanMaxBodyBytes {
+		http.Error(w, "Kanban request body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 
@@ -157,13 +162,17 @@ func (app *Server) handleKanbanAPI(w http.ResponseWriter, r *http.Request) {
 	if status == http.StatusUnauthorized {
 		// One refresh, then one replay. The upstream answers 401 before it
 		// applies anything, so a replay is safe for every method.
-		app.kanbanDropToken()
+		// A late 401 for an old token must not discard a newer session.
+		usedToken := strings.TrimPrefix(resp.Request.Header.Get("Authorization"), "Bearer ")
+		resp.Body.Close()
+		app.kanbanDropToken(usedToken)
 		resp, status, err = app.kanbanForward(r.Context(), r.Method, target, body, r.Header.Get("Content-Type"))
 		if err != nil {
 			app.kanbanWriteError(w, err)
 			return
 		}
 		if status == http.StatusUnauthorized {
+			resp.Body.Close()
 			app.kanbanWriteError(w, &kanbanUpstreamError{
 				status:  http.StatusUnauthorized,
 				message: "The Kanban session expired. Sign in again.",
@@ -172,6 +181,13 @@ func (app *Server) handleKanbanAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	defer resp.Body.Close()
+	if status >= http.StatusMultipleChoices && status < http.StatusBadRequest {
+		app.kanbanWriteError(w, &kanbanUpstreamError{
+			status:  http.StatusBadGateway,
+			message: "The Kanban server redirected its API request.",
+		})
+		return
+	}
 	kanbanCopyResponse(w, resp)
 }
 
@@ -182,13 +198,13 @@ func (app *Server) kanbanForward(ctx context.Context, method, target string, bod
 		return nil, 0, err
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, kanbanRequestTimeout)
-	defer cancel()
 	var reader io.Reader
 	if len(body) > 0 {
 		reader = strings.NewReader(string(body))
 	}
 	req, err := http.NewRequestWithContext(reqCtx, method, target, reader)
 	if err != nil {
+		cancel()
 		return nil, 0, &kanbanUpstreamError{
 			status:  http.StatusBadGateway,
 			message: "The Kanban request could not be built.",
@@ -198,14 +214,27 @@ func (app *Server) kanbanForward(ctx context.Context, method, target string, bod
 		req.Header.Set("Content-Type", contentType)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := kanbanHTTPClient.Do(req)
 	if err != nil {
+		cancel()
 		return nil, 0, &kanbanUpstreamError{
 			status:  http.StatusBadGateway,
 			message: "The Kanban server could not be reached: " + err.Error(),
 		}
 	}
+	resp.Body = &kanbanResponseBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, resp.StatusCode, nil
+}
+
+type kanbanResponseBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *kanbanResponseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
 }
 
 // kanbanCopyResponse copies the upstream answer to the client. Set-Cookie is
