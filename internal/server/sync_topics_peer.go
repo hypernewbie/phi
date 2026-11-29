@@ -464,7 +464,7 @@ func (r *syncTopicPeerRegistry) control(app *Server, conn *syncTopicPeerConn, fr
 		return
 	}
 	seq, ok := parsePeerCounter(frame.Control, false)
-	if !ok || !validPeerControl(frame) {
+	if !ok || (seq == math.MaxUint64 && frame.Action != "retire_cohort") || !validPeerControl(frame) {
 		_ = conn.write(syncTopicPeerFrame{Type: "result", Epoch: frame.Epoch, Fence: frame.Fence, Stream: frame.Stream, Control: frame.Control, Result: "refused", Reason: "invalid"})
 		return
 	}
