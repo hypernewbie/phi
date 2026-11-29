@@ -251,9 +251,15 @@ func TestPiBridgeInjectsExtensionOnlyForForeignCoders(t *testing.T) {
 }
 
 // workspaceProjectDir returns the default-store project directory for cwd.
+// The encoding mirrors piSessionDirectory, including the Windows drive colon.
 func workspaceProjectDir(cwd string) string {
-	name := strings.ReplaceAll(strings.Trim(filepath.ToSlash(cwd), "/"), "/", "-")
-	return filepath.Join(os.Getenv("HOME"), ".pi", "agent", "sessions", "--"+name+"--")
+	return workspaceProjectDirAt(os.Getenv("HOME"), cwd)
+}
+
+func workspaceProjectDirAt(home, cwd string) string {
+	normalized := strings.ReplaceAll(strings.Trim(filepath.ToSlash(cwd), "/"), ":", "-")
+	name := strings.ReplaceAll(normalized, "/", "-")
+	return filepath.Join(home, ".pi", "agent", "sessions", "--"+name+"--")
 }
 
 // writeWorkspaceSessionFile writes one Pi-format session under the default
@@ -740,10 +746,7 @@ func TestRestorePiPsiFailurePolicy(t *testing.T) {
 // writePiSessionFile creates a Pi-format session that ListPiSessions accepts.
 func writePiSessionFile(t *testing.T, home, id string) {
 	t.Helper()
-	// Pi names the project directory from the absolute cwd as given, not its
-	// symlink-resolved form.
-	name := strings.ReplaceAll(strings.Trim(filepath.ToSlash(home), "/"), "/", "-")
-	dir := filepath.Join(home, ".pi", "agent", "sessions", "--"+name+"--")
+	dir := workspaceProjectDirAt(home, home)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
