@@ -58,6 +58,7 @@ terminal-hidden-geometry.spec.ts › hidden font-family preserves cursor-address
 terminal-hidden-geometry.spec.ts › hidden font-size preserves cursor-addressed output through activation
 terminal-hidden-geometry.spec.ts › hidden live-gap preserves cursor-addressed output through activation
 terminal-hidden-geometry.spec.ts › initial background attachment never fits the hidden panel, including its open fallback
+terminal-history-race.spec.ts › a pane that outruns the retained window still paints its history
 terminal-toolbar.spec.ts › terminal toolbar on desktop › reloads the selected terminal and confirms close-all without closing
 terminal-toolbar.spec.ts › terminal toolbar on mobile › reloads the selected terminal and confirms close-all without closing
 version-badge.spec.ts › source builds show the current version in the sidebar and changelog title
