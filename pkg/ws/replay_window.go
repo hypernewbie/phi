@@ -1,5 +1,7 @@
 package ws
 
+import "time"
+
 // replayWindow is the RAM-only retained-output authority for one pane.
 //
 // It holds at most capBytes of recent output plus the resize markers that
@@ -34,6 +36,19 @@ type replayWindow struct {
 	// without any marker before it.
 	baseCols uint16
 	baseRows uint16
+
+	// ringStart is the absolute position of the ring's oldest byte. The
+	// head alone cannot say it: a standing lease freezes the ring while
+	// the head keeps moving.
+	ringStart uint64
+
+	// leaseFloor is a certified floor: the bytes from it stay servable
+	// until leaseUntil, even while the pane keeps producing. leaseTail
+	// holds the output produced during that promise, so the ring keeps
+	// the certified bytes instead of evicting them.
+	leaseFloor uint64
+	leaseUntil time.Time
+	leaseTail  []byte
 }
 
 const (
@@ -86,11 +101,10 @@ func (w *replayWindow) used() int {
 // physicalFloor is the first byte the ring still holds. With retention
 // disabled every byte has expired, so the floor equals head.
 func (w *replayWindow) physicalFloor() uint64 {
-	used := uint64(w.used())
-	if used >= w.head {
-		return 0
+	if w.ring == nil {
+		return w.head
 	}
-	return w.head - used
+	return w.ringStart
 }
 
 // floor is the first byte a replay can serve. It is the physical floor,
@@ -109,10 +123,133 @@ func (w *replayWindow) write(p []byte) {
 	if w == nil || len(p) == 0 {
 		return
 	}
+	if w.leaseActive() {
+		// A certified floor is a promise: the bytes from it stay
+		// servable. New output waits beside them instead of evicting
+		// them, so the client that asked for them can come back.
+		if len(w.leaseTail)+len(p) <= w.leaseCapacity() {
+			w.leaseTail = append(w.leaseTail, p...)
+			w.head += uint64(len(p))
+			return
+		}
+		// The promise reached its memory bound. Fold the waiting bytes
+		// back into the ring and let the floor move on.
+		w.endLease()
+	}
 	if w.ring != nil {
 		w.ring.Write(p)
 	}
 	w.head += uint64(len(p))
+	if w.ring != nil {
+		w.ringStart = w.head - uint64(w.used())
+	}
+	w.dropExpiredMarkers()
+}
+
+// leaseDuration is how long a certified floor stays servable. A client
+// that was refused comes back within one round trip; the bound keeps a
+// forgotten promise from pinning a pane's window forever.
+var leaseDuration = 10 * time.Second
+
+// leaseCapacity bounds the bytes a promise may hold beside the window.
+// A promised floor only has to survive until the client that asked for
+// it comes back, but the window's own size is not a good bound in either
+// direction: too small for a fast producer (a 64 KiB window floods in a
+// moment, so the promise would expire before the retry), too large for a
+// pane near the 32 MiB ceiling (the promise would double it).
+func (w *replayWindow) leaseCapacity() int {
+	capacity := w.capacity()
+	if capacity < leaseMinBytes {
+		capacity = leaseMinBytes
+	}
+	if capacity > leaseMaxBytes {
+		capacity = leaseMaxBytes
+	}
+	return capacity
+}
+
+const (
+	// leaseMinBytes is the smallest promise a pane may hold.
+	leaseMinBytes = 4 << 20
+
+	// leaseMaxBytes is the most a promise may add to one pane.
+	leaseMaxBytes = 8 << 20
+)
+
+// leaseActive reports whether a certified floor still stands.
+func (w *replayWindow) leaseActive() bool {
+	if w == nil || w.leaseUntil.IsZero() {
+		return false
+	}
+	if !time.Now().Before(w.leaseUntil) {
+		w.endLease()
+		return false
+	}
+	return true
+}
+
+// certifyFloor promises that the bytes from floor stay servable for one
+// round trip. The window keeps them and parks later output beside them.
+//
+// The refusal a client receives names the floor it can still serve. Without
+// this promise the client is one round trip behind a moving floor: it asks
+// for the floor the server certified, the floor moved again while the
+// request was in flight, and the client never catches up. It gives up on
+// the history and shows live output only.
+func (w *replayWindow) certifyFloor(floor uint64) {
+	if w == nil || w.ring == nil {
+		return
+	}
+	if w.leaseActive() && w.leaseFloor == floor {
+		// The promise is already standing: keep it alive for the
+		// client that is paging through it.
+		w.leaseUntil = time.Now().Add(leaseDuration)
+		return
+	}
+	w.endLease()
+	w.leaseFloor = floor
+	w.leaseUntil = time.Now().Add(leaseDuration)
+	w.leaseTail = nil
+}
+
+// refreshLease keeps a standing promise alive for a client that is paging
+// through the certified bytes. It never starts one: a promise begins with
+// a refusal.
+func (w *replayWindow) refreshLease(floor uint64) {
+	if w == nil || w.leaseUntil.IsZero() || w.leaseFloor != floor {
+		return
+	}
+	if w.leaseActive() {
+		w.leaseUntil = time.Now().Add(leaseDuration)
+	}
+}
+
+// endLease drops a standing promise. The waiting bytes become the ring's
+// content, so the floor moves on to them.
+func (w *replayWindow) endLease() {
+	if w == nil {
+		return
+	}
+	if len(w.leaseTail) == 0 {
+		w.leaseUntil = time.Time{}
+		w.leaseFloor = 0
+		return
+	}
+	capacity := w.capacity()
+	tail := w.leaseTail
+	if capacity > 0 && len(tail) > capacity {
+		tail = tail[len(tail)-capacity:]
+	}
+	if capacity > 0 {
+		ring := NewRingBuffer(capacity)
+		ring.Write(tail)
+		w.ring = ring
+		used, _ := ring.Stats()
+		w.ringStart = w.head - uint64(used)
+	}
+	w.leaseTail = nil
+	w.leaseUntil = time.Time{}
+	w.leaseFloor = 0
 	w.dropExpiredMarkers()
 }
 
@@ -237,7 +374,32 @@ func (w *replayWindow) rangeView(from, through uint64) []byte {
 	if from < floor {
 		return nil
 	}
-	return w.ring.RangeView(int(from-floor), int(through-floor))
+	// The ring holds the certified bytes; the tail holds what the pane
+	// produced while the promise stood.
+	ringEnd := floor + uint64(w.used())
+	if through <= ringEnd {
+		return w.ring.RangeView(int(from-floor), int(through-floor))
+	}
+	out := make([]byte, 0, through-from)
+	if from < ringEnd {
+		out = append(out, w.ring.RangeView(int(from-floor), int(ringEnd-floor))...)
+		from = ringEnd
+	}
+	tailStart := ringEnd
+	if from >= tailStart && through > tailStart {
+		lo := int(from - tailStart)
+		hi := int(through - tailStart)
+		if hi > len(w.leaseTail) {
+			hi = len(w.leaseTail)
+		}
+		if lo < hi {
+			out = append(out, w.leaseTail[lo:hi]...)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // markersBetween returns retained markers in [from, through] whose

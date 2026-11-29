@@ -918,11 +918,19 @@ func (h *Hub) Replay(paneID string, req ReplayRequest) (ReplayPage, error) {
 	floor := w.floor()
 	expired := func() (ReplayPage, error) {
 		info := ph.replayWindowLocked()
+		// The refusal names the floor this pane can still serve, so
+		// that floor becomes a promise: the bytes from it stay servable
+		// while the client comes back for them. Without the promise a
+		// client that attaches to a producing pane is one round trip
+		// behind the floor and never catches up.
+		w.certifyFloor(info.Oldest)
 		return ReplayPage{Position: &info}, ErrReplayExpired
 	}
 	if req.From < floor {
 		return expired()
 	}
+	// A client paging through certified bytes keeps its promise alive.
+	w.refreshLease(floor)
 	if req.From > head {
 		return ReplayPage{}, fmt.Errorf("%w: from past head", ErrReplayBadRequest)
 	}
