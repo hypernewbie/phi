@@ -15,6 +15,10 @@ import (
 type SavedTab struct {
 	PTYInstanceSnapshot
 	ExtraArgs []string `json:"extra_args,omitempty"`
+	// SessionPath is the validated native transcript this pane was restored
+	// from. It is private restore intent: the public terminal DTO never
+	// exposes it, and a native ID change clears it.
+	SessionPath string `json:"session_path,omitempty"`
 }
 
 // Restore holds automatic snapshot writes until every saved slot has been
@@ -112,6 +116,11 @@ func (m *Manager) BindSession(inst *PTYInstance, id string) {
 		return
 	}
 	inst.mu.Lock()
+	if inst.SessionID != id {
+		// The stored path belongs to the previous native identity. A
+		// repeated Hello for the same ID keeps the restore hint.
+		inst.sessionPath = ""
+	}
 	inst.SessionID = id
 	inst.mu.Unlock()
 	_ = m.scheduleSave()

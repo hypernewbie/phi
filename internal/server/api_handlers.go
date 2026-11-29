@@ -359,6 +359,9 @@ type SpawnRequest struct {
 	PiMode string `json:"pi_mode,omitempty"`
 	Cols   uint16 `json:"cols,omitempty"`
 	Rows   uint16 `json:"rows,omitempty"`
+	// resumeFile is the validated session path for a default-store Pi/Psi
+	// restore. It is the CLI operand only; SessionID stays the pane identity.
+	resumeFile string
 }
 
 func (app *Server) terminalOpenCodeMode(inst *pty.PTYInstance) string {

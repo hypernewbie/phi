@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -62,8 +63,9 @@ func (app *Server) spawnTerminal(ctx context.Context, c coders.Coder, req SpawnR
 	// missing Pi session as fresh instead of launching a dead pane; the UI
 	// restart sends the pane's ID back through this same path. This guard
 	// stays Pi-only: Psi writes to the same file store, but its resume
-	// behaviour is Psi's own, and this path adds no policy for it.
-	if c.ID == "pi" && c.SessionSource == "pi_files" && effectivePiMode(c) == piModePi && req.SessionID != "" {
+	// behaviour is Psi's own, and this path adds no policy for it. A verified
+	// restore already carries its validated file and skips this ID-only check.
+	if req.resumeFile == "" && c.ID == "pi" && c.SessionSource == "pi_files" && effectivePiMode(c) == piModePi && req.SessionID != "" {
 		cwd := req.Cwd
 		if cwd == "" {
 			cwd = c.DefaultCwd
@@ -103,7 +105,14 @@ func (app *Server) spawnTerminal(ctx context.Context, c coders.Coder, req SpawnR
 	if id == "" && len(bridgeExtArgs) == 0 {
 		c, id = coders.FreshSession(c)
 	}
-	plan, err := coders.ResolveLaunch(c, coders.SpawnRequest{Coder: req.Coder, Cwd: req.Cwd, SessionID: req.SessionID, ExtraArgs: req.ExtraArgs, ExtensionArgs: bridgeExtArgs}, coders.LaunchOptions{
+	// A validated restore uses its exact file as the CLI operand while the
+	// header ID stays the live pane identity. Explicit spawns keep the old
+	// single ID reference.
+	resumeRef := req.SessionID
+	if req.resumeFile != "" {
+		resumeRef = req.resumeFile
+	}
+	plan, err := coders.ResolveLaunch(c, coders.SpawnRequest{Coder: req.Coder, Cwd: req.Cwd, SessionID: resumeRef, ExtraArgs: req.ExtraArgs, ExtensionArgs: bridgeExtArgs}, coders.LaunchOptions{
 		Config: coders.ConfigView{PiOffline: cfg.PiOffline, ClaudeDangerouslySkipPermissions: cfg.ClaudeDangerouslySkipPermissions}, DefaultCwd: app.activeCWD,
 	})
 	if err != nil {
@@ -208,6 +217,9 @@ func (app *Server) restoreSavedTabs() {
 	pty.SortSavedTabs(tabs)
 	seen := map[string]bool{}
 	jobs := make(chan pty.SavedTab)
+	// Restore lookups can block on a slow disk after their caller gives up.
+	// Four slots bound the outstanding Pi resolvers for the whole run.
+	lookupSlots := make(chan struct{}, 4)
 	var workers sync.WaitGroup
 	// Bounded parallel startup: slow/broken native history must not hold up
 	// every other backend or require a separate supervisor process.
@@ -216,7 +228,7 @@ func (app *Server) restoreSavedTabs() {
 		go func() {
 			defer workers.Done()
 			for tab := range jobs {
-				app.restoreSavedTab(tab)
+				app.restoreSavedTabWithSlots(tab, lookupSlots)
 			}
 		}()
 	}
@@ -235,6 +247,10 @@ func (app *Server) restoreSavedTabs() {
 }
 
 func (app *Server) restoreSavedTab(tab pty.SavedTab) {
+	app.restoreSavedTabWithSlots(tab, nil)
+}
+
+func (app *Server) restoreSavedTabWithSlots(tab pty.SavedTab, lookupSlots chan struct{}) {
 	cfg := app.loadConfig()
 	c, known := app.coders.Get(tab.Coder)
 	if !known {
@@ -255,6 +271,8 @@ func (app *Server) restoreSavedTab(tab pty.SavedTab) {
 			c = coders.OpenCodeTUI(c)
 		}
 	}
+	piModeUnavailable := false
+	var piModeErr error
 	if known && c.ID == "pi" {
 		// A saved pane keeps the agent it was created with; the configured
 		// default only affects new panes. Unknown saved modes fall back to Pi.
@@ -265,7 +283,8 @@ func (app *Server) restoreSavedTab(tab pty.SavedTab) {
 		if selected, err := selectPiLaunch(c, savedMode, false, cfg); err == nil {
 			c = selected
 		} else {
-			log.Printf("[tabs] %s: saved agent unavailable (%v); restoring as Pi", tab.ID, err)
+			piModeUnavailable = true
+			piModeErr = err
 		}
 	}
 	req := SpawnRequest{Coder: c.ID, Cwd: tab.Cwd, Workspace: tab.Workspace, Title: tab.Title, SessionID: tab.SessionID, ExtraArgs: tab.ExtraArgs}
@@ -274,6 +293,36 @@ func (app *Server) restoreSavedTab(tab pty.SavedTab) {
 	}
 	if !known {
 		req.ExtraArgs = nil
+	}
+	// The default Pi/Psi store restores only a validated session file. An
+	// explicit store or resume override keeps the pre-existing launch path.
+	defaultPiRestore := known && c.ID == "pi" && c.SessionSource == "pi_files" && !piRestoreHasExplicitOverride(c, tab.ExtraArgs)
+	if defaultPiRestore && piModeUnavailable {
+		log.Printf("[tabs] %s: saved agent unavailable (%v); leaving pane unopened", tab.ID, piModeErr)
+		return
+	}
+	if piModeUnavailable {
+		log.Printf("[tabs] %s: saved agent unavailable (%v); restoring as Pi", tab.ID, piModeErr)
+	}
+	if defaultPiRestore {
+		if tab.SessionID == "" {
+			log.Printf("[tabs] %s: no saved session reference; leaving pane unopened", tab.ID)
+			return
+		}
+		resolved, err := app.resolvePiRestore(lookupSlots, tab.Cwd, tab.SessionID, tab.SessionPath)
+		if err != nil {
+			log.Printf("[tabs] %s: native session lookup failed (%v); leaving pane unopened", tab.ID, err)
+			return
+		}
+		req.SessionID = resolved.ID
+		req.resumeFile = resolved.SessionPath
+		opts := pty.SpawnOptions{ID: tab.ID, Pinned: tab.Pinned, Marked: tab.Marked, PiMode: tab.PiMode, SessionPath: resolved.SessionPath}
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		if _, err := app.spawnTerminal(ctx, c, req, cfg, opts, true); err != nil {
+			log.Printf("[tabs] %s: verified session launch failed: %v; leaving pane unopened", tab.ID, err)
+		}
+		return
 	}
 	if info, err := os.Stat(req.Cwd); err != nil || !info.IsDir() {
 		req.Cwd = app.activeCWD
@@ -334,6 +383,70 @@ func (app *Server) restoreSavedTab(tab pty.SavedTab) {
 	if err := attempt(coders.NewManager().MustGet("bash"), true); err != nil {
 		log.Printf("[tabs] %s: Shell unavailable; continuing startup: %v", tab.ID, err)
 	}
+}
+
+func (app *Server) resolvePiRestore(slots chan struct{}, cwd, reference, pathHint string) (session.Session, error) {
+	if slots != nil {
+		select {
+		case slots <- struct{}{}:
+		default:
+			return session.Session{}, fmt.Errorf("Pi restore lookup capacity is full")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	type result struct {
+		session session.Session
+		err     error
+	}
+	resolved := make(chan result, 1)
+	go func() {
+		if slots != nil {
+			// The slot belongs to the lookup, not to a caller that stopped
+			// waiting: a hung filesystem call keeps its slot until it returns.
+			defer func() { <-slots }()
+		}
+		item, err := session.ResolvePiRestoreSession(ctx, cwd, reference, pathHint)
+		resolved <- result{item, err}
+	}()
+	select {
+	case item := <-resolved:
+		return item.session, item.err
+	case <-ctx.Done():
+		return session.Session{}, ctx.Err()
+	}
+}
+
+// piRestoreHasExplicitOverride reports settings that change the agent's
+// effective store or resume operand. Those launches stay on their existing
+// restore branch; this plan does not parse an opaque command wrapper.
+func piRestoreHasExplicitOverride(c coders.Coder, extraArgs []string) bool {
+	for key := range c.Env {
+		switch strings.ToUpper(key) {
+		case "PI_CODING_AGENT_DIR", "PSI_CODING_AGENT_DIR", "HOME", "USERPROFILE":
+			return true
+		}
+	}
+	if os.Getenv("PI_CODING_AGENT_DIR") != "" || os.Getenv("PSI_CODING_AGENT_DIR") != "" {
+		return true
+	}
+	args := make([]string, 0, len(c.Args)+len(extraArgs))
+	args = append(args, c.Args...)
+	args = append(args, extraArgs...)
+	for _, arg := range args {
+		if arg == "--" {
+			return true
+		}
+		name := arg
+		if index := strings.IndexByte(name, '='); index >= 0 {
+			name = name[:index]
+		}
+		switch name {
+		case "--session-dir", "--session", "--session-id", "--continue", "-c", "--resume", "-r", "--no-session":
+			return true
+		}
+	}
+	return false
 }
 
 // piBridgeInjectsExtension reports whether a coder receives the bundled Phi
