@@ -711,7 +711,9 @@ func TestControlSpawnIncludesBootstrapSnapshot(t *testing.T) {
 		t.Fatalf("spawn calls = %d, want 1", calls.Load())
 	}
 	snapshot := res.GetSpawn().GetSession()
-	if snapshot.GetLastSeq() != 3 || len(snapshot.GetMessages()) != 0 {
+	// Required bootstrap is get_state + get_session_stats only; the
+	// optional catalog read publishes its own later sequenced event.
+	if snapshot.GetLastSeq() != 2 || len(snapshot.GetMessages()) != 0 {
 		t.Fatalf("spawn snapshot did not include the bootstrap events: %+v", snapshot)
 	}
 }
@@ -749,55 +751,221 @@ func TestControlSpawnHydrateUsesCurrentSnapshot(t *testing.T) {
 
 func TestControlSpawnBootstrapsHydrateState(t *testing.T) {
 	child := newControlFakeChild()
-	commands := make(chan string, 3)
-	respondControlCommands(child, func(command map[string]any) (any, bool, string) {
-		kind, _ := command["type"].(string)
-		commands <- kind
-		switch kind {
-		case "get_state":
-			return map[string]any{
-				"model":               map[string]any{"name": "pi-4"},
-				"thinkingLevel":       "high",
-				"isStreaming":         false,
-				"isCompacting":        false,
-				"pendingMessageCount": 0,
-			}, true, ""
-		case "get_session_stats":
-			return map[string]any{
-				"tokens": map[string]any{
-					"input": 11, "output": 22, "cacheRead": 33, "cacheWrite": 44,
-				},
-				"contextUsage": map[string]any{"tokens": 55, "contextWindow": 66},
-			}, true, ""
-		case "get_commands":
-			return map[string]any{"commands": []map[string]any{
-				{"source": "skill", "name": "review"},
-				{"source": "extension", "name": "ignored"},
-			}}, true, ""
-		default:
-			return nil, false, "unexpected command"
+	commands := make(chan string, 8)
+	// The get_commands reply is held back until the test releases it:
+	// the child command reader keeps running the whole time, so the
+	// barrier holds exactly one reply and nothing else.
+	release := make(chan string, 1)
+	go func() {
+		for command := range child.commands {
+			kind, _ := command["type"].(string)
+			commands <- kind
+			answer := func(data map[string]any, success bool) {
+				response := map[string]any{
+					"type":    "response",
+					"id":      command["id"],
+					"command": kind,
+					"success": success,
+					"data":    data,
+				}
+				if !success {
+					response["error"] = "held"
+				}
+				encoded, _ := json.Marshal(response)
+				_, _ = child.stdoutW.Write(append(encoded, '\n'))
+			}
+			switch kind {
+			case "get_state":
+				answer(map[string]any{
+					"model":               map[string]any{"name": "pi-4"},
+					"thinkingLevel":       "high",
+					"isStreaming":         false,
+					"isCompacting":        false,
+					"pendingMessageCount": 0,
+				}, true)
+			case "get_session_stats":
+				answer(map[string]any{
+					"tokens": map[string]any{
+						"input": 11, "output": 22, "cacheRead": 33, "cacheWrite": 44,
+					},
+					"contextUsage": map[string]any{"tokens": 55, "contextWindow": 66},
+				}, true)
+			case "get_commands":
+				id := command["id"]
+				go func() {
+					<-release
+					_ = id
+					answer(map[string]any{"commands": []map[string]any{
+						{"source": "skill", "name": "review", "description": "review a diff"},
+						{"source": "extension", "name": "ext-cmd"},
+					}}, true)
+				}()
+			default:
+				answer(nil, false)
+			}
 		}
-	})
+	}()
 	mgr := rpc.NewManagerWithSpawner(func(rpc.SpawnOptions) (rpc.Cmd, rpc.WriteCloser, rpc.ReadCloser, error) {
 		return child, child.stdinW, child.stdoutR, nil
 	})
 	c := helloDial(t, mgr)
 	sid := spawnControlSession(t, c, "/w/demo")
-	hydrate := mustCall(t, c, &wspb.ControlCall{
-		Id:   "hyd",
-		Call: &wspb.ControlCall_Hydrate{Hydrate: &wspb.HydrateCall{Sid: sid}},
-	})
-	state := hydrate.GetHydrate().GetSession().GetState()
+
+	// Required bootstrap metadata is visible immediately.
+	state := func() *wspb.ControlState {
+		hydrate := mustCall(t, c, &wspb.ControlCall{
+			Id:   "hyd",
+			Call: &wspb.ControlCall_Hydrate{Hydrate: &wspb.HydrateCall{Sid: sid}},
+		})
+		return hydrate.GetHydrate().GetSession().GetState()
+	}()
 	if state.GetModel() != "pi-4" || state.GetThinking() != "high" || state.GetInputTokens() != 11 ||
 		state.GetOutputTokens() != 22 || state.GetCacheReadTokens() != 33 || state.GetCacheWriteTokens() != 44 ||
-		state.GetContextUsedTokens() != 55 || state.GetContextWindowTokens() != 66 ||
-		strings.Join(state.GetSkills(), ",") != "review" {
+		state.GetContextUsedTokens() != 55 || state.GetContextWindowTokens() != 66 {
 		t.Fatalf("hydrate state is missing bootstrap metadata: %+v", state)
 	}
+	// The held catalog reply does not block a normal control operation.
+	mustCall(t, c, &wspb.ControlCall{
+		Id:   "gst",
+		Call: &wspb.ControlCall_GetState{GetState: &wspb.GetStateCall{Sid: sid}},
+	})
 	got := []string{<-commands, <-commands, <-commands}
 	want := []string{"get_state", "get_session_stats", "get_commands"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("startup commands = %v, want %v", got, want)
+	}
+
+	// Release the held reply: the optional read publishes one
+	// sequenced catalog event, and the next hydrate carries it.
+	release <- "go"
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		inst, err := mgr.Lookup(sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, st := inst.SnapshotStateCopy(); st.HasCommands {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("catalog event never landed")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	state = func() *wspb.ControlState {
+		hydrate := mustCall(t, c, &wspb.ControlCall{
+			Id:   "hyd2",
+			Call: &wspb.ControlCall_Hydrate{Hydrate: &wspb.HydrateCall{Sid: sid}},
+		})
+		return hydrate.GetHydrate().GetSession().GetState()
+	}()
+	catalog := state.GetCommandsCatalog()
+	if catalog == nil || len(catalog.GetCommands()) != 2 ||
+		catalog.GetCommands()[0].GetName() != "review" ||
+		catalog.GetCommands()[0].GetDescription() != "review a diff" ||
+		catalog.GetCommands()[1].GetName() != "ext-cmd" {
+		t.Fatalf("hydrate did not return the catalog: %+v", catalog)
+	}
+	// The skill-name projection stays intact for the picker.
+	if strings.Join(state.GetSkills(), ",") != "review" {
+		t.Fatalf("hydrate skills = %v, want [review]", state.GetSkills())
+	}
+}
+
+// A child exit after spawn preserves the normal exit state. The
+// catalog reply is held until the exit has settled, so its publication
+// can only be refused by the fence: the waiter is gone, and no late
+// answer may restore a catalog onto the exit state.
+func TestControlSpawnChildExitLeavesExitStateWithoutCatalog(t *testing.T) {
+	child := newControlFakeChild()
+	// The held reply stays pending until after the exit settles.
+	commands := make(chan map[string]any, 8)
+	release := make(chan string, 1)
+	go func() {
+		for command := range child.commands {
+			commands <- command
+			if command["type"] != "get_commands" {
+				response := map[string]any{
+					"type":    "response",
+					"id":      command["id"],
+					"command": command["type"],
+					"success": true,
+					"data":    map[string]any{},
+				}
+				encoded, _ := json.Marshal(response)
+				_, _ = child.stdoutW.Write(append(encoded, '\n'))
+				continue
+			}
+			id := command["id"]
+			go func() {
+				<-release
+				response := map[string]any{
+					"type":    "response",
+					"id":      id,
+					"command": "get_commands",
+					"success": true,
+					"data": map[string]any{"commands": []map[string]any{
+						{"source": "skill", "name": "late"},
+					}},
+				}
+				encoded, _ := json.Marshal(response)
+				_, _ = child.stdoutW.Write(append(encoded, '\n'))
+			}()
+		}
+	}()
+	mgr := rpc.NewManagerWithSpawner(func(rpc.SpawnOptions) (rpc.Cmd, rpc.WriteCloser, rpc.ReadCloser, error) {
+		return child, child.stdinW, child.stdoutR, nil
+	})
+	c := helloDial(t, mgr)
+	sid := spawnControlSession(t, c, "/w/demo")
+	inst, err := mgr.Lookup(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Wait for the detached request to cross the pipe first.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		found := false
+		for {
+			select {
+			case command := <-commands:
+				if command["type"] == "get_commands" {
+					found = true
+				}
+			default:
+			}
+			if found {
+				break
+			}
+			break
+		}
+		if found {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	_ = child.Kill()
+	for time.Now().Before(deadline) {
+		if _, st := inst.SnapshotStateCopy(); st.Status == "exited" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, st := inst.SnapshotStateCopy(); st.Status != "exited" {
+		t.Fatalf("child exit never settled the instance state: %+v", st)
+	}
+	// The exit has settled and the waiter is gone: release the late
+	// reply and prove it cannot restore a catalog onto the exit state.
+	release <- "late"
+	settle := time.Now().Add(300 * time.Millisecond)
+	for time.Now().Before(settle) {
+		if _, st := inst.SnapshotStateCopy(); st.HasCommands {
+			t.Fatalf("late answer restored metadata onto the exit state: %+v", st)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, st := inst.SnapshotStateCopy(); st.HasCommands || st.Status != "exited" {
+		t.Fatalf("exit state disturbed by a late answer: %+v", st)
 	}
 }
 
@@ -848,6 +1016,12 @@ func TestControlSpawnReusedLeaseDoesNotBootstrapAgain(t *testing.T) {
 			Id:   id,
 			Call: &wspb.ControlCall_Spawn{Spawn: &wspb.SpawnCall{Cwd: proto.String(cwd), SessionPath: proto.String(sessionPath)}},
 		})
+	}
+	// The detached catalog request is asynchronous: wait for it to
+	// cross the pipe instead of asserting a mid-flight count.
+	deadline := time.Now().Add(5 * time.Second)
+	for requestCount.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
 	}
 	if got := requestCount.Load(); got != 3 {
 		t.Fatalf("reused lease issued %d startup requests, want 3 total", got)

@@ -59,6 +59,7 @@ type peer struct {
 	skillsMu           sync.Mutex
 	skillsPending      map[string]chan SkillsResult
 	invokeSkillPending map[string]chan InvokeSkillResult
+	commandsPending    map[string]chan CommandsResult
 
 	syncboardMu        sync.Mutex
 	syncboardHighWater uint64
@@ -102,6 +103,7 @@ func newPeer(generation uint64, sessionID string, stream connectStream) *peer {
 		setThinkingPending: make(map[string]chan SetThinkingResult),
 		skillsPending:      make(map[string]chan SkillsResult),
 		invokeSkillPending: make(map[string]chan InvokeSkillResult),
+		commandsPending:    make(map[string]chan CommandsResult),
 		syncboardPending:   make(map[uint64]struct{}),
 		statePending:       make(map[string]chan struct{}),
 		writerDone:         make(chan struct{}),

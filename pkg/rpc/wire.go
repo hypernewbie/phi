@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/hypernewbie/phi/pkg/session"
 )
@@ -133,33 +135,84 @@ func mergeStatsMetadata(inst *Instance, resp piResponse) bool {
 	return true
 }
 
-func mergeCommandsMetadata(inst *Instance, resp piResponse) bool {
-	var data struct {
-		Commands []struct {
-			Source string `json:"source"`
-			Name   string `json:"name"`
+// CommandCatalogLimits mirror the composer limits in
+// internal/pibridge and bonus/pi-phi/src/protocol.ts: 200 entries,
+// 128-byte names, 256-byte descriptions, all UTF-8. Only the new
+// catalog is bounded; the derived skill names follow the old
+// unbounded projection.
+const (
+	maxCommandCatalogEntries = 200
+	maxCommandNameBytes      = 128
+	maxCommandDescBytes      = 256
+)
+
+// DecodeCommandsCatalog decodes one get_commands answer. A real
+// commands array is required: missing, null, or malformed data leaves
+// ok false, and a real commands: [] is a successful empty catalog.
+// Names must be typed tokens (no whitespace, controls, or path
+// separators); an overlong or unsafe description only omits its
+// description field. The deduplicated skill-name projection follows
+// the old rule and stays intact for the skills picker.
+func DecodeCommandsCatalog(data json.RawMessage) (catalog []CommandInfo, skills []string, ok bool) {
+	var parsed struct {
+		Commands *[]struct {
+			Source      string `json:"source"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
 		} `json:"commands"`
 	}
-	if err := json.Unmarshal(resp.Data, &data); err != nil {
-		return false
+	if err := json.Unmarshal(data, &parsed); err != nil || parsed.Commands == nil {
+		return nil, nil, false
 	}
-	skills := make([]string, 0)
+	catalog = make([]CommandInfo, 0, min(len(*parsed.Commands), maxCommandCatalogEntries))
+	skills = make([]string, 0)
 	seen := make(map[string]struct{})
-	for _, command := range data.Commands {
-		if command.Source != "skill" || command.Name == "" {
+	catalogSeen := make(map[string]struct{})
+	for _, command := range *parsed.Commands {
+		if command.Source == "skill" && command.Name != "" {
+			if _, dup := seen[command.Name]; !dup {
+				seen[command.Name] = struct{}{}
+				skills = append(skills, command.Name)
+			}
+		}
+		// Stop growing the catalog at the cap; the answer stays
+		// successful and the truncation is silent, because a menu row
+		// is best-effort display data.
+		if len(catalog) >= maxCommandCatalogEntries {
 			continue
 		}
-		if _, ok := seen[command.Name]; ok {
+		switch command.Source {
+		case "extension", "prompt", "skill":
+		default:
 			continue
 		}
-		seen[command.Name] = struct{}{}
-		skills = append(skills, command.Name)
+		name := command.Name
+		if _, dup := catalogSeen[name]; dup {
+			// The first valid row of a duplicate name wins.
+			continue
+		}
+		if name == "" ||
+			strings.IndexFunc(name, unicode.IsSpace) >= 0 ||
+			strings.ContainsAny(name, "/\\") ||
+			strings.IndexFunc(name, func(r rune) bool {
+				return r < 0x20 || r == 0x7f
+			}) >= 0 ||
+			len(name) > maxCommandNameBytes {
+			continue
+		}
+		description := command.Description
+		if len(description) > maxCommandDescBytes ||
+			strings.IndexFunc(description, func(r rune) bool {
+				return r < 0x20 || r == 0x7f
+			}) >= 0 {
+			description = ""
+		}
+		catalogSeen[name] = struct{}{}
+		catalog = append(catalog, CommandInfo{
+			Name: name, Description: description, Source: command.Source,
+		})
 	}
-	inst.updateState(func(state *State) bool {
-		state.Skills = skills
-		return true
-	})
-	return true
+	return catalog, skills, true
 }
 
 func applyPiMetadata(inst *Instance, resp piResponse) getStateMetadata {
@@ -194,8 +247,6 @@ func applyPiMetadata(inst *Instance, resp piResponse) getStateMetadata {
 	switch resp.Command {
 	case "get_session_stats":
 		mergeStatsMetadata(inst, resp)
-	case "get_commands":
-		mergeCommandsMetadata(inst, resp)
 	}
 	return getStateMetadata{}
 }
@@ -347,6 +398,18 @@ func (m *Manager) handlePiEvent(inst *Instance, line []byte, ev piEvent) {
 		}
 		waiter := inst.claimWaiter(resp.ID)
 		if waiter == nil {
+			return
+		}
+		if waiter.optional {
+			// An optional waiter owns its metadata: the correlated
+			// response is delivered verbatim, with no read-loop merge
+			// and no published rejection event. The caller publishes
+			// behind its own fence or stays silent.
+			if resp.Command != waiter.command {
+				waiter.result <- pendingResult{err: errors.New("unexpected optional Pi response command")}
+			} else {
+				waiter.result <- pendingResult{response: resp}
+			}
 			return
 		}
 		if resp.Success {

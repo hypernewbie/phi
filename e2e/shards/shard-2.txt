@@ -39,6 +39,8 @@ opencode-mini.spec.ts › configured legacy: launch, restore metadata, and wheel
 opencode-mini.spec.ts › configured mini: launch, restore metadata, and wheel routing agree
 opencode-mini.spec.ts › configured tui: launch, restore metadata, and wheel routing agree
 opencode-mini.spec.ts › right-click Open Mini opts in once, then normal launch remains full TUI
+pi-bridge-skills.spec.ts › M1 stages a real Pi skill without resizing
+pi-bridge-skills.spec.ts › M2 lists live Pi commands without resizing on a phone
 pi-bridge-skills.spec.ts › a busy agent queues the skill as a follow-up
 pi-bridge-skills.spec.ts › bridge-live Pi lists and sends skills, bridge-absent keeps the composer
 pi-bridge-skills.spec.ts › the skills picker lists, filters, and sends on a phone

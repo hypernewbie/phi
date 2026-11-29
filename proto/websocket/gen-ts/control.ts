@@ -169,7 +169,34 @@ export interface ControlState {
    * cost is the session's accumulated spend as Pi reports it. Absent until
    * the first get_session_stats response carries a value.
    */
-  cost?: number | undefined;
+  cost?:
+    | number
+    | undefined;
+  /**
+   * The optional typed autocomplete catalog. An absent message is
+   * unavailable or still pending; a present empty catalog is a
+   * successful empty list. Rows are bounded display fields only.
+   */
+  commandsCatalog?: CommandsCatalog | undefined;
+}
+
+/**
+ * One bounded catalog: extension, prompt, and skill command rows for
+ * the composer menu.
+ */
+export interface CommandsCatalog {
+  commands: CommandEntry[];
+}
+
+/**
+ * One command row. name is the invocation form (including any "skill:"
+ * prefix); source is the host vocabulary "extension" | "prompt" |
+ * "skill".
+ */
+export interface CommandEntry {
+  name: string;
+  description: string;
+  source: string;
 }
 
 /**
@@ -2519,6 +2546,7 @@ function createBaseControlState(): ControlState {
     queueDepth: 0,
     sessionPath: undefined,
     cost: undefined,
+    commandsCatalog: undefined,
   };
 }
 
@@ -2592,6 +2620,9 @@ export const ControlState: MessageFns<ControlState> = {
     }
     if (message.cost !== undefined) {
       writer.uint32(137).double(message.cost);
+    }
+    if (message.commandsCatalog !== undefined) {
+      CommandsCatalog.encode(message.commandsCatalog, writer.uint32(146).fork()).join();
     }
     return writer;
   },
@@ -2745,6 +2776,14 @@ export const ControlState: MessageFns<ControlState> = {
             message.cost = reader.double();
             continue;
           }
+          case 18: {
+            if (tag !== 146) {
+              break;
+            }
+
+            message.commandsCatalog = CommandsCatalog.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2791,6 +2830,143 @@ export const ControlState: MessageFns<ControlState> = {
     message.queueDepth = object.queueDepth ?? 0;
     message.sessionPath = object.sessionPath ?? undefined;
     message.cost = object.cost ?? undefined;
+    message.commandsCatalog = (object.commandsCatalog !== undefined && object.commandsCatalog !== null)
+      ? CommandsCatalog.fromPartial(object.commandsCatalog)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseCommandsCatalog(): CommandsCatalog {
+  return { commands: [] };
+}
+
+export const CommandsCatalog: MessageFns<CommandsCatalog> = {
+  encode(message: CommandsCatalog, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.commands) {
+      CommandEntry.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommandsCatalog {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCommandsCatalog();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.commands.push(CommandEntry.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CommandsCatalog>, I>>(base?: I): CommandsCatalog {
+    return CommandsCatalog.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommandsCatalog>, I>>(object: I): CommandsCatalog {
+    const message = createBaseCommandsCatalog();
+    message.commands = object.commands?.map((e) => CommandEntry.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseCommandEntry(): CommandEntry {
+  return { name: "", description: "", source: "" };
+}
+
+export const CommandEntry: MessageFns<CommandEntry> = {
+  encode(message: CommandEntry, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.description !== "") {
+      writer.uint32(18).string(message.description);
+    }
+    if (message.source !== "") {
+      writer.uint32(26).string(message.source);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CommandEntry {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCommandEntry();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.description = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.source = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CommandEntry>, I>>(base?: I): CommandEntry {
+    return CommandEntry.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CommandEntry>, I>>(object: I): CommandEntry {
+    const message = createBaseCommandEntry();
+    message.name = object.name ?? "";
+    message.description = object.description ?? "";
+    message.source = object.source ?? "";
     return message;
   },
 };

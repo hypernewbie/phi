@@ -197,6 +197,39 @@ func (a *API) HandlePiBridgeSkills(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// HandlePiBridgeCommands serves the live host command catalog for one
+// pane, mirroring the skills route: GET, no-store, the managed-pane
+// resolution, the same one-second request budget, and only bounded
+// display fields plus peer origin in the answer.
+func (a *API) HandlePiBridgeCommands(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	paneID := r.URL.Query().Get("pane")
+	if paneID == "" || len(paneID) > 256 {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), piBridgeOnDemandTimeout)
+	defer cancel()
+	res, err := a.bridgeOrNil().RequestPaneCommands(ctx, paneID)
+	if err != nil {
+		http.Error(w, "pi commands unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	commands := make([]map[string]string, 0, len(res.Commands))
+	for _, c := range res.Commands {
+		commands = append(commands, map[string]string{"name": c.Name, "description": c.Description})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"commands": commands, "truncated": res.Truncated, "unavailable": res.Unavailable,
+		"process_id": res.ProcessID, "generation": strconv.FormatUint(res.Generation, 10),
+	})
+}
+
 // handlePiBridgeInvokeSkill sends one skill to the live Pi session. The
 // ack means the request was dispatched, never that the agent accepted or
 // completed it; the reason vocabulary is safe to surface. The origin of

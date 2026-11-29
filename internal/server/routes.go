@@ -122,6 +122,7 @@ func (app *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/pi-bridge/compact", app.pi.HandlePiBridgeCompact)
 	mux.HandleFunc("/api/pi-bridge/reload", app.pi.HandlePiBridgeReload)
 	mux.HandleFunc("/api/pi-bridge/skills", app.pi.HandlePiBridgeSkills)
+	mux.HandleFunc("/api/pi-bridge/commands", app.pi.HandlePiBridgeCommands)
 	mux.HandleFunc("/api/pi-bridge/skill", app.pi.HandlePiBridgeInvokeSkill)
 	mux.HandleFunc("/api/pi-bridge/attachments/context", app.pi.HandlePiBridgeAttachmentContext)
 	mux.HandleFunc("/api/pi-bridge/attachments", app.pi.HandlePiBridgeAttachments)

@@ -1700,9 +1700,13 @@ type ControlState struct {
 	SessionPath         *string                `protobuf:"bytes,16,opt,name=session_path,json=sessionPath,proto3,oneof" json:"session_path,omitempty"`
 	// cost is the session's accumulated spend as Pi reports it. Absent until
 	// the first get_session_stats response carries a value.
-	Cost          *float64 `protobuf:"fixed64,17,opt,name=cost,proto3,oneof" json:"cost,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Cost *float64 `protobuf:"fixed64,17,opt,name=cost,proto3,oneof" json:"cost,omitempty"`
+	// The optional typed autocomplete catalog. An absent message is
+	// unavailable or still pending; a present empty catalog is a
+	// successful empty list. Rows are bounded display fields only.
+	CommandsCatalog *CommandsCatalog `protobuf:"bytes,18,opt,name=commands_catalog,json=commandsCatalog,proto3,oneof" json:"commands_catalog,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ControlState) Reset() {
@@ -1854,6 +1858,122 @@ func (x *ControlState) GetCost() float64 {
 	return 0
 }
 
+func (x *ControlState) GetCommandsCatalog() *CommandsCatalog {
+	if x != nil {
+		return x.CommandsCatalog
+	}
+	return nil
+}
+
+// One bounded catalog: extension, prompt, and skill command rows for
+// the composer menu.
+type CommandsCatalog struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Commands      []*CommandEntry        `protobuf:"bytes,1,rep,name=commands,proto3" json:"commands,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CommandsCatalog) Reset() {
+	*x = CommandsCatalog{}
+	mi := &file_control_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommandsCatalog) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommandsCatalog) ProtoMessage() {}
+
+func (x *CommandsCatalog) ProtoReflect() protoreflect.Message {
+	mi := &file_control_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommandsCatalog.ProtoReflect.Descriptor instead.
+func (*CommandsCatalog) Descriptor() ([]byte, []int) {
+	return file_control_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *CommandsCatalog) GetCommands() []*CommandEntry {
+	if x != nil {
+		return x.Commands
+	}
+	return nil
+}
+
+// One command row. name is the invocation form (including any "skill:"
+// prefix); source is the host vocabulary "extension" | "prompt" |
+// "skill".
+type CommandEntry struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description   string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	Source        string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CommandEntry) Reset() {
+	*x = CommandEntry{}
+	mi := &file_control_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommandEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommandEntry) ProtoMessage() {}
+
+func (x *CommandEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_control_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommandEntry.ProtoReflect.Descriptor instead.
+func (*CommandEntry) Descriptor() ([]byte, []int) {
+	return file_control_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *CommandEntry) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CommandEntry) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *CommandEntry) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
 // Message is one transcript entry. message_end carries the authoritative
 // copy. Content and details are external Pi data; the remaining fields are
 // Phi-owned pairing and status metadata.
@@ -1874,7 +1994,7 @@ type Message struct {
 
 func (x *Message) Reset() {
 	*x = Message{}
-	mi := &file_control_proto_msgTypes[9]
+	mi := &file_control_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1886,7 +2006,7 @@ func (x *Message) String() string {
 func (*Message) ProtoMessage() {}
 
 func (x *Message) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[9]
+	mi := &file_control_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1899,7 +2019,7 @@ func (x *Message) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Message.ProtoReflect.Descriptor instead.
 func (*Message) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{9}
+	return file_control_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Message) GetRole() string {
@@ -1977,7 +2097,7 @@ type SessionSummary struct {
 
 func (x *SessionSummary) Reset() {
 	*x = SessionSummary{}
-	mi := &file_control_proto_msgTypes[10]
+	mi := &file_control_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1989,7 +2109,7 @@ func (x *SessionSummary) String() string {
 func (*SessionSummary) ProtoMessage() {}
 
 func (x *SessionSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[10]
+	mi := &file_control_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2002,7 +2122,7 @@ func (x *SessionSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionSummary.ProtoReflect.Descriptor instead.
 func (*SessionSummary) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{10}
+	return file_control_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SessionSummary) GetSid() string {
@@ -2044,7 +2164,7 @@ type TranscriptSnapshot struct {
 
 func (x *TranscriptSnapshot) Reset() {
 	*x = TranscriptSnapshot{}
-	mi := &file_control_proto_msgTypes[11]
+	mi := &file_control_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2056,7 +2176,7 @@ func (x *TranscriptSnapshot) String() string {
 func (*TranscriptSnapshot) ProtoMessage() {}
 
 func (x *TranscriptSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[11]
+	mi := &file_control_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2069,7 +2189,7 @@ func (x *TranscriptSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptSnapshot.ProtoReflect.Descriptor instead.
 func (*TranscriptSnapshot) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{11}
+	return file_control_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *TranscriptSnapshot) GetMessages() []*Message {
@@ -2108,7 +2228,7 @@ type SpawnCall struct {
 
 func (x *SpawnCall) Reset() {
 	*x = SpawnCall{}
-	mi := &file_control_proto_msgTypes[12]
+	mi := &file_control_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2120,7 +2240,7 @@ func (x *SpawnCall) String() string {
 func (*SpawnCall) ProtoMessage() {}
 
 func (x *SpawnCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[12]
+	mi := &file_control_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2133,7 +2253,7 @@ func (x *SpawnCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpawnCall.ProtoReflect.Descriptor instead.
 func (*SpawnCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{12}
+	return file_control_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SpawnCall) GetCwd() string {
@@ -2165,7 +2285,7 @@ type ListSessionsCall struct {
 
 func (x *ListSessionsCall) Reset() {
 	*x = ListSessionsCall{}
-	mi := &file_control_proto_msgTypes[13]
+	mi := &file_control_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2177,7 +2297,7 @@ func (x *ListSessionsCall) String() string {
 func (*ListSessionsCall) ProtoMessage() {}
 
 func (x *ListSessionsCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[13]
+	mi := &file_control_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2190,7 +2310,7 @@ func (x *ListSessionsCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionsCall.ProtoReflect.Descriptor instead.
 func (*ListSessionsCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{13}
+	return file_control_proto_rawDescGZIP(), []int{15}
 }
 
 type GetStateCall struct {
@@ -2202,7 +2322,7 @@ type GetStateCall struct {
 
 func (x *GetStateCall) Reset() {
 	*x = GetStateCall{}
-	mi := &file_control_proto_msgTypes[14]
+	mi := &file_control_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2214,7 +2334,7 @@ func (x *GetStateCall) String() string {
 func (*GetStateCall) ProtoMessage() {}
 
 func (x *GetStateCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[14]
+	mi := &file_control_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2227,7 +2347,7 @@ func (x *GetStateCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStateCall.ProtoReflect.Descriptor instead.
 func (*GetStateCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{14}
+	return file_control_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetStateCall) GetSid() string {
@@ -2246,7 +2366,7 @@ type HydrateCall struct {
 
 func (x *HydrateCall) Reset() {
 	*x = HydrateCall{}
-	mi := &file_control_proto_msgTypes[15]
+	mi := &file_control_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2258,7 +2378,7 @@ func (x *HydrateCall) String() string {
 func (*HydrateCall) ProtoMessage() {}
 
 func (x *HydrateCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[15]
+	mi := &file_control_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2271,7 +2391,7 @@ func (x *HydrateCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HydrateCall.ProtoReflect.Descriptor instead.
 func (*HydrateCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{15}
+	return file_control_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *HydrateCall) GetSid() string {
@@ -2290,7 +2410,7 @@ type GetMessagesCall struct {
 
 func (x *GetMessagesCall) Reset() {
 	*x = GetMessagesCall{}
-	mi := &file_control_proto_msgTypes[16]
+	mi := &file_control_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2302,7 +2422,7 @@ func (x *GetMessagesCall) String() string {
 func (*GetMessagesCall) ProtoMessage() {}
 
 func (x *GetMessagesCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[16]
+	mi := &file_control_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2315,7 +2435,7 @@ func (x *GetMessagesCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMessagesCall.ProtoReflect.Descriptor instead.
 func (*GetMessagesCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{16}
+	return file_control_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetMessagesCall) GetSid() string {
@@ -2336,7 +2456,7 @@ type PromptCall struct {
 
 func (x *PromptCall) Reset() {
 	*x = PromptCall{}
-	mi := &file_control_proto_msgTypes[17]
+	mi := &file_control_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2348,7 +2468,7 @@ func (x *PromptCall) String() string {
 func (*PromptCall) ProtoMessage() {}
 
 func (x *PromptCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[17]
+	mi := &file_control_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2361,7 +2481,7 @@ func (x *PromptCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromptCall.ProtoReflect.Descriptor instead.
 func (*PromptCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{17}
+	return file_control_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *PromptCall) GetSid() string {
@@ -2394,7 +2514,7 @@ type GetAvailableModelsCall struct {
 
 func (x *GetAvailableModelsCall) Reset() {
 	*x = GetAvailableModelsCall{}
-	mi := &file_control_proto_msgTypes[18]
+	mi := &file_control_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2406,7 +2526,7 @@ func (x *GetAvailableModelsCall) String() string {
 func (*GetAvailableModelsCall) ProtoMessage() {}
 
 func (x *GetAvailableModelsCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[18]
+	mi := &file_control_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2419,7 +2539,7 @@ func (x *GetAvailableModelsCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAvailableModelsCall.ProtoReflect.Descriptor instead.
 func (*GetAvailableModelsCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{18}
+	return file_control_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GetAvailableModelsCall) GetSid() string {
@@ -2440,7 +2560,7 @@ type SetModelCall struct {
 
 func (x *SetModelCall) Reset() {
 	*x = SetModelCall{}
-	mi := &file_control_proto_msgTypes[19]
+	mi := &file_control_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2452,7 +2572,7 @@ func (x *SetModelCall) String() string {
 func (*SetModelCall) ProtoMessage() {}
 
 func (x *SetModelCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[19]
+	mi := &file_control_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2465,7 +2585,7 @@ func (x *SetModelCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetModelCall.ProtoReflect.Descriptor instead.
 func (*SetModelCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{19}
+	return file_control_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SetModelCall) GetSid() string {
@@ -2498,7 +2618,7 @@ type GetAvailableThinkingLevelsCall struct {
 
 func (x *GetAvailableThinkingLevelsCall) Reset() {
 	*x = GetAvailableThinkingLevelsCall{}
-	mi := &file_control_proto_msgTypes[20]
+	mi := &file_control_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2510,7 +2630,7 @@ func (x *GetAvailableThinkingLevelsCall) String() string {
 func (*GetAvailableThinkingLevelsCall) ProtoMessage() {}
 
 func (x *GetAvailableThinkingLevelsCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[20]
+	mi := &file_control_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2523,7 +2643,7 @@ func (x *GetAvailableThinkingLevelsCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAvailableThinkingLevelsCall.ProtoReflect.Descriptor instead.
 func (*GetAvailableThinkingLevelsCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{20}
+	return file_control_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetAvailableThinkingLevelsCall) GetSid() string {
@@ -2543,7 +2663,7 @@ type SetThinkingCall struct {
 
 func (x *SetThinkingCall) Reset() {
 	*x = SetThinkingCall{}
-	mi := &file_control_proto_msgTypes[21]
+	mi := &file_control_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2555,7 +2675,7 @@ func (x *SetThinkingCall) String() string {
 func (*SetThinkingCall) ProtoMessage() {}
 
 func (x *SetThinkingCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[21]
+	mi := &file_control_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2568,7 +2688,7 @@ func (x *SetThinkingCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetThinkingCall.ProtoReflect.Descriptor instead.
 func (*SetThinkingCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{21}
+	return file_control_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *SetThinkingCall) GetSid() string {
@@ -2594,7 +2714,7 @@ type NewSessionCall struct {
 
 func (x *NewSessionCall) Reset() {
 	*x = NewSessionCall{}
-	mi := &file_control_proto_msgTypes[22]
+	mi := &file_control_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2606,7 +2726,7 @@ func (x *NewSessionCall) String() string {
 func (*NewSessionCall) ProtoMessage() {}
 
 func (x *NewSessionCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[22]
+	mi := &file_control_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2619,7 +2739,7 @@ func (x *NewSessionCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NewSessionCall.ProtoReflect.Descriptor instead.
 func (*NewSessionCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{22}
+	return file_control_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *NewSessionCall) GetSid() string {
@@ -2638,7 +2758,7 @@ type AbortCall struct {
 
 func (x *AbortCall) Reset() {
 	*x = AbortCall{}
-	mi := &file_control_proto_msgTypes[23]
+	mi := &file_control_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2650,7 +2770,7 @@ func (x *AbortCall) String() string {
 func (*AbortCall) ProtoMessage() {}
 
 func (x *AbortCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[23]
+	mi := &file_control_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2663,7 +2783,7 @@ func (x *AbortCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AbortCall.ProtoReflect.Descriptor instead.
 func (*AbortCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{23}
+	return file_control_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *AbortCall) GetSid() string {
@@ -2682,7 +2802,7 @@ type CompactCall struct {
 
 func (x *CompactCall) Reset() {
 	*x = CompactCall{}
-	mi := &file_control_proto_msgTypes[24]
+	mi := &file_control_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2694,7 +2814,7 @@ func (x *CompactCall) String() string {
 func (*CompactCall) ProtoMessage() {}
 
 func (x *CompactCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[24]
+	mi := &file_control_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2707,7 +2827,7 @@ func (x *CompactCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompactCall.ProtoReflect.Descriptor instead.
 func (*CompactCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{24}
+	return file_control_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *CompactCall) GetSid() string {
@@ -2727,7 +2847,7 @@ type SetSessionNameCall struct {
 
 func (x *SetSessionNameCall) Reset() {
 	*x = SetSessionNameCall{}
-	mi := &file_control_proto_msgTypes[25]
+	mi := &file_control_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2739,7 +2859,7 @@ func (x *SetSessionNameCall) String() string {
 func (*SetSessionNameCall) ProtoMessage() {}
 
 func (x *SetSessionNameCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[25]
+	mi := &file_control_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2752,7 +2872,7 @@ func (x *SetSessionNameCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSessionNameCall.ProtoReflect.Descriptor instead.
 func (*SetSessionNameCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{25}
+	return file_control_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SetSessionNameCall) GetSid() string {
@@ -2778,7 +2898,7 @@ type SubagentTranscriptCall struct {
 
 func (x *SubagentTranscriptCall) Reset() {
 	*x = SubagentTranscriptCall{}
-	mi := &file_control_proto_msgTypes[26]
+	mi := &file_control_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2790,7 +2910,7 @@ func (x *SubagentTranscriptCall) String() string {
 func (*SubagentTranscriptCall) ProtoMessage() {}
 
 func (x *SubagentTranscriptCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[26]
+	mi := &file_control_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2803,7 +2923,7 @@ func (x *SubagentTranscriptCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubagentTranscriptCall.ProtoReflect.Descriptor instead.
 func (*SubagentTranscriptCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{26}
+	return file_control_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *SubagentTranscriptCall) GetRunId() string {
@@ -2823,7 +2943,7 @@ type ViewReadyCall struct {
 
 func (x *ViewReadyCall) Reset() {
 	*x = ViewReadyCall{}
-	mi := &file_control_proto_msgTypes[27]
+	mi := &file_control_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2835,7 +2955,7 @@ func (x *ViewReadyCall) String() string {
 func (*ViewReadyCall) ProtoMessage() {}
 
 func (x *ViewReadyCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[27]
+	mi := &file_control_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2848,7 +2968,7 @@ func (x *ViewReadyCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ViewReadyCall.ProtoReflect.Descriptor instead.
 func (*ViewReadyCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{27}
+	return file_control_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ViewReadyCall) GetSid() string {
@@ -2867,7 +2987,7 @@ type SetCapabilitiesCall struct {
 
 func (x *SetCapabilitiesCall) Reset() {
 	*x = SetCapabilitiesCall{}
-	mi := &file_control_proto_msgTypes[28]
+	mi := &file_control_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2879,7 +2999,7 @@ func (x *SetCapabilitiesCall) String() string {
 func (*SetCapabilitiesCall) ProtoMessage() {}
 
 func (x *SetCapabilitiesCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[28]
+	mi := &file_control_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2892,7 +3012,7 @@ func (x *SetCapabilitiesCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCapabilitiesCall.ProtoReflect.Descriptor instead.
 func (*SetCapabilitiesCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{28}
+	return file_control_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *SetCapabilitiesCall) GetSid() string {
@@ -2911,7 +3031,7 @@ type WaitViewReadyCall struct {
 
 func (x *WaitViewReadyCall) Reset() {
 	*x = WaitViewReadyCall{}
-	mi := &file_control_proto_msgTypes[29]
+	mi := &file_control_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2923,7 +3043,7 @@ func (x *WaitViewReadyCall) String() string {
 func (*WaitViewReadyCall) ProtoMessage() {}
 
 func (x *WaitViewReadyCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[29]
+	mi := &file_control_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2936,7 +3056,7 @@ func (x *WaitViewReadyCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WaitViewReadyCall.ProtoReflect.Descriptor instead.
 func (*WaitViewReadyCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{29}
+	return file_control_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *WaitViewReadyCall) GetSid() string {
@@ -2955,7 +3075,7 @@ type DlgCall struct {
 
 func (x *DlgCall) Reset() {
 	*x = DlgCall{}
-	mi := &file_control_proto_msgTypes[30]
+	mi := &file_control_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2967,7 +3087,7 @@ func (x *DlgCall) String() string {
 func (*DlgCall) ProtoMessage() {}
 
 func (x *DlgCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[30]
+	mi := &file_control_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2980,7 +3100,7 @@ func (x *DlgCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DlgCall.ProtoReflect.Descriptor instead.
 func (*DlgCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{30}
+	return file_control_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *DlgCall) GetSid() string {
@@ -2999,7 +3119,7 @@ type DlgClosedCall struct {
 
 func (x *DlgClosedCall) Reset() {
 	*x = DlgClosedCall{}
-	mi := &file_control_proto_msgTypes[31]
+	mi := &file_control_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3011,7 +3131,7 @@ func (x *DlgClosedCall) String() string {
 func (*DlgClosedCall) ProtoMessage() {}
 
 func (x *DlgClosedCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[31]
+	mi := &file_control_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3024,7 +3144,7 @@ func (x *DlgClosedCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DlgClosedCall.ProtoReflect.Descriptor instead.
 func (*DlgClosedCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{31}
+	return file_control_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *DlgClosedCall) GetSid() string {
@@ -3043,7 +3163,7 @@ type ActivateTabCall struct {
 
 func (x *ActivateTabCall) Reset() {
 	*x = ActivateTabCall{}
-	mi := &file_control_proto_msgTypes[32]
+	mi := &file_control_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3055,7 +3175,7 @@ func (x *ActivateTabCall) String() string {
 func (*ActivateTabCall) ProtoMessage() {}
 
 func (x *ActivateTabCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[32]
+	mi := &file_control_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3068,7 +3188,7 @@ func (x *ActivateTabCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivateTabCall.ProtoReflect.Descriptor instead.
 func (*ActivateTabCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{32}
+	return file_control_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ActivateTabCall) GetSid() string {
@@ -3092,7 +3212,7 @@ type QueueAttachment struct {
 
 func (x *QueueAttachment) Reset() {
 	*x = QueueAttachment{}
-	mi := &file_control_proto_msgTypes[33]
+	mi := &file_control_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3104,7 +3224,7 @@ func (x *QueueAttachment) String() string {
 func (*QueueAttachment) ProtoMessage() {}
 
 func (x *QueueAttachment) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[33]
+	mi := &file_control_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3117,7 +3237,7 @@ func (x *QueueAttachment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueAttachment.ProtoReflect.Descriptor instead.
 func (*QueueAttachment) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{33}
+	return file_control_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *QueueAttachment) GetRef() string {
@@ -3168,7 +3288,7 @@ type QueueItem struct {
 
 func (x *QueueItem) Reset() {
 	*x = QueueItem{}
-	mi := &file_control_proto_msgTypes[34]
+	mi := &file_control_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3180,7 +3300,7 @@ func (x *QueueItem) String() string {
 func (*QueueItem) ProtoMessage() {}
 
 func (x *QueueItem) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[34]
+	mi := &file_control_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3193,7 +3313,7 @@ func (x *QueueItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueItem.ProtoReflect.Descriptor instead.
 func (*QueueItem) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{34}
+	return file_control_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *QueueItem) GetId() string {
@@ -3270,7 +3390,7 @@ type QueueSnapshot struct {
 
 func (x *QueueSnapshot) Reset() {
 	*x = QueueSnapshot{}
-	mi := &file_control_proto_msgTypes[35]
+	mi := &file_control_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3282,7 +3402,7 @@ func (x *QueueSnapshot) String() string {
 func (*QueueSnapshot) ProtoMessage() {}
 
 func (x *QueueSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[35]
+	mi := &file_control_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3295,7 +3415,7 @@ func (x *QueueSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueSnapshot.ProtoReflect.Descriptor instead.
 func (*QueueSnapshot) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{35}
+	return file_control_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *QueueSnapshot) GetSessionEpoch() string {
@@ -3326,7 +3446,7 @@ type QueueSubmitCall struct {
 
 func (x *QueueSubmitCall) Reset() {
 	*x = QueueSubmitCall{}
-	mi := &file_control_proto_msgTypes[36]
+	mi := &file_control_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3338,7 +3458,7 @@ func (x *QueueSubmitCall) String() string {
 func (*QueueSubmitCall) ProtoMessage() {}
 
 func (x *QueueSubmitCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[36]
+	mi := &file_control_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3351,7 +3471,7 @@ func (x *QueueSubmitCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueSubmitCall.ProtoReflect.Descriptor instead.
 func (*QueueSubmitCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{36}
+	return file_control_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *QueueSubmitCall) GetSid() string {
@@ -3407,7 +3527,7 @@ type QueueRestoreCall struct {
 
 func (x *QueueRestoreCall) Reset() {
 	*x = QueueRestoreCall{}
-	mi := &file_control_proto_msgTypes[37]
+	mi := &file_control_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3419,7 +3539,7 @@ func (x *QueueRestoreCall) String() string {
 func (*QueueRestoreCall) ProtoMessage() {}
 
 func (x *QueueRestoreCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[37]
+	mi := &file_control_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3432,7 +3552,7 @@ func (x *QueueRestoreCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueRestoreCall.ProtoReflect.Descriptor instead.
 func (*QueueRestoreCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{37}
+	return file_control_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *QueueRestoreCall) GetSid() string {
@@ -3467,7 +3587,7 @@ type QueueCopyCall struct {
 
 func (x *QueueCopyCall) Reset() {
 	*x = QueueCopyCall{}
-	mi := &file_control_proto_msgTypes[38]
+	mi := &file_control_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3479,7 +3599,7 @@ func (x *QueueCopyCall) String() string {
 func (*QueueCopyCall) ProtoMessage() {}
 
 func (x *QueueCopyCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[38]
+	mi := &file_control_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3492,7 +3612,7 @@ func (x *QueueCopyCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueCopyCall.ProtoReflect.Descriptor instead.
 func (*QueueCopyCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{38}
+	return file_control_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *QueueCopyCall) GetSid() string {
@@ -3527,7 +3647,7 @@ type QueueDiscardCall struct {
 
 func (x *QueueDiscardCall) Reset() {
 	*x = QueueDiscardCall{}
-	mi := &file_control_proto_msgTypes[39]
+	mi := &file_control_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3539,7 +3659,7 @@ func (x *QueueDiscardCall) String() string {
 func (*QueueDiscardCall) ProtoMessage() {}
 
 func (x *QueueDiscardCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[39]
+	mi := &file_control_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3552,7 +3672,7 @@ func (x *QueueDiscardCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueDiscardCall.ProtoReflect.Descriptor instead.
 func (*QueueDiscardCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{39}
+	return file_control_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *QueueDiscardCall) GetSid() string {
@@ -3585,7 +3705,7 @@ type QueueItemResult struct {
 
 func (x *QueueItemResult) Reset() {
 	*x = QueueItemResult{}
-	mi := &file_control_proto_msgTypes[40]
+	mi := &file_control_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3597,7 +3717,7 @@ func (x *QueueItemResult) String() string {
 func (*QueueItemResult) ProtoMessage() {}
 
 func (x *QueueItemResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[40]
+	mi := &file_control_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3610,7 +3730,7 @@ func (x *QueueItemResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueItemResult.ProtoReflect.Descriptor instead.
 func (*QueueItemResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{40}
+	return file_control_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *QueueItemResult) GetItem() *QueueItem {
@@ -3632,7 +3752,7 @@ type QueueRestoreResult struct {
 
 func (x *QueueRestoreResult) Reset() {
 	*x = QueueRestoreResult{}
-	mi := &file_control_proto_msgTypes[41]
+	mi := &file_control_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3644,7 +3764,7 @@ func (x *QueueRestoreResult) String() string {
 func (*QueueRestoreResult) ProtoMessage() {}
 
 func (x *QueueRestoreResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[41]
+	mi := &file_control_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3657,7 +3777,7 @@ func (x *QueueRestoreResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueRestoreResult.ProtoReflect.Descriptor instead.
 func (*QueueRestoreResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{41}
+	return file_control_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *QueueRestoreResult) GetRestored() bool {
@@ -3696,7 +3816,7 @@ type QueueCopyResult struct {
 
 func (x *QueueCopyResult) Reset() {
 	*x = QueueCopyResult{}
-	mi := &file_control_proto_msgTypes[42]
+	mi := &file_control_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3708,7 +3828,7 @@ func (x *QueueCopyResult) String() string {
 func (*QueueCopyResult) ProtoMessage() {}
 
 func (x *QueueCopyResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[42]
+	mi := &file_control_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3721,7 +3841,7 @@ func (x *QueueCopyResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueCopyResult.ProtoReflect.Descriptor instead.
 func (*QueueCopyResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{42}
+	return file_control_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *QueueCopyResult) GetCopied() bool {
@@ -3770,7 +3890,7 @@ type QueueDiscardResult struct {
 
 func (x *QueueDiscardResult) Reset() {
 	*x = QueueDiscardResult{}
-	mi := &file_control_proto_msgTypes[43]
+	mi := &file_control_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3782,7 +3902,7 @@ func (x *QueueDiscardResult) String() string {
 func (*QueueDiscardResult) ProtoMessage() {}
 
 func (x *QueueDiscardResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[43]
+	mi := &file_control_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3795,7 +3915,7 @@ func (x *QueueDiscardResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueDiscardResult.ProtoReflect.Descriptor instead.
 func (*QueueDiscardResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{43}
+	return file_control_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *QueueDiscardResult) GetDiscarded() bool {
@@ -3839,7 +3959,7 @@ type ExtensionUIDialog struct {
 
 func (x *ExtensionUIDialog) Reset() {
 	*x = ExtensionUIDialog{}
-	mi := &file_control_proto_msgTypes[44]
+	mi := &file_control_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3851,7 +3971,7 @@ func (x *ExtensionUIDialog) String() string {
 func (*ExtensionUIDialog) ProtoMessage() {}
 
 func (x *ExtensionUIDialog) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[44]
+	mi := &file_control_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3864,7 +3984,7 @@ func (x *ExtensionUIDialog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionUIDialog.ProtoReflect.Descriptor instead.
 func (*ExtensionUIDialog) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{44}
+	return file_control_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ExtensionUIDialog) GetId() string {
@@ -3943,7 +4063,7 @@ type ExtensionUIResponseCall struct {
 
 func (x *ExtensionUIResponseCall) Reset() {
 	*x = ExtensionUIResponseCall{}
-	mi := &file_control_proto_msgTypes[45]
+	mi := &file_control_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3955,7 +4075,7 @@ func (x *ExtensionUIResponseCall) String() string {
 func (*ExtensionUIResponseCall) ProtoMessage() {}
 
 func (x *ExtensionUIResponseCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[45]
+	mi := &file_control_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3968,7 +4088,7 @@ func (x *ExtensionUIResponseCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionUIResponseCall.ProtoReflect.Descriptor instead.
 func (*ExtensionUIResponseCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{45}
+	return file_control_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ExtensionUIResponseCall) GetSid() string {
@@ -4015,7 +4135,7 @@ type ExtensionUIResponseResult struct {
 
 func (x *ExtensionUIResponseResult) Reset() {
 	*x = ExtensionUIResponseResult{}
-	mi := &file_control_proto_msgTypes[46]
+	mi := &file_control_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4027,7 +4147,7 @@ func (x *ExtensionUIResponseResult) String() string {
 func (*ExtensionUIResponseResult) ProtoMessage() {}
 
 func (x *ExtensionUIResponseResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[46]
+	mi := &file_control_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4040,7 +4160,7 @@ func (x *ExtensionUIResponseResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionUIResponseResult.ProtoReflect.Descriptor instead.
 func (*ExtensionUIResponseResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{46}
+	return file_control_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ExtensionUIResponseResult) GetResolved() bool {
@@ -4061,7 +4181,7 @@ type ExtensionUICancelCall struct {
 
 func (x *ExtensionUICancelCall) Reset() {
 	*x = ExtensionUICancelCall{}
-	mi := &file_control_proto_msgTypes[47]
+	mi := &file_control_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4073,7 +4193,7 @@ func (x *ExtensionUICancelCall) String() string {
 func (*ExtensionUICancelCall) ProtoMessage() {}
 
 func (x *ExtensionUICancelCall) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[47]
+	mi := &file_control_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4086,7 +4206,7 @@ func (x *ExtensionUICancelCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionUICancelCall.ProtoReflect.Descriptor instead.
 func (*ExtensionUICancelCall) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{47}
+	return file_control_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ExtensionUICancelCall) GetSid() string {
@@ -4112,7 +4232,7 @@ type ExtensionUICancelResult struct {
 
 func (x *ExtensionUICancelResult) Reset() {
 	*x = ExtensionUICancelResult{}
-	mi := &file_control_proto_msgTypes[48]
+	mi := &file_control_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4124,7 +4244,7 @@ func (x *ExtensionUICancelResult) String() string {
 func (*ExtensionUICancelResult) ProtoMessage() {}
 
 func (x *ExtensionUICancelResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[48]
+	mi := &file_control_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4137,7 +4257,7 @@ func (x *ExtensionUICancelResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionUICancelResult.ProtoReflect.Descriptor instead.
 func (*ExtensionUICancelResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{48}
+	return file_control_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ExtensionUICancelResult) GetCancelled() uint32 {
@@ -4160,7 +4280,7 @@ type SpawnResult struct {
 
 func (x *SpawnResult) Reset() {
 	*x = SpawnResult{}
-	mi := &file_control_proto_msgTypes[49]
+	mi := &file_control_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4172,7 +4292,7 @@ func (x *SpawnResult) String() string {
 func (*SpawnResult) ProtoMessage() {}
 
 func (x *SpawnResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[49]
+	mi := &file_control_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4185,7 +4305,7 @@ func (x *SpawnResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpawnResult.ProtoReflect.Descriptor instead.
 func (*SpawnResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{49}
+	return file_control_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *SpawnResult) GetSid() string {
@@ -4232,7 +4352,7 @@ type ListSessionsResult struct {
 
 func (x *ListSessionsResult) Reset() {
 	*x = ListSessionsResult{}
-	mi := &file_control_proto_msgTypes[50]
+	mi := &file_control_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4244,7 +4364,7 @@ func (x *ListSessionsResult) String() string {
 func (*ListSessionsResult) ProtoMessage() {}
 
 func (x *ListSessionsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[50]
+	mi := &file_control_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4257,7 +4377,7 @@ func (x *ListSessionsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionsResult.ProtoReflect.Descriptor instead.
 func (*ListSessionsResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{50}
+	return file_control_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ListSessionsResult) GetSessions() []*SessionSummary {
@@ -4278,7 +4398,7 @@ type StateResult struct {
 
 func (x *StateResult) Reset() {
 	*x = StateResult{}
-	mi := &file_control_proto_msgTypes[51]
+	mi := &file_control_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4290,7 +4410,7 @@ func (x *StateResult) String() string {
 func (*StateResult) ProtoMessage() {}
 
 func (x *StateResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[51]
+	mi := &file_control_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4303,7 +4423,7 @@ func (x *StateResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateResult.ProtoReflect.Descriptor instead.
 func (*StateResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{51}
+	return file_control_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *StateResult) GetState() *ControlState {
@@ -4338,7 +4458,7 @@ type TranscriptResult struct {
 
 func (x *TranscriptResult) Reset() {
 	*x = TranscriptResult{}
-	mi := &file_control_proto_msgTypes[52]
+	mi := &file_control_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4350,7 +4470,7 @@ func (x *TranscriptResult) String() string {
 func (*TranscriptResult) ProtoMessage() {}
 
 func (x *TranscriptResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[52]
+	mi := &file_control_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4363,7 +4483,7 @@ func (x *TranscriptResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptResult.ProtoReflect.Descriptor instead.
 func (*TranscriptResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{52}
+	return file_control_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *TranscriptResult) GetSession() *TranscriptSnapshot {
@@ -4396,7 +4516,7 @@ type PromptResult struct {
 
 func (x *PromptResult) Reset() {
 	*x = PromptResult{}
-	mi := &file_control_proto_msgTypes[53]
+	mi := &file_control_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4408,7 +4528,7 @@ func (x *PromptResult) String() string {
 func (*PromptResult) ProtoMessage() {}
 
 func (x *PromptResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[53]
+	mi := &file_control_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4421,7 +4541,7 @@ func (x *PromptResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromptResult.ProtoReflect.Descriptor instead.
 func (*PromptResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{53}
+	return file_control_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *PromptResult) GetAccepted() bool {
@@ -4442,7 +4562,7 @@ type ModelInfo struct {
 
 func (x *ModelInfo) Reset() {
 	*x = ModelInfo{}
-	mi := &file_control_proto_msgTypes[54]
+	mi := &file_control_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4454,7 +4574,7 @@ func (x *ModelInfo) String() string {
 func (*ModelInfo) ProtoMessage() {}
 
 func (x *ModelInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[54]
+	mi := &file_control_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4467,7 +4587,7 @@ func (x *ModelInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelInfo.ProtoReflect.Descriptor instead.
 func (*ModelInfo) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{54}
+	return file_control_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ModelInfo) GetProvider() string {
@@ -4500,7 +4620,7 @@ type ModelsResult struct {
 
 func (x *ModelsResult) Reset() {
 	*x = ModelsResult{}
-	mi := &file_control_proto_msgTypes[55]
+	mi := &file_control_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4512,7 +4632,7 @@ func (x *ModelsResult) String() string {
 func (*ModelsResult) ProtoMessage() {}
 
 func (x *ModelsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[55]
+	mi := &file_control_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4525,7 +4645,7 @@ func (x *ModelsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelsResult.ProtoReflect.Descriptor instead.
 func (*ModelsResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{55}
+	return file_control_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ModelsResult) GetModels() []*ModelInfo {
@@ -4544,7 +4664,7 @@ type ThinkingLevelsResult struct {
 
 func (x *ThinkingLevelsResult) Reset() {
 	*x = ThinkingLevelsResult{}
-	mi := &file_control_proto_msgTypes[56]
+	mi := &file_control_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4556,7 +4676,7 @@ func (x *ThinkingLevelsResult) String() string {
 func (*ThinkingLevelsResult) ProtoMessage() {}
 
 func (x *ThinkingLevelsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[56]
+	mi := &file_control_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4569,7 +4689,7 @@ func (x *ThinkingLevelsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThinkingLevelsResult.ProtoReflect.Descriptor instead.
 func (*ThinkingLevelsResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{56}
+	return file_control_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *ThinkingLevelsResult) GetLevels() []string {
@@ -4594,7 +4714,7 @@ type NewSessionResult struct {
 
 func (x *NewSessionResult) Reset() {
 	*x = NewSessionResult{}
-	mi := &file_control_proto_msgTypes[57]
+	mi := &file_control_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4606,7 +4726,7 @@ func (x *NewSessionResult) String() string {
 func (*NewSessionResult) ProtoMessage() {}
 
 func (x *NewSessionResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[57]
+	mi := &file_control_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4619,7 +4739,7 @@ func (x *NewSessionResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NewSessionResult.ProtoReflect.Descriptor instead.
 func (*NewSessionResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{57}
+	return file_control_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *NewSessionResult) GetCancelled() bool {
@@ -4659,7 +4779,7 @@ type AbortResult struct {
 
 func (x *AbortResult) Reset() {
 	*x = AbortResult{}
-	mi := &file_control_proto_msgTypes[58]
+	mi := &file_control_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4671,7 +4791,7 @@ func (x *AbortResult) String() string {
 func (*AbortResult) ProtoMessage() {}
 
 func (x *AbortResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[58]
+	mi := &file_control_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4684,7 +4804,7 @@ func (x *AbortResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AbortResult.ProtoReflect.Descriptor instead.
 func (*AbortResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{58}
+	return file_control_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *AbortResult) GetAborted() bool {
@@ -4706,7 +4826,7 @@ type CompactResult struct {
 
 func (x *CompactResult) Reset() {
 	*x = CompactResult{}
-	mi := &file_control_proto_msgTypes[59]
+	mi := &file_control_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4718,7 +4838,7 @@ func (x *CompactResult) String() string {
 func (*CompactResult) ProtoMessage() {}
 
 func (x *CompactResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[59]
+	mi := &file_control_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4731,7 +4851,7 @@ func (x *CompactResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompactResult.ProtoReflect.Descriptor instead.
 func (*CompactResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{59}
+	return file_control_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *CompactResult) GetState() *ControlState {
@@ -4759,7 +4879,7 @@ type SubagentRunStep struct {
 
 func (x *SubagentRunStep) Reset() {
 	*x = SubagentRunStep{}
-	mi := &file_control_proto_msgTypes[60]
+	mi := &file_control_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4771,7 +4891,7 @@ func (x *SubagentRunStep) String() string {
 func (*SubagentRunStep) ProtoMessage() {}
 
 func (x *SubagentRunStep) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[60]
+	mi := &file_control_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4784,7 +4904,7 @@ func (x *SubagentRunStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubagentRunStep.ProtoReflect.Descriptor instead.
 func (*SubagentRunStep) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{60}
+	return file_control_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *SubagentRunStep) GetLabel() string {
@@ -4818,7 +4938,7 @@ type SubagentTranscriptResult struct {
 
 func (x *SubagentTranscriptResult) Reset() {
 	*x = SubagentTranscriptResult{}
-	mi := &file_control_proto_msgTypes[61]
+	mi := &file_control_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4830,7 +4950,7 @@ func (x *SubagentTranscriptResult) String() string {
 func (*SubagentTranscriptResult) ProtoMessage() {}
 
 func (x *SubagentTranscriptResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[61]
+	mi := &file_control_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4843,7 +4963,7 @@ func (x *SubagentTranscriptResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubagentTranscriptResult.ProtoReflect.Descriptor instead.
 func (*SubagentTranscriptResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{61}
+	return file_control_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *SubagentTranscriptResult) GetRunId() string {
@@ -4869,7 +4989,7 @@ type StubResult struct {
 
 func (x *StubResult) Reset() {
 	*x = StubResult{}
-	mi := &file_control_proto_msgTypes[62]
+	mi := &file_control_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4881,7 +5001,7 @@ func (x *StubResult) String() string {
 func (*StubResult) ProtoMessage() {}
 
 func (x *StubResult) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[62]
+	mi := &file_control_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4894,7 +5014,7 @@ func (x *StubResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StubResult.ProtoReflect.Descriptor instead.
 func (*StubResult) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{62}
+	return file_control_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *StubResult) GetStubbed() bool {
@@ -4920,7 +5040,7 @@ type StateChangedEvent struct {
 
 func (x *StateChangedEvent) Reset() {
 	*x = StateChangedEvent{}
-	mi := &file_control_proto_msgTypes[63]
+	mi := &file_control_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4932,7 +5052,7 @@ func (x *StateChangedEvent) String() string {
 func (*StateChangedEvent) ProtoMessage() {}
 
 func (x *StateChangedEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[63]
+	mi := &file_control_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4945,7 +5065,7 @@ func (x *StateChangedEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateChangedEvent.ProtoReflect.Descriptor instead.
 func (*StateChangedEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{63}
+	return file_control_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *StateChangedEvent) GetChange() isStateChangedEvent_Change {
@@ -5001,7 +5121,7 @@ type MessageStartEvent struct {
 
 func (x *MessageStartEvent) Reset() {
 	*x = MessageStartEvent{}
-	mi := &file_control_proto_msgTypes[64]
+	mi := &file_control_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5013,7 +5133,7 @@ func (x *MessageStartEvent) String() string {
 func (*MessageStartEvent) ProtoMessage() {}
 
 func (x *MessageStartEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[64]
+	mi := &file_control_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5026,7 +5146,7 @@ func (x *MessageStartEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MessageStartEvent.ProtoReflect.Descriptor instead.
 func (*MessageStartEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{64}
+	return file_control_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *MessageStartEvent) GetRole() string {
@@ -5056,7 +5176,7 @@ type MessageUpdateEvent struct {
 
 func (x *MessageUpdateEvent) Reset() {
 	*x = MessageUpdateEvent{}
-	mi := &file_control_proto_msgTypes[65]
+	mi := &file_control_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5068,7 +5188,7 @@ func (x *MessageUpdateEvent) String() string {
 func (*MessageUpdateEvent) ProtoMessage() {}
 
 func (x *MessageUpdateEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[65]
+	mi := &file_control_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5081,7 +5201,7 @@ func (x *MessageUpdateEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MessageUpdateEvent.ProtoReflect.Descriptor instead.
 func (*MessageUpdateEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{65}
+	return file_control_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *MessageUpdateEvent) GetType() string {
@@ -5114,7 +5234,7 @@ type MessageEndEvent struct {
 
 func (x *MessageEndEvent) Reset() {
 	*x = MessageEndEvent{}
-	mi := &file_control_proto_msgTypes[66]
+	mi := &file_control_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5126,7 +5246,7 @@ func (x *MessageEndEvent) String() string {
 func (*MessageEndEvent) ProtoMessage() {}
 
 func (x *MessageEndEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[66]
+	mi := &file_control_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5139,7 +5259,7 @@ func (x *MessageEndEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MessageEndEvent.ProtoReflect.Descriptor instead.
 func (*MessageEndEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{66}
+	return file_control_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *MessageEndEvent) GetMessage() *Message {
@@ -5157,7 +5277,7 @@ type TranscriptResetEvent struct {
 
 func (x *TranscriptResetEvent) Reset() {
 	*x = TranscriptResetEvent{}
-	mi := &file_control_proto_msgTypes[67]
+	mi := &file_control_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5169,7 +5289,7 @@ func (x *TranscriptResetEvent) String() string {
 func (*TranscriptResetEvent) ProtoMessage() {}
 
 func (x *TranscriptResetEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[67]
+	mi := &file_control_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5182,7 +5302,7 @@ func (x *TranscriptResetEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptResetEvent.ProtoReflect.Descriptor instead.
 func (*TranscriptResetEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{67}
+	return file_control_proto_rawDescGZIP(), []int{69}
 }
 
 type RpcExitedEvent struct {
@@ -5194,7 +5314,7 @@ type RpcExitedEvent struct {
 
 func (x *RpcExitedEvent) Reset() {
 	*x = RpcExitedEvent{}
-	mi := &file_control_proto_msgTypes[68]
+	mi := &file_control_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5206,7 +5326,7 @@ func (x *RpcExitedEvent) String() string {
 func (*RpcExitedEvent) ProtoMessage() {}
 
 func (x *RpcExitedEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[68]
+	mi := &file_control_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5219,7 +5339,7 @@ func (x *RpcExitedEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RpcExitedEvent.ProtoReflect.Descriptor instead.
 func (*RpcExitedEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{68}
+	return file_control_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *RpcExitedEvent) GetReason() string {
@@ -5240,7 +5360,7 @@ type SubagentFleetEvent struct {
 
 func (x *SubagentFleetEvent) Reset() {
 	*x = SubagentFleetEvent{}
-	mi := &file_control_proto_msgTypes[69]
+	mi := &file_control_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5252,7 +5372,7 @@ func (x *SubagentFleetEvent) String() string {
 func (*SubagentFleetEvent) ProtoMessage() {}
 
 func (x *SubagentFleetEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[69]
+	mi := &file_control_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5265,7 +5385,7 @@ func (x *SubagentFleetEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubagentFleetEvent.ProtoReflect.Descriptor instead.
 func (*SubagentFleetEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{69}
+	return file_control_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *SubagentFleetEvent) GetFleet() *ExternalValue {
@@ -5287,7 +5407,7 @@ type AutoRetryStartEvent struct {
 
 func (x *AutoRetryStartEvent) Reset() {
 	*x = AutoRetryStartEvent{}
-	mi := &file_control_proto_msgTypes[70]
+	mi := &file_control_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5299,7 +5419,7 @@ func (x *AutoRetryStartEvent) String() string {
 func (*AutoRetryStartEvent) ProtoMessage() {}
 
 func (x *AutoRetryStartEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[70]
+	mi := &file_control_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5312,7 +5432,7 @@ func (x *AutoRetryStartEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AutoRetryStartEvent.ProtoReflect.Descriptor instead.
 func (*AutoRetryStartEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{70}
+	return file_control_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *AutoRetryStartEvent) GetAttempt() int64 {
@@ -5354,7 +5474,7 @@ type AutoRetryEndEvent struct {
 
 func (x *AutoRetryEndEvent) Reset() {
 	*x = AutoRetryEndEvent{}
-	mi := &file_control_proto_msgTypes[71]
+	mi := &file_control_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5366,7 +5486,7 @@ func (x *AutoRetryEndEvent) String() string {
 func (*AutoRetryEndEvent) ProtoMessage() {}
 
 func (x *AutoRetryEndEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[71]
+	mi := &file_control_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5379,7 +5499,7 @@ func (x *AutoRetryEndEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AutoRetryEndEvent.ProtoReflect.Descriptor instead.
 func (*AutoRetryEndEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{71}
+	return file_control_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *AutoRetryEndEvent) GetSuccess() bool {
@@ -5415,7 +5535,7 @@ type SummarizationRetryScheduledEvent struct {
 
 func (x *SummarizationRetryScheduledEvent) Reset() {
 	*x = SummarizationRetryScheduledEvent{}
-	mi := &file_control_proto_msgTypes[72]
+	mi := &file_control_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5427,7 +5547,7 @@ func (x *SummarizationRetryScheduledEvent) String() string {
 func (*SummarizationRetryScheduledEvent) ProtoMessage() {}
 
 func (x *SummarizationRetryScheduledEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[72]
+	mi := &file_control_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5440,7 +5560,7 @@ func (x *SummarizationRetryScheduledEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SummarizationRetryScheduledEvent.ProtoReflect.Descriptor instead.
 func (*SummarizationRetryScheduledEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{72}
+	return file_control_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *SummarizationRetryScheduledEvent) GetAttempt() int64 {
@@ -5482,7 +5602,7 @@ type SummarizationRetryFinishedEvent struct {
 
 func (x *SummarizationRetryFinishedEvent) Reset() {
 	*x = SummarizationRetryFinishedEvent{}
-	mi := &file_control_proto_msgTypes[73]
+	mi := &file_control_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5494,7 +5614,7 @@ func (x *SummarizationRetryFinishedEvent) String() string {
 func (*SummarizationRetryFinishedEvent) ProtoMessage() {}
 
 func (x *SummarizationRetryFinishedEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[73]
+	mi := &file_control_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5507,7 +5627,7 @@ func (x *SummarizationRetryFinishedEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SummarizationRetryFinishedEvent.ProtoReflect.Descriptor instead.
 func (*SummarizationRetryFinishedEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{73}
+	return file_control_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *SummarizationRetryFinishedEvent) GetSuccess() bool {
@@ -5546,7 +5666,7 @@ type CompactionEndEvent struct {
 
 func (x *CompactionEndEvent) Reset() {
 	*x = CompactionEndEvent{}
-	mi := &file_control_proto_msgTypes[74]
+	mi := &file_control_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5558,7 +5678,7 @@ func (x *CompactionEndEvent) String() string {
 func (*CompactionEndEvent) ProtoMessage() {}
 
 func (x *CompactionEndEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[74]
+	mi := &file_control_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5571,7 +5691,7 @@ func (x *CompactionEndEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompactionEndEvent.ProtoReflect.Descriptor instead.
 func (*CompactionEndEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{74}
+	return file_control_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *CompactionEndEvent) GetAborted() bool {
@@ -5611,7 +5731,7 @@ type ExtensionErrorEvent struct {
 
 func (x *ExtensionErrorEvent) Reset() {
 	*x = ExtensionErrorEvent{}
-	mi := &file_control_proto_msgTypes[75]
+	mi := &file_control_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5623,7 +5743,7 @@ func (x *ExtensionErrorEvent) String() string {
 func (*ExtensionErrorEvent) ProtoMessage() {}
 
 func (x *ExtensionErrorEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[75]
+	mi := &file_control_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5636,7 +5756,7 @@ func (x *ExtensionErrorEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionErrorEvent.ProtoReflect.Descriptor instead.
 func (*ExtensionErrorEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{75}
+	return file_control_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *ExtensionErrorEvent) GetError() string {
@@ -5657,7 +5777,7 @@ type QueueChangedEvent struct {
 
 func (x *QueueChangedEvent) Reset() {
 	*x = QueueChangedEvent{}
-	mi := &file_control_proto_msgTypes[76]
+	mi := &file_control_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5669,7 +5789,7 @@ func (x *QueueChangedEvent) String() string {
 func (*QueueChangedEvent) ProtoMessage() {}
 
 func (x *QueueChangedEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[76]
+	mi := &file_control_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5682,7 +5802,7 @@ func (x *QueueChangedEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueueChangedEvent.ProtoReflect.Descriptor instead.
 func (*QueueChangedEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{76}
+	return file_control_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *QueueChangedEvent) GetQueue() *QueueSnapshot {
@@ -5703,7 +5823,7 @@ type ExtensionUIRequestEvent struct {
 
 func (x *ExtensionUIRequestEvent) Reset() {
 	*x = ExtensionUIRequestEvent{}
-	mi := &file_control_proto_msgTypes[77]
+	mi := &file_control_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5715,7 +5835,7 @@ func (x *ExtensionUIRequestEvent) String() string {
 func (*ExtensionUIRequestEvent) ProtoMessage() {}
 
 func (x *ExtensionUIRequestEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[77]
+	mi := &file_control_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5728,7 +5848,7 @@ func (x *ExtensionUIRequestEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionUIRequestEvent.ProtoReflect.Descriptor instead.
 func (*ExtensionUIRequestEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{77}
+	return file_control_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *ExtensionUIRequestEvent) GetRequest() *ExternalValue {
@@ -5750,7 +5870,7 @@ type ExtensionUIClosedEvent struct {
 
 func (x *ExtensionUIClosedEvent) Reset() {
 	*x = ExtensionUIClosedEvent{}
-	mi := &file_control_proto_msgTypes[78]
+	mi := &file_control_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5762,7 +5882,7 @@ func (x *ExtensionUIClosedEvent) String() string {
 func (*ExtensionUIClosedEvent) ProtoMessage() {}
 
 func (x *ExtensionUIClosedEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[78]
+	mi := &file_control_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5775,7 +5895,7 @@ func (x *ExtensionUIClosedEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionUIClosedEvent.ProtoReflect.Descriptor instead.
 func (*ExtensionUIClosedEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{78}
+	return file_control_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *ExtensionUIClosedEvent) GetId() string {
@@ -5803,7 +5923,7 @@ type ToolExecutionUpdateEvent struct {
 
 func (x *ToolExecutionUpdateEvent) Reset() {
 	*x = ToolExecutionUpdateEvent{}
-	mi := &file_control_proto_msgTypes[79]
+	mi := &file_control_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5815,7 +5935,7 @@ func (x *ToolExecutionUpdateEvent) String() string {
 func (*ToolExecutionUpdateEvent) ProtoMessage() {}
 
 func (x *ToolExecutionUpdateEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[79]
+	mi := &file_control_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5828,7 +5948,7 @@ func (x *ToolExecutionUpdateEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolExecutionUpdateEvent.ProtoReflect.Descriptor instead.
 func (*ToolExecutionUpdateEvent) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{79}
+	return file_control_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *ToolExecutionUpdateEvent) GetPayload() *ExternalValue {
@@ -5860,7 +5980,7 @@ type ExternalValue struct {
 
 func (x *ExternalValue) Reset() {
 	*x = ExternalValue{}
-	mi := &file_control_proto_msgTypes[80]
+	mi := &file_control_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5872,7 +5992,7 @@ func (x *ExternalValue) String() string {
 func (*ExternalValue) ProtoMessage() {}
 
 func (x *ExternalValue) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[80]
+	mi := &file_control_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5885,7 +6005,7 @@ func (x *ExternalValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExternalValue.ProtoReflect.Descriptor instead.
 func (*ExternalValue) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{80}
+	return file_control_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *ExternalValue) GetKind() isExternalValue_Kind {
@@ -6012,7 +6132,7 @@ type ExternalNull struct {
 
 func (x *ExternalNull) Reset() {
 	*x = ExternalNull{}
-	mi := &file_control_proto_msgTypes[81]
+	mi := &file_control_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6024,7 +6144,7 @@ func (x *ExternalNull) String() string {
 func (*ExternalNull) ProtoMessage() {}
 
 func (x *ExternalNull) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[81]
+	mi := &file_control_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6037,7 +6157,7 @@ func (x *ExternalNull) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExternalNull.ProtoReflect.Descriptor instead.
 func (*ExternalNull) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{81}
+	return file_control_proto_rawDescGZIP(), []int{83}
 }
 
 type ExternalList struct {
@@ -6049,7 +6169,7 @@ type ExternalList struct {
 
 func (x *ExternalList) Reset() {
 	*x = ExternalList{}
-	mi := &file_control_proto_msgTypes[82]
+	mi := &file_control_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6061,7 +6181,7 @@ func (x *ExternalList) String() string {
 func (*ExternalList) ProtoMessage() {}
 
 func (x *ExternalList) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[82]
+	mi := &file_control_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6074,7 +6194,7 @@ func (x *ExternalList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExternalList.ProtoReflect.Descriptor instead.
 func (*ExternalList) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{82}
+	return file_control_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *ExternalList) GetValues() []*ExternalValue {
@@ -6093,7 +6213,7 @@ type ExternalObject struct {
 
 func (x *ExternalObject) Reset() {
 	*x = ExternalObject{}
-	mi := &file_control_proto_msgTypes[83]
+	mi := &file_control_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6105,7 +6225,7 @@ func (x *ExternalObject) String() string {
 func (*ExternalObject) ProtoMessage() {}
 
 func (x *ExternalObject) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[83]
+	mi := &file_control_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6118,7 +6238,7 @@ func (x *ExternalObject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExternalObject.ProtoReflect.Descriptor instead.
 func (*ExternalObject) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{83}
+	return file_control_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *ExternalObject) GetEntries() []*ExternalEntry {
@@ -6138,7 +6258,7 @@ type ExternalEntry struct {
 
 func (x *ExternalEntry) Reset() {
 	*x = ExternalEntry{}
-	mi := &file_control_proto_msgTypes[84]
+	mi := &file_control_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6150,7 +6270,7 @@ func (x *ExternalEntry) String() string {
 func (*ExternalEntry) ProtoMessage() {}
 
 func (x *ExternalEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_control_proto_msgTypes[84]
+	mi := &file_control_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6163,7 +6283,7 @@ func (x *ExternalEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExternalEntry.ProtoReflect.Descriptor instead.
 func (*ExternalEntry) Descriptor() ([]byte, []int) {
-	return file_control_proto_rawDescGZIP(), []int{84}
+	return file_control_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *ExternalEntry) GetKey() string {
@@ -6294,7 +6414,7 @@ const file_control_proto_rawDesc = "" +
 	"\x14extension_ui_request\x18\x18 \x01(\v21.phi.websocket.control.v1.ExtensionUIRequestEventH\x00R\x12extensionUiRequest\x12b\n" +
 	"\x13extension_ui_closed\x18\x19 \x01(\v20.phi.websocket.control.v1.ExtensionUIClosedEventH\x00R\x11extensionUiClosed\x12h\n" +
 	"\x15tool_execution_update\x18\x1a \x01(\v22.phi.websocket.control.v1.ToolExecutionUpdateEventH\x00R\x13toolExecutionUpdateB\a\n" +
-	"\x05event\"\x81\x06\n" +
+	"\x05event\"\xf1\x06\n" +
 	"\fControlState\x12\x10\n" +
 	"\x03sid\x18\x01 \x01(\tR\x03sid\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x10\n" +
@@ -6314,7 +6434,9 @@ const file_control_proto_rawDesc = "" +
 	"\vqueue_depth\x18\x0f \x01(\rR\n" +
 	"queueDepth\x12&\n" +
 	"\fsession_path\x18\x10 \x01(\tH\bR\vsessionPath\x88\x01\x01\x12\x17\n" +
-	"\x04cost\x18\x11 \x01(\x01H\tR\x04cost\x88\x01\x01B\b\n" +
+	"\x04cost\x18\x11 \x01(\x01H\tR\x04cost\x88\x01\x01\x12Y\n" +
+	"\x10commands_catalog\x18\x12 \x01(\v2).phi.websocket.control.v1.CommandsCatalogH\n" +
+	"R\x0fcommandsCatalog\x88\x01\x01B\b\n" +
 	"\x06_modelB\v\n" +
 	"\t_thinkingB\x0f\n" +
 	"\r_input_tokensB\x10\n" +
@@ -6324,7 +6446,14 @@ const file_control_proto_rawDesc = "" +
 	"\x12_cache_read_tokensB\x15\n" +
 	"\x13_cache_write_tokensB\x0f\n" +
 	"\r_session_pathB\a\n" +
-	"\x05_cost\"\xc6\x03\n" +
+	"\x05_costB\x13\n" +
+	"\x11_commands_catalog\"U\n" +
+	"\x0fCommandsCatalog\x12B\n" +
+	"\bcommands\x18\x01 \x03(\v2&.phi.websocket.control.v1.CommandEntryR\bcommands\"\\\n" +
+	"\fCommandEntry\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x16\n" +
+	"\x06source\x18\x03 \x01(\tR\x06source\"\xc6\x03\n" +
 	"\aMessage\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12A\n" +
 	"\acontent\x18\x02 \x01(\v2'.phi.websocket.control.v1.ExternalValueR\acontent\x12A\n" +
@@ -6684,7 +6813,7 @@ func file_control_proto_rawDescGZIP() []byte {
 	return file_control_proto_rawDescData
 }
 
-var file_control_proto_msgTypes = make([]protoimpl.MessageInfo, 85)
+var file_control_proto_msgTypes = make([]protoimpl.MessageInfo, 87)
 var file_control_proto_goTypes = []any{
 	(*ControlClientFrame)(nil),               // 0: phi.websocket.control.v1.ControlClientFrame
 	(*ControlServerFrame)(nil),               // 1: phi.websocket.control.v1.ControlServerFrame
@@ -6695,82 +6824,84 @@ var file_control_proto_goTypes = []any{
 	(*ControlError)(nil),                     // 6: phi.websocket.control.v1.ControlError
 	(*ControlEvent)(nil),                     // 7: phi.websocket.control.v1.ControlEvent
 	(*ControlState)(nil),                     // 8: phi.websocket.control.v1.ControlState
-	(*Message)(nil),                          // 9: phi.websocket.control.v1.Message
-	(*SessionSummary)(nil),                   // 10: phi.websocket.control.v1.SessionSummary
-	(*TranscriptSnapshot)(nil),               // 11: phi.websocket.control.v1.TranscriptSnapshot
-	(*SpawnCall)(nil),                        // 12: phi.websocket.control.v1.SpawnCall
-	(*ListSessionsCall)(nil),                 // 13: phi.websocket.control.v1.ListSessionsCall
-	(*GetStateCall)(nil),                     // 14: phi.websocket.control.v1.GetStateCall
-	(*HydrateCall)(nil),                      // 15: phi.websocket.control.v1.HydrateCall
-	(*GetMessagesCall)(nil),                  // 16: phi.websocket.control.v1.GetMessagesCall
-	(*PromptCall)(nil),                       // 17: phi.websocket.control.v1.PromptCall
-	(*GetAvailableModelsCall)(nil),           // 18: phi.websocket.control.v1.GetAvailableModelsCall
-	(*SetModelCall)(nil),                     // 19: phi.websocket.control.v1.SetModelCall
-	(*GetAvailableThinkingLevelsCall)(nil),   // 20: phi.websocket.control.v1.GetAvailableThinkingLevelsCall
-	(*SetThinkingCall)(nil),                  // 21: phi.websocket.control.v1.SetThinkingCall
-	(*NewSessionCall)(nil),                   // 22: phi.websocket.control.v1.NewSessionCall
-	(*AbortCall)(nil),                        // 23: phi.websocket.control.v1.AbortCall
-	(*CompactCall)(nil),                      // 24: phi.websocket.control.v1.CompactCall
-	(*SetSessionNameCall)(nil),               // 25: phi.websocket.control.v1.SetSessionNameCall
-	(*SubagentTranscriptCall)(nil),           // 26: phi.websocket.control.v1.SubagentTranscriptCall
-	(*ViewReadyCall)(nil),                    // 27: phi.websocket.control.v1.ViewReadyCall
-	(*SetCapabilitiesCall)(nil),              // 28: phi.websocket.control.v1.SetCapabilitiesCall
-	(*WaitViewReadyCall)(nil),                // 29: phi.websocket.control.v1.WaitViewReadyCall
-	(*DlgCall)(nil),                          // 30: phi.websocket.control.v1.DlgCall
-	(*DlgClosedCall)(nil),                    // 31: phi.websocket.control.v1.DlgClosedCall
-	(*ActivateTabCall)(nil),                  // 32: phi.websocket.control.v1.ActivateTabCall
-	(*QueueAttachment)(nil),                  // 33: phi.websocket.control.v1.QueueAttachment
-	(*QueueItem)(nil),                        // 34: phi.websocket.control.v1.QueueItem
-	(*QueueSnapshot)(nil),                    // 35: phi.websocket.control.v1.QueueSnapshot
-	(*QueueSubmitCall)(nil),                  // 36: phi.websocket.control.v1.QueueSubmitCall
-	(*QueueRestoreCall)(nil),                 // 37: phi.websocket.control.v1.QueueRestoreCall
-	(*QueueCopyCall)(nil),                    // 38: phi.websocket.control.v1.QueueCopyCall
-	(*QueueDiscardCall)(nil),                 // 39: phi.websocket.control.v1.QueueDiscardCall
-	(*QueueItemResult)(nil),                  // 40: phi.websocket.control.v1.QueueItemResult
-	(*QueueRestoreResult)(nil),               // 41: phi.websocket.control.v1.QueueRestoreResult
-	(*QueueCopyResult)(nil),                  // 42: phi.websocket.control.v1.QueueCopyResult
-	(*QueueDiscardResult)(nil),               // 43: phi.websocket.control.v1.QueueDiscardResult
-	(*ExtensionUIDialog)(nil),                // 44: phi.websocket.control.v1.ExtensionUIDialog
-	(*ExtensionUIResponseCall)(nil),          // 45: phi.websocket.control.v1.ExtensionUIResponseCall
-	(*ExtensionUIResponseResult)(nil),        // 46: phi.websocket.control.v1.ExtensionUIResponseResult
-	(*ExtensionUICancelCall)(nil),            // 47: phi.websocket.control.v1.ExtensionUICancelCall
-	(*ExtensionUICancelResult)(nil),          // 48: phi.websocket.control.v1.ExtensionUICancelResult
-	(*SpawnResult)(nil),                      // 49: phi.websocket.control.v1.SpawnResult
-	(*ListSessionsResult)(nil),               // 50: phi.websocket.control.v1.ListSessionsResult
-	(*StateResult)(nil),                      // 51: phi.websocket.control.v1.StateResult
-	(*TranscriptResult)(nil),                 // 52: phi.websocket.control.v1.TranscriptResult
-	(*PromptResult)(nil),                     // 53: phi.websocket.control.v1.PromptResult
-	(*ModelInfo)(nil),                        // 54: phi.websocket.control.v1.ModelInfo
-	(*ModelsResult)(nil),                     // 55: phi.websocket.control.v1.ModelsResult
-	(*ThinkingLevelsResult)(nil),             // 56: phi.websocket.control.v1.ThinkingLevelsResult
-	(*NewSessionResult)(nil),                 // 57: phi.websocket.control.v1.NewSessionResult
-	(*AbortResult)(nil),                      // 58: phi.websocket.control.v1.AbortResult
-	(*CompactResult)(nil),                    // 59: phi.websocket.control.v1.CompactResult
-	(*SubagentRunStep)(nil),                  // 60: phi.websocket.control.v1.SubagentRunStep
-	(*SubagentTranscriptResult)(nil),         // 61: phi.websocket.control.v1.SubagentTranscriptResult
-	(*StubResult)(nil),                       // 62: phi.websocket.control.v1.StubResult
-	(*StateChangedEvent)(nil),                // 63: phi.websocket.control.v1.StateChangedEvent
-	(*MessageStartEvent)(nil),                // 64: phi.websocket.control.v1.MessageStartEvent
-	(*MessageUpdateEvent)(nil),               // 65: phi.websocket.control.v1.MessageUpdateEvent
-	(*MessageEndEvent)(nil),                  // 66: phi.websocket.control.v1.MessageEndEvent
-	(*TranscriptResetEvent)(nil),             // 67: phi.websocket.control.v1.TranscriptResetEvent
-	(*RpcExitedEvent)(nil),                   // 68: phi.websocket.control.v1.RpcExitedEvent
-	(*SubagentFleetEvent)(nil),               // 69: phi.websocket.control.v1.SubagentFleetEvent
-	(*AutoRetryStartEvent)(nil),              // 70: phi.websocket.control.v1.AutoRetryStartEvent
-	(*AutoRetryEndEvent)(nil),                // 71: phi.websocket.control.v1.AutoRetryEndEvent
-	(*SummarizationRetryScheduledEvent)(nil), // 72: phi.websocket.control.v1.SummarizationRetryScheduledEvent
-	(*SummarizationRetryFinishedEvent)(nil),  // 73: phi.websocket.control.v1.SummarizationRetryFinishedEvent
-	(*CompactionEndEvent)(nil),               // 74: phi.websocket.control.v1.CompactionEndEvent
-	(*ExtensionErrorEvent)(nil),              // 75: phi.websocket.control.v1.ExtensionErrorEvent
-	(*QueueChangedEvent)(nil),                // 76: phi.websocket.control.v1.QueueChangedEvent
-	(*ExtensionUIRequestEvent)(nil),          // 77: phi.websocket.control.v1.ExtensionUIRequestEvent
-	(*ExtensionUIClosedEvent)(nil),           // 78: phi.websocket.control.v1.ExtensionUIClosedEvent
-	(*ToolExecutionUpdateEvent)(nil),         // 79: phi.websocket.control.v1.ToolExecutionUpdateEvent
-	(*ExternalValue)(nil),                    // 80: phi.websocket.control.v1.ExternalValue
-	(*ExternalNull)(nil),                     // 81: phi.websocket.control.v1.ExternalNull
-	(*ExternalList)(nil),                     // 82: phi.websocket.control.v1.ExternalList
-	(*ExternalObject)(nil),                   // 83: phi.websocket.control.v1.ExternalObject
-	(*ExternalEntry)(nil),                    // 84: phi.websocket.control.v1.ExternalEntry
+	(*CommandsCatalog)(nil),                  // 9: phi.websocket.control.v1.CommandsCatalog
+	(*CommandEntry)(nil),                     // 10: phi.websocket.control.v1.CommandEntry
+	(*Message)(nil),                          // 11: phi.websocket.control.v1.Message
+	(*SessionSummary)(nil),                   // 12: phi.websocket.control.v1.SessionSummary
+	(*TranscriptSnapshot)(nil),               // 13: phi.websocket.control.v1.TranscriptSnapshot
+	(*SpawnCall)(nil),                        // 14: phi.websocket.control.v1.SpawnCall
+	(*ListSessionsCall)(nil),                 // 15: phi.websocket.control.v1.ListSessionsCall
+	(*GetStateCall)(nil),                     // 16: phi.websocket.control.v1.GetStateCall
+	(*HydrateCall)(nil),                      // 17: phi.websocket.control.v1.HydrateCall
+	(*GetMessagesCall)(nil),                  // 18: phi.websocket.control.v1.GetMessagesCall
+	(*PromptCall)(nil),                       // 19: phi.websocket.control.v1.PromptCall
+	(*GetAvailableModelsCall)(nil),           // 20: phi.websocket.control.v1.GetAvailableModelsCall
+	(*SetModelCall)(nil),                     // 21: phi.websocket.control.v1.SetModelCall
+	(*GetAvailableThinkingLevelsCall)(nil),   // 22: phi.websocket.control.v1.GetAvailableThinkingLevelsCall
+	(*SetThinkingCall)(nil),                  // 23: phi.websocket.control.v1.SetThinkingCall
+	(*NewSessionCall)(nil),                   // 24: phi.websocket.control.v1.NewSessionCall
+	(*AbortCall)(nil),                        // 25: phi.websocket.control.v1.AbortCall
+	(*CompactCall)(nil),                      // 26: phi.websocket.control.v1.CompactCall
+	(*SetSessionNameCall)(nil),               // 27: phi.websocket.control.v1.SetSessionNameCall
+	(*SubagentTranscriptCall)(nil),           // 28: phi.websocket.control.v1.SubagentTranscriptCall
+	(*ViewReadyCall)(nil),                    // 29: phi.websocket.control.v1.ViewReadyCall
+	(*SetCapabilitiesCall)(nil),              // 30: phi.websocket.control.v1.SetCapabilitiesCall
+	(*WaitViewReadyCall)(nil),                // 31: phi.websocket.control.v1.WaitViewReadyCall
+	(*DlgCall)(nil),                          // 32: phi.websocket.control.v1.DlgCall
+	(*DlgClosedCall)(nil),                    // 33: phi.websocket.control.v1.DlgClosedCall
+	(*ActivateTabCall)(nil),                  // 34: phi.websocket.control.v1.ActivateTabCall
+	(*QueueAttachment)(nil),                  // 35: phi.websocket.control.v1.QueueAttachment
+	(*QueueItem)(nil),                        // 36: phi.websocket.control.v1.QueueItem
+	(*QueueSnapshot)(nil),                    // 37: phi.websocket.control.v1.QueueSnapshot
+	(*QueueSubmitCall)(nil),                  // 38: phi.websocket.control.v1.QueueSubmitCall
+	(*QueueRestoreCall)(nil),                 // 39: phi.websocket.control.v1.QueueRestoreCall
+	(*QueueCopyCall)(nil),                    // 40: phi.websocket.control.v1.QueueCopyCall
+	(*QueueDiscardCall)(nil),                 // 41: phi.websocket.control.v1.QueueDiscardCall
+	(*QueueItemResult)(nil),                  // 42: phi.websocket.control.v1.QueueItemResult
+	(*QueueRestoreResult)(nil),               // 43: phi.websocket.control.v1.QueueRestoreResult
+	(*QueueCopyResult)(nil),                  // 44: phi.websocket.control.v1.QueueCopyResult
+	(*QueueDiscardResult)(nil),               // 45: phi.websocket.control.v1.QueueDiscardResult
+	(*ExtensionUIDialog)(nil),                // 46: phi.websocket.control.v1.ExtensionUIDialog
+	(*ExtensionUIResponseCall)(nil),          // 47: phi.websocket.control.v1.ExtensionUIResponseCall
+	(*ExtensionUIResponseResult)(nil),        // 48: phi.websocket.control.v1.ExtensionUIResponseResult
+	(*ExtensionUICancelCall)(nil),            // 49: phi.websocket.control.v1.ExtensionUICancelCall
+	(*ExtensionUICancelResult)(nil),          // 50: phi.websocket.control.v1.ExtensionUICancelResult
+	(*SpawnResult)(nil),                      // 51: phi.websocket.control.v1.SpawnResult
+	(*ListSessionsResult)(nil),               // 52: phi.websocket.control.v1.ListSessionsResult
+	(*StateResult)(nil),                      // 53: phi.websocket.control.v1.StateResult
+	(*TranscriptResult)(nil),                 // 54: phi.websocket.control.v1.TranscriptResult
+	(*PromptResult)(nil),                     // 55: phi.websocket.control.v1.PromptResult
+	(*ModelInfo)(nil),                        // 56: phi.websocket.control.v1.ModelInfo
+	(*ModelsResult)(nil),                     // 57: phi.websocket.control.v1.ModelsResult
+	(*ThinkingLevelsResult)(nil),             // 58: phi.websocket.control.v1.ThinkingLevelsResult
+	(*NewSessionResult)(nil),                 // 59: phi.websocket.control.v1.NewSessionResult
+	(*AbortResult)(nil),                      // 60: phi.websocket.control.v1.AbortResult
+	(*CompactResult)(nil),                    // 61: phi.websocket.control.v1.CompactResult
+	(*SubagentRunStep)(nil),                  // 62: phi.websocket.control.v1.SubagentRunStep
+	(*SubagentTranscriptResult)(nil),         // 63: phi.websocket.control.v1.SubagentTranscriptResult
+	(*StubResult)(nil),                       // 64: phi.websocket.control.v1.StubResult
+	(*StateChangedEvent)(nil),                // 65: phi.websocket.control.v1.StateChangedEvent
+	(*MessageStartEvent)(nil),                // 66: phi.websocket.control.v1.MessageStartEvent
+	(*MessageUpdateEvent)(nil),               // 67: phi.websocket.control.v1.MessageUpdateEvent
+	(*MessageEndEvent)(nil),                  // 68: phi.websocket.control.v1.MessageEndEvent
+	(*TranscriptResetEvent)(nil),             // 69: phi.websocket.control.v1.TranscriptResetEvent
+	(*RpcExitedEvent)(nil),                   // 70: phi.websocket.control.v1.RpcExitedEvent
+	(*SubagentFleetEvent)(nil),               // 71: phi.websocket.control.v1.SubagentFleetEvent
+	(*AutoRetryStartEvent)(nil),              // 72: phi.websocket.control.v1.AutoRetryStartEvent
+	(*AutoRetryEndEvent)(nil),                // 73: phi.websocket.control.v1.AutoRetryEndEvent
+	(*SummarizationRetryScheduledEvent)(nil), // 74: phi.websocket.control.v1.SummarizationRetryScheduledEvent
+	(*SummarizationRetryFinishedEvent)(nil),  // 75: phi.websocket.control.v1.SummarizationRetryFinishedEvent
+	(*CompactionEndEvent)(nil),               // 76: phi.websocket.control.v1.CompactionEndEvent
+	(*ExtensionErrorEvent)(nil),              // 77: phi.websocket.control.v1.ExtensionErrorEvent
+	(*QueueChangedEvent)(nil),                // 78: phi.websocket.control.v1.QueueChangedEvent
+	(*ExtensionUIRequestEvent)(nil),          // 79: phi.websocket.control.v1.ExtensionUIRequestEvent
+	(*ExtensionUIClosedEvent)(nil),           // 80: phi.websocket.control.v1.ExtensionUIClosedEvent
+	(*ToolExecutionUpdateEvent)(nil),         // 81: phi.websocket.control.v1.ToolExecutionUpdateEvent
+	(*ExternalValue)(nil),                    // 82: phi.websocket.control.v1.ExternalValue
+	(*ExternalNull)(nil),                     // 83: phi.websocket.control.v1.ExternalNull
+	(*ExternalList)(nil),                     // 84: phi.websocket.control.v1.ExternalList
+	(*ExternalObject)(nil),                   // 85: phi.websocket.control.v1.ExternalObject
+	(*ExternalEntry)(nil),                    // 86: phi.websocket.control.v1.ExternalEntry
 }
 var file_control_proto_depIdxs = []int32{
 	2,   // 0: phi.websocket.control.v1.ControlClientFrame.hello:type_name -> phi.websocket.control.v1.ControlHello
@@ -6778,122 +6909,124 @@ var file_control_proto_depIdxs = []int32{
 	3,   // 2: phi.websocket.control.v1.ControlServerFrame.welcome:type_name -> phi.websocket.control.v1.ControlWelcome
 	5,   // 3: phi.websocket.control.v1.ControlServerFrame.response:type_name -> phi.websocket.control.v1.ControlResponse
 	7,   // 4: phi.websocket.control.v1.ControlServerFrame.event:type_name -> phi.websocket.control.v1.ControlEvent
-	12,  // 5: phi.websocket.control.v1.ControlCall.spawn:type_name -> phi.websocket.control.v1.SpawnCall
-	13,  // 6: phi.websocket.control.v1.ControlCall.list_sessions:type_name -> phi.websocket.control.v1.ListSessionsCall
-	14,  // 7: phi.websocket.control.v1.ControlCall.get_state:type_name -> phi.websocket.control.v1.GetStateCall
-	15,  // 8: phi.websocket.control.v1.ControlCall.hydrate:type_name -> phi.websocket.control.v1.HydrateCall
-	16,  // 9: phi.websocket.control.v1.ControlCall.get_messages:type_name -> phi.websocket.control.v1.GetMessagesCall
-	17,  // 10: phi.websocket.control.v1.ControlCall.prompt:type_name -> phi.websocket.control.v1.PromptCall
-	18,  // 11: phi.websocket.control.v1.ControlCall.get_available_models:type_name -> phi.websocket.control.v1.GetAvailableModelsCall
-	19,  // 12: phi.websocket.control.v1.ControlCall.set_model:type_name -> phi.websocket.control.v1.SetModelCall
-	20,  // 13: phi.websocket.control.v1.ControlCall.get_available_thinking_levels:type_name -> phi.websocket.control.v1.GetAvailableThinkingLevelsCall
-	21,  // 14: phi.websocket.control.v1.ControlCall.set_thinking:type_name -> phi.websocket.control.v1.SetThinkingCall
-	22,  // 15: phi.websocket.control.v1.ControlCall.new_session:type_name -> phi.websocket.control.v1.NewSessionCall
-	23,  // 16: phi.websocket.control.v1.ControlCall.abort:type_name -> phi.websocket.control.v1.AbortCall
-	24,  // 17: phi.websocket.control.v1.ControlCall.compact:type_name -> phi.websocket.control.v1.CompactCall
-	25,  // 18: phi.websocket.control.v1.ControlCall.set_session_name:type_name -> phi.websocket.control.v1.SetSessionNameCall
-	26,  // 19: phi.websocket.control.v1.ControlCall.subagent_transcript:type_name -> phi.websocket.control.v1.SubagentTranscriptCall
-	27,  // 20: phi.websocket.control.v1.ControlCall.view_ready:type_name -> phi.websocket.control.v1.ViewReadyCall
-	28,  // 21: phi.websocket.control.v1.ControlCall.set_capabilities:type_name -> phi.websocket.control.v1.SetCapabilitiesCall
-	29,  // 22: phi.websocket.control.v1.ControlCall.wait_view_ready:type_name -> phi.websocket.control.v1.WaitViewReadyCall
-	30,  // 23: phi.websocket.control.v1.ControlCall.dlg:type_name -> phi.websocket.control.v1.DlgCall
-	31,  // 24: phi.websocket.control.v1.ControlCall.dlg_closed:type_name -> phi.websocket.control.v1.DlgClosedCall
-	32,  // 25: phi.websocket.control.v1.ControlCall.activate_tab:type_name -> phi.websocket.control.v1.ActivateTabCall
-	36,  // 26: phi.websocket.control.v1.ControlCall.queue_submit:type_name -> phi.websocket.control.v1.QueueSubmitCall
-	37,  // 27: phi.websocket.control.v1.ControlCall.queue_restore:type_name -> phi.websocket.control.v1.QueueRestoreCall
-	38,  // 28: phi.websocket.control.v1.ControlCall.queue_copy:type_name -> phi.websocket.control.v1.QueueCopyCall
-	39,  // 29: phi.websocket.control.v1.ControlCall.queue_discard:type_name -> phi.websocket.control.v1.QueueDiscardCall
-	45,  // 30: phi.websocket.control.v1.ControlCall.extension_ui_response:type_name -> phi.websocket.control.v1.ExtensionUIResponseCall
-	47,  // 31: phi.websocket.control.v1.ControlCall.extension_ui_cancel:type_name -> phi.websocket.control.v1.ExtensionUICancelCall
+	14,  // 5: phi.websocket.control.v1.ControlCall.spawn:type_name -> phi.websocket.control.v1.SpawnCall
+	15,  // 6: phi.websocket.control.v1.ControlCall.list_sessions:type_name -> phi.websocket.control.v1.ListSessionsCall
+	16,  // 7: phi.websocket.control.v1.ControlCall.get_state:type_name -> phi.websocket.control.v1.GetStateCall
+	17,  // 8: phi.websocket.control.v1.ControlCall.hydrate:type_name -> phi.websocket.control.v1.HydrateCall
+	18,  // 9: phi.websocket.control.v1.ControlCall.get_messages:type_name -> phi.websocket.control.v1.GetMessagesCall
+	19,  // 10: phi.websocket.control.v1.ControlCall.prompt:type_name -> phi.websocket.control.v1.PromptCall
+	20,  // 11: phi.websocket.control.v1.ControlCall.get_available_models:type_name -> phi.websocket.control.v1.GetAvailableModelsCall
+	21,  // 12: phi.websocket.control.v1.ControlCall.set_model:type_name -> phi.websocket.control.v1.SetModelCall
+	22,  // 13: phi.websocket.control.v1.ControlCall.get_available_thinking_levels:type_name -> phi.websocket.control.v1.GetAvailableThinkingLevelsCall
+	23,  // 14: phi.websocket.control.v1.ControlCall.set_thinking:type_name -> phi.websocket.control.v1.SetThinkingCall
+	24,  // 15: phi.websocket.control.v1.ControlCall.new_session:type_name -> phi.websocket.control.v1.NewSessionCall
+	25,  // 16: phi.websocket.control.v1.ControlCall.abort:type_name -> phi.websocket.control.v1.AbortCall
+	26,  // 17: phi.websocket.control.v1.ControlCall.compact:type_name -> phi.websocket.control.v1.CompactCall
+	27,  // 18: phi.websocket.control.v1.ControlCall.set_session_name:type_name -> phi.websocket.control.v1.SetSessionNameCall
+	28,  // 19: phi.websocket.control.v1.ControlCall.subagent_transcript:type_name -> phi.websocket.control.v1.SubagentTranscriptCall
+	29,  // 20: phi.websocket.control.v1.ControlCall.view_ready:type_name -> phi.websocket.control.v1.ViewReadyCall
+	30,  // 21: phi.websocket.control.v1.ControlCall.set_capabilities:type_name -> phi.websocket.control.v1.SetCapabilitiesCall
+	31,  // 22: phi.websocket.control.v1.ControlCall.wait_view_ready:type_name -> phi.websocket.control.v1.WaitViewReadyCall
+	32,  // 23: phi.websocket.control.v1.ControlCall.dlg:type_name -> phi.websocket.control.v1.DlgCall
+	33,  // 24: phi.websocket.control.v1.ControlCall.dlg_closed:type_name -> phi.websocket.control.v1.DlgClosedCall
+	34,  // 25: phi.websocket.control.v1.ControlCall.activate_tab:type_name -> phi.websocket.control.v1.ActivateTabCall
+	38,  // 26: phi.websocket.control.v1.ControlCall.queue_submit:type_name -> phi.websocket.control.v1.QueueSubmitCall
+	39,  // 27: phi.websocket.control.v1.ControlCall.queue_restore:type_name -> phi.websocket.control.v1.QueueRestoreCall
+	40,  // 28: phi.websocket.control.v1.ControlCall.queue_copy:type_name -> phi.websocket.control.v1.QueueCopyCall
+	41,  // 29: phi.websocket.control.v1.ControlCall.queue_discard:type_name -> phi.websocket.control.v1.QueueDiscardCall
+	47,  // 30: phi.websocket.control.v1.ControlCall.extension_ui_response:type_name -> phi.websocket.control.v1.ExtensionUIResponseCall
+	49,  // 31: phi.websocket.control.v1.ControlCall.extension_ui_cancel:type_name -> phi.websocket.control.v1.ExtensionUICancelCall
 	6,   // 32: phi.websocket.control.v1.ControlResponse.error:type_name -> phi.websocket.control.v1.ControlError
-	49,  // 33: phi.websocket.control.v1.ControlResponse.spawn:type_name -> phi.websocket.control.v1.SpawnResult
-	50,  // 34: phi.websocket.control.v1.ControlResponse.list_sessions:type_name -> phi.websocket.control.v1.ListSessionsResult
-	51,  // 35: phi.websocket.control.v1.ControlResponse.get_state:type_name -> phi.websocket.control.v1.StateResult
-	52,  // 36: phi.websocket.control.v1.ControlResponse.hydrate:type_name -> phi.websocket.control.v1.TranscriptResult
-	52,  // 37: phi.websocket.control.v1.ControlResponse.get_messages:type_name -> phi.websocket.control.v1.TranscriptResult
-	53,  // 38: phi.websocket.control.v1.ControlResponse.prompt:type_name -> phi.websocket.control.v1.PromptResult
-	55,  // 39: phi.websocket.control.v1.ControlResponse.get_available_models:type_name -> phi.websocket.control.v1.ModelsResult
-	51,  // 40: phi.websocket.control.v1.ControlResponse.set_model:type_name -> phi.websocket.control.v1.StateResult
-	56,  // 41: phi.websocket.control.v1.ControlResponse.get_available_thinking_levels:type_name -> phi.websocket.control.v1.ThinkingLevelsResult
-	51,  // 42: phi.websocket.control.v1.ControlResponse.set_thinking:type_name -> phi.websocket.control.v1.StateResult
-	57,  // 43: phi.websocket.control.v1.ControlResponse.new_session:type_name -> phi.websocket.control.v1.NewSessionResult
-	58,  // 44: phi.websocket.control.v1.ControlResponse.abort:type_name -> phi.websocket.control.v1.AbortResult
-	59,  // 45: phi.websocket.control.v1.ControlResponse.compact:type_name -> phi.websocket.control.v1.CompactResult
-	51,  // 46: phi.websocket.control.v1.ControlResponse.set_session_name:type_name -> phi.websocket.control.v1.StateResult
-	61,  // 47: phi.websocket.control.v1.ControlResponse.subagent_transcript:type_name -> phi.websocket.control.v1.SubagentTranscriptResult
-	62,  // 48: phi.websocket.control.v1.ControlResponse.view_ready:type_name -> phi.websocket.control.v1.StubResult
-	62,  // 49: phi.websocket.control.v1.ControlResponse.set_capabilities:type_name -> phi.websocket.control.v1.StubResult
-	62,  // 50: phi.websocket.control.v1.ControlResponse.wait_view_ready:type_name -> phi.websocket.control.v1.StubResult
-	62,  // 51: phi.websocket.control.v1.ControlResponse.dlg:type_name -> phi.websocket.control.v1.StubResult
-	62,  // 52: phi.websocket.control.v1.ControlResponse.dlg_closed:type_name -> phi.websocket.control.v1.StubResult
-	62,  // 53: phi.websocket.control.v1.ControlResponse.activate_tab:type_name -> phi.websocket.control.v1.StubResult
-	40,  // 54: phi.websocket.control.v1.ControlResponse.queue_submit:type_name -> phi.websocket.control.v1.QueueItemResult
-	41,  // 55: phi.websocket.control.v1.ControlResponse.queue_restore:type_name -> phi.websocket.control.v1.QueueRestoreResult
-	42,  // 56: phi.websocket.control.v1.ControlResponse.queue_copy:type_name -> phi.websocket.control.v1.QueueCopyResult
-	43,  // 57: phi.websocket.control.v1.ControlResponse.queue_discard:type_name -> phi.websocket.control.v1.QueueDiscardResult
-	46,  // 58: phi.websocket.control.v1.ControlResponse.extension_ui_response:type_name -> phi.websocket.control.v1.ExtensionUIResponseResult
-	48,  // 59: phi.websocket.control.v1.ControlResponse.extension_ui_cancel:type_name -> phi.websocket.control.v1.ExtensionUICancelResult
-	63,  // 60: phi.websocket.control.v1.ControlEvent.state_changed:type_name -> phi.websocket.control.v1.StateChangedEvent
-	64,  // 61: phi.websocket.control.v1.ControlEvent.message_start:type_name -> phi.websocket.control.v1.MessageStartEvent
-	65,  // 62: phi.websocket.control.v1.ControlEvent.message_update:type_name -> phi.websocket.control.v1.MessageUpdateEvent
-	66,  // 63: phi.websocket.control.v1.ControlEvent.message_end:type_name -> phi.websocket.control.v1.MessageEndEvent
-	67,  // 64: phi.websocket.control.v1.ControlEvent.transcript_reset:type_name -> phi.websocket.control.v1.TranscriptResetEvent
-	68,  // 65: phi.websocket.control.v1.ControlEvent.rpc_exited:type_name -> phi.websocket.control.v1.RpcExitedEvent
-	69,  // 66: phi.websocket.control.v1.ControlEvent.subagent_fleet:type_name -> phi.websocket.control.v1.SubagentFleetEvent
-	70,  // 67: phi.websocket.control.v1.ControlEvent.auto_retry_start:type_name -> phi.websocket.control.v1.AutoRetryStartEvent
-	71,  // 68: phi.websocket.control.v1.ControlEvent.auto_retry_end:type_name -> phi.websocket.control.v1.AutoRetryEndEvent
-	72,  // 69: phi.websocket.control.v1.ControlEvent.summarization_retry_scheduled:type_name -> phi.websocket.control.v1.SummarizationRetryScheduledEvent
-	73,  // 70: phi.websocket.control.v1.ControlEvent.summarization_retry_finished:type_name -> phi.websocket.control.v1.SummarizationRetryFinishedEvent
-	74,  // 71: phi.websocket.control.v1.ControlEvent.compaction_end:type_name -> phi.websocket.control.v1.CompactionEndEvent
-	75,  // 72: phi.websocket.control.v1.ControlEvent.extension_error:type_name -> phi.websocket.control.v1.ExtensionErrorEvent
-	76,  // 73: phi.websocket.control.v1.ControlEvent.queue_changed:type_name -> phi.websocket.control.v1.QueueChangedEvent
-	77,  // 74: phi.websocket.control.v1.ControlEvent.extension_ui_request:type_name -> phi.websocket.control.v1.ExtensionUIRequestEvent
-	78,  // 75: phi.websocket.control.v1.ControlEvent.extension_ui_closed:type_name -> phi.websocket.control.v1.ExtensionUIClosedEvent
-	79,  // 76: phi.websocket.control.v1.ControlEvent.tool_execution_update:type_name -> phi.websocket.control.v1.ToolExecutionUpdateEvent
-	80,  // 77: phi.websocket.control.v1.Message.content:type_name -> phi.websocket.control.v1.ExternalValue
-	80,  // 78: phi.websocket.control.v1.Message.details:type_name -> phi.websocket.control.v1.ExternalValue
-	9,   // 79: phi.websocket.control.v1.TranscriptSnapshot.messages:type_name -> phi.websocket.control.v1.Message
-	8,   // 80: phi.websocket.control.v1.TranscriptSnapshot.state:type_name -> phi.websocket.control.v1.ControlState
-	33,  // 81: phi.websocket.control.v1.QueueItem.attachments:type_name -> phi.websocket.control.v1.QueueAttachment
-	34,  // 82: phi.websocket.control.v1.QueueSnapshot.items:type_name -> phi.websocket.control.v1.QueueItem
-	34,  // 83: phi.websocket.control.v1.QueueItemResult.item:type_name -> phi.websocket.control.v1.QueueItem
-	34,  // 84: phi.websocket.control.v1.QueueRestoreResult.item:type_name -> phi.websocket.control.v1.QueueItem
-	33,  // 85: phi.websocket.control.v1.QueueCopyResult.attachments:type_name -> phi.websocket.control.v1.QueueAttachment
-	34,  // 86: phi.websocket.control.v1.QueueDiscardResult.item:type_name -> phi.websocket.control.v1.QueueItem
-	11,  // 87: phi.websocket.control.v1.SpawnResult.session:type_name -> phi.websocket.control.v1.TranscriptSnapshot
-	8,   // 88: phi.websocket.control.v1.SpawnResult.state:type_name -> phi.websocket.control.v1.ControlState
-	10,  // 89: phi.websocket.control.v1.ListSessionsResult.sessions:type_name -> phi.websocket.control.v1.SessionSummary
-	8,   // 90: phi.websocket.control.v1.StateResult.state:type_name -> phi.websocket.control.v1.ControlState
-	35,  // 91: phi.websocket.control.v1.StateResult.queue:type_name -> phi.websocket.control.v1.QueueSnapshot
-	44,  // 92: phi.websocket.control.v1.StateResult.dialogs:type_name -> phi.websocket.control.v1.ExtensionUIDialog
-	11,  // 93: phi.websocket.control.v1.TranscriptResult.session:type_name -> phi.websocket.control.v1.TranscriptSnapshot
-	35,  // 94: phi.websocket.control.v1.TranscriptResult.queue:type_name -> phi.websocket.control.v1.QueueSnapshot
-	44,  // 95: phi.websocket.control.v1.TranscriptResult.dialogs:type_name -> phi.websocket.control.v1.ExtensionUIDialog
-	54,  // 96: phi.websocket.control.v1.ModelsResult.models:type_name -> phi.websocket.control.v1.ModelInfo
-	8,   // 97: phi.websocket.control.v1.NewSessionResult.state:type_name -> phi.websocket.control.v1.ControlState
-	8,   // 98: phi.websocket.control.v1.CompactResult.state:type_name -> phi.websocket.control.v1.ControlState
-	9,   // 99: phi.websocket.control.v1.SubagentRunStep.messages:type_name -> phi.websocket.control.v1.Message
-	60,  // 100: phi.websocket.control.v1.SubagentTranscriptResult.steps:type_name -> phi.websocket.control.v1.SubagentRunStep
-	8,   // 101: phi.websocket.control.v1.StateChangedEvent.state:type_name -> phi.websocket.control.v1.ControlState
-	6,   // 102: phi.websocket.control.v1.StateChangedEvent.error:type_name -> phi.websocket.control.v1.ControlError
-	80,  // 103: phi.websocket.control.v1.MessageStartEvent.message:type_name -> phi.websocket.control.v1.ExternalValue
-	9,   // 104: phi.websocket.control.v1.MessageEndEvent.message:type_name -> phi.websocket.control.v1.Message
-	80,  // 105: phi.websocket.control.v1.SubagentFleetEvent.fleet:type_name -> phi.websocket.control.v1.ExternalValue
-	80,  // 106: phi.websocket.control.v1.CompactionEndEvent.result:type_name -> phi.websocket.control.v1.ExternalValue
-	35,  // 107: phi.websocket.control.v1.QueueChangedEvent.queue:type_name -> phi.websocket.control.v1.QueueSnapshot
-	80,  // 108: phi.websocket.control.v1.ExtensionUIRequestEvent.request:type_name -> phi.websocket.control.v1.ExternalValue
-	80,  // 109: phi.websocket.control.v1.ToolExecutionUpdateEvent.payload:type_name -> phi.websocket.control.v1.ExternalValue
-	81,  // 110: phi.websocket.control.v1.ExternalValue.null_value:type_name -> phi.websocket.control.v1.ExternalNull
-	82,  // 111: phi.websocket.control.v1.ExternalValue.list_value:type_name -> phi.websocket.control.v1.ExternalList
-	83,  // 112: phi.websocket.control.v1.ExternalValue.object_value:type_name -> phi.websocket.control.v1.ExternalObject
-	80,  // 113: phi.websocket.control.v1.ExternalList.values:type_name -> phi.websocket.control.v1.ExternalValue
-	84,  // 114: phi.websocket.control.v1.ExternalObject.entries:type_name -> phi.websocket.control.v1.ExternalEntry
-	80,  // 115: phi.websocket.control.v1.ExternalEntry.value:type_name -> phi.websocket.control.v1.ExternalValue
-	116, // [116:116] is the sub-list for method output_type
-	116, // [116:116] is the sub-list for method input_type
-	116, // [116:116] is the sub-list for extension type_name
-	116, // [116:116] is the sub-list for extension extendee
-	0,   // [0:116] is the sub-list for field type_name
+	51,  // 33: phi.websocket.control.v1.ControlResponse.spawn:type_name -> phi.websocket.control.v1.SpawnResult
+	52,  // 34: phi.websocket.control.v1.ControlResponse.list_sessions:type_name -> phi.websocket.control.v1.ListSessionsResult
+	53,  // 35: phi.websocket.control.v1.ControlResponse.get_state:type_name -> phi.websocket.control.v1.StateResult
+	54,  // 36: phi.websocket.control.v1.ControlResponse.hydrate:type_name -> phi.websocket.control.v1.TranscriptResult
+	54,  // 37: phi.websocket.control.v1.ControlResponse.get_messages:type_name -> phi.websocket.control.v1.TranscriptResult
+	55,  // 38: phi.websocket.control.v1.ControlResponse.prompt:type_name -> phi.websocket.control.v1.PromptResult
+	57,  // 39: phi.websocket.control.v1.ControlResponse.get_available_models:type_name -> phi.websocket.control.v1.ModelsResult
+	53,  // 40: phi.websocket.control.v1.ControlResponse.set_model:type_name -> phi.websocket.control.v1.StateResult
+	58,  // 41: phi.websocket.control.v1.ControlResponse.get_available_thinking_levels:type_name -> phi.websocket.control.v1.ThinkingLevelsResult
+	53,  // 42: phi.websocket.control.v1.ControlResponse.set_thinking:type_name -> phi.websocket.control.v1.StateResult
+	59,  // 43: phi.websocket.control.v1.ControlResponse.new_session:type_name -> phi.websocket.control.v1.NewSessionResult
+	60,  // 44: phi.websocket.control.v1.ControlResponse.abort:type_name -> phi.websocket.control.v1.AbortResult
+	61,  // 45: phi.websocket.control.v1.ControlResponse.compact:type_name -> phi.websocket.control.v1.CompactResult
+	53,  // 46: phi.websocket.control.v1.ControlResponse.set_session_name:type_name -> phi.websocket.control.v1.StateResult
+	63,  // 47: phi.websocket.control.v1.ControlResponse.subagent_transcript:type_name -> phi.websocket.control.v1.SubagentTranscriptResult
+	64,  // 48: phi.websocket.control.v1.ControlResponse.view_ready:type_name -> phi.websocket.control.v1.StubResult
+	64,  // 49: phi.websocket.control.v1.ControlResponse.set_capabilities:type_name -> phi.websocket.control.v1.StubResult
+	64,  // 50: phi.websocket.control.v1.ControlResponse.wait_view_ready:type_name -> phi.websocket.control.v1.StubResult
+	64,  // 51: phi.websocket.control.v1.ControlResponse.dlg:type_name -> phi.websocket.control.v1.StubResult
+	64,  // 52: phi.websocket.control.v1.ControlResponse.dlg_closed:type_name -> phi.websocket.control.v1.StubResult
+	64,  // 53: phi.websocket.control.v1.ControlResponse.activate_tab:type_name -> phi.websocket.control.v1.StubResult
+	42,  // 54: phi.websocket.control.v1.ControlResponse.queue_submit:type_name -> phi.websocket.control.v1.QueueItemResult
+	43,  // 55: phi.websocket.control.v1.ControlResponse.queue_restore:type_name -> phi.websocket.control.v1.QueueRestoreResult
+	44,  // 56: phi.websocket.control.v1.ControlResponse.queue_copy:type_name -> phi.websocket.control.v1.QueueCopyResult
+	45,  // 57: phi.websocket.control.v1.ControlResponse.queue_discard:type_name -> phi.websocket.control.v1.QueueDiscardResult
+	48,  // 58: phi.websocket.control.v1.ControlResponse.extension_ui_response:type_name -> phi.websocket.control.v1.ExtensionUIResponseResult
+	50,  // 59: phi.websocket.control.v1.ControlResponse.extension_ui_cancel:type_name -> phi.websocket.control.v1.ExtensionUICancelResult
+	65,  // 60: phi.websocket.control.v1.ControlEvent.state_changed:type_name -> phi.websocket.control.v1.StateChangedEvent
+	66,  // 61: phi.websocket.control.v1.ControlEvent.message_start:type_name -> phi.websocket.control.v1.MessageStartEvent
+	67,  // 62: phi.websocket.control.v1.ControlEvent.message_update:type_name -> phi.websocket.control.v1.MessageUpdateEvent
+	68,  // 63: phi.websocket.control.v1.ControlEvent.message_end:type_name -> phi.websocket.control.v1.MessageEndEvent
+	69,  // 64: phi.websocket.control.v1.ControlEvent.transcript_reset:type_name -> phi.websocket.control.v1.TranscriptResetEvent
+	70,  // 65: phi.websocket.control.v1.ControlEvent.rpc_exited:type_name -> phi.websocket.control.v1.RpcExitedEvent
+	71,  // 66: phi.websocket.control.v1.ControlEvent.subagent_fleet:type_name -> phi.websocket.control.v1.SubagentFleetEvent
+	72,  // 67: phi.websocket.control.v1.ControlEvent.auto_retry_start:type_name -> phi.websocket.control.v1.AutoRetryStartEvent
+	73,  // 68: phi.websocket.control.v1.ControlEvent.auto_retry_end:type_name -> phi.websocket.control.v1.AutoRetryEndEvent
+	74,  // 69: phi.websocket.control.v1.ControlEvent.summarization_retry_scheduled:type_name -> phi.websocket.control.v1.SummarizationRetryScheduledEvent
+	75,  // 70: phi.websocket.control.v1.ControlEvent.summarization_retry_finished:type_name -> phi.websocket.control.v1.SummarizationRetryFinishedEvent
+	76,  // 71: phi.websocket.control.v1.ControlEvent.compaction_end:type_name -> phi.websocket.control.v1.CompactionEndEvent
+	77,  // 72: phi.websocket.control.v1.ControlEvent.extension_error:type_name -> phi.websocket.control.v1.ExtensionErrorEvent
+	78,  // 73: phi.websocket.control.v1.ControlEvent.queue_changed:type_name -> phi.websocket.control.v1.QueueChangedEvent
+	79,  // 74: phi.websocket.control.v1.ControlEvent.extension_ui_request:type_name -> phi.websocket.control.v1.ExtensionUIRequestEvent
+	80,  // 75: phi.websocket.control.v1.ControlEvent.extension_ui_closed:type_name -> phi.websocket.control.v1.ExtensionUIClosedEvent
+	81,  // 76: phi.websocket.control.v1.ControlEvent.tool_execution_update:type_name -> phi.websocket.control.v1.ToolExecutionUpdateEvent
+	9,   // 77: phi.websocket.control.v1.ControlState.commands_catalog:type_name -> phi.websocket.control.v1.CommandsCatalog
+	10,  // 78: phi.websocket.control.v1.CommandsCatalog.commands:type_name -> phi.websocket.control.v1.CommandEntry
+	82,  // 79: phi.websocket.control.v1.Message.content:type_name -> phi.websocket.control.v1.ExternalValue
+	82,  // 80: phi.websocket.control.v1.Message.details:type_name -> phi.websocket.control.v1.ExternalValue
+	11,  // 81: phi.websocket.control.v1.TranscriptSnapshot.messages:type_name -> phi.websocket.control.v1.Message
+	8,   // 82: phi.websocket.control.v1.TranscriptSnapshot.state:type_name -> phi.websocket.control.v1.ControlState
+	35,  // 83: phi.websocket.control.v1.QueueItem.attachments:type_name -> phi.websocket.control.v1.QueueAttachment
+	36,  // 84: phi.websocket.control.v1.QueueSnapshot.items:type_name -> phi.websocket.control.v1.QueueItem
+	36,  // 85: phi.websocket.control.v1.QueueItemResult.item:type_name -> phi.websocket.control.v1.QueueItem
+	36,  // 86: phi.websocket.control.v1.QueueRestoreResult.item:type_name -> phi.websocket.control.v1.QueueItem
+	35,  // 87: phi.websocket.control.v1.QueueCopyResult.attachments:type_name -> phi.websocket.control.v1.QueueAttachment
+	36,  // 88: phi.websocket.control.v1.QueueDiscardResult.item:type_name -> phi.websocket.control.v1.QueueItem
+	13,  // 89: phi.websocket.control.v1.SpawnResult.session:type_name -> phi.websocket.control.v1.TranscriptSnapshot
+	8,   // 90: phi.websocket.control.v1.SpawnResult.state:type_name -> phi.websocket.control.v1.ControlState
+	12,  // 91: phi.websocket.control.v1.ListSessionsResult.sessions:type_name -> phi.websocket.control.v1.SessionSummary
+	8,   // 92: phi.websocket.control.v1.StateResult.state:type_name -> phi.websocket.control.v1.ControlState
+	37,  // 93: phi.websocket.control.v1.StateResult.queue:type_name -> phi.websocket.control.v1.QueueSnapshot
+	46,  // 94: phi.websocket.control.v1.StateResult.dialogs:type_name -> phi.websocket.control.v1.ExtensionUIDialog
+	13,  // 95: phi.websocket.control.v1.TranscriptResult.session:type_name -> phi.websocket.control.v1.TranscriptSnapshot
+	37,  // 96: phi.websocket.control.v1.TranscriptResult.queue:type_name -> phi.websocket.control.v1.QueueSnapshot
+	46,  // 97: phi.websocket.control.v1.TranscriptResult.dialogs:type_name -> phi.websocket.control.v1.ExtensionUIDialog
+	56,  // 98: phi.websocket.control.v1.ModelsResult.models:type_name -> phi.websocket.control.v1.ModelInfo
+	8,   // 99: phi.websocket.control.v1.NewSessionResult.state:type_name -> phi.websocket.control.v1.ControlState
+	8,   // 100: phi.websocket.control.v1.CompactResult.state:type_name -> phi.websocket.control.v1.ControlState
+	11,  // 101: phi.websocket.control.v1.SubagentRunStep.messages:type_name -> phi.websocket.control.v1.Message
+	62,  // 102: phi.websocket.control.v1.SubagentTranscriptResult.steps:type_name -> phi.websocket.control.v1.SubagentRunStep
+	8,   // 103: phi.websocket.control.v1.StateChangedEvent.state:type_name -> phi.websocket.control.v1.ControlState
+	6,   // 104: phi.websocket.control.v1.StateChangedEvent.error:type_name -> phi.websocket.control.v1.ControlError
+	82,  // 105: phi.websocket.control.v1.MessageStartEvent.message:type_name -> phi.websocket.control.v1.ExternalValue
+	11,  // 106: phi.websocket.control.v1.MessageEndEvent.message:type_name -> phi.websocket.control.v1.Message
+	82,  // 107: phi.websocket.control.v1.SubagentFleetEvent.fleet:type_name -> phi.websocket.control.v1.ExternalValue
+	82,  // 108: phi.websocket.control.v1.CompactionEndEvent.result:type_name -> phi.websocket.control.v1.ExternalValue
+	37,  // 109: phi.websocket.control.v1.QueueChangedEvent.queue:type_name -> phi.websocket.control.v1.QueueSnapshot
+	82,  // 110: phi.websocket.control.v1.ExtensionUIRequestEvent.request:type_name -> phi.websocket.control.v1.ExternalValue
+	82,  // 111: phi.websocket.control.v1.ToolExecutionUpdateEvent.payload:type_name -> phi.websocket.control.v1.ExternalValue
+	83,  // 112: phi.websocket.control.v1.ExternalValue.null_value:type_name -> phi.websocket.control.v1.ExternalNull
+	84,  // 113: phi.websocket.control.v1.ExternalValue.list_value:type_name -> phi.websocket.control.v1.ExternalList
+	85,  // 114: phi.websocket.control.v1.ExternalValue.object_value:type_name -> phi.websocket.control.v1.ExternalObject
+	82,  // 115: phi.websocket.control.v1.ExternalList.values:type_name -> phi.websocket.control.v1.ExternalValue
+	86,  // 116: phi.websocket.control.v1.ExternalObject.entries:type_name -> phi.websocket.control.v1.ExternalEntry
+	82,  // 117: phi.websocket.control.v1.ExternalEntry.value:type_name -> phi.websocket.control.v1.ExternalValue
+	118, // [118:118] is the sub-list for method output_type
+	118, // [118:118] is the sub-list for method input_type
+	118, // [118:118] is the sub-list for extension type_name
+	118, // [118:118] is the sub-list for extension extendee
+	0,   // [0:118] is the sub-list for field type_name
 }
 
 func init() { file_control_proto_init() }
@@ -6989,42 +7122,42 @@ func file_control_proto_init() {
 		(*ControlEvent_ToolExecutionUpdate)(nil),
 	}
 	file_control_proto_msgTypes[8].OneofWrappers = []any{}
-	file_control_proto_msgTypes[9].OneofWrappers = []any{}
-	file_control_proto_msgTypes[12].OneofWrappers = []any{}
-	file_control_proto_msgTypes[17].OneofWrappers = []any{}
-	file_control_proto_msgTypes[27].OneofWrappers = []any{}
-	file_control_proto_msgTypes[28].OneofWrappers = []any{}
+	file_control_proto_msgTypes[11].OneofWrappers = []any{}
+	file_control_proto_msgTypes[14].OneofWrappers = []any{}
+	file_control_proto_msgTypes[19].OneofWrappers = []any{}
 	file_control_proto_msgTypes[29].OneofWrappers = []any{}
 	file_control_proto_msgTypes[30].OneofWrappers = []any{}
 	file_control_proto_msgTypes[31].OneofWrappers = []any{}
 	file_control_proto_msgTypes[32].OneofWrappers = []any{}
+	file_control_proto_msgTypes[33].OneofWrappers = []any{}
 	file_control_proto_msgTypes[34].OneofWrappers = []any{}
-	file_control_proto_msgTypes[41].OneofWrappers = []any{}
-	file_control_proto_msgTypes[42].OneofWrappers = []any{}
+	file_control_proto_msgTypes[36].OneofWrappers = []any{}
 	file_control_proto_msgTypes[43].OneofWrappers = []any{}
 	file_control_proto_msgTypes[44].OneofWrappers = []any{}
 	file_control_proto_msgTypes[45].OneofWrappers = []any{}
-	file_control_proto_msgTypes[54].OneofWrappers = []any{}
-	file_control_proto_msgTypes[57].OneofWrappers = []any{}
+	file_control_proto_msgTypes[46].OneofWrappers = []any{}
+	file_control_proto_msgTypes[47].OneofWrappers = []any{}
+	file_control_proto_msgTypes[56].OneofWrappers = []any{}
 	file_control_proto_msgTypes[59].OneofWrappers = []any{}
-	file_control_proto_msgTypes[63].OneofWrappers = []any{
+	file_control_proto_msgTypes[61].OneofWrappers = []any{}
+	file_control_proto_msgTypes[65].OneofWrappers = []any{
 		(*StateChangedEvent_State)(nil),
 		(*StateChangedEvent_Error)(nil),
 	}
-	file_control_proto_msgTypes[64].OneofWrappers = []any{}
-	file_control_proto_msgTypes[65].OneofWrappers = []any{}
-	file_control_proto_msgTypes[68].OneofWrappers = []any{}
-	file_control_proto_msgTypes[69].OneofWrappers = []any{}
+	file_control_proto_msgTypes[66].OneofWrappers = []any{}
+	file_control_proto_msgTypes[67].OneofWrappers = []any{}
 	file_control_proto_msgTypes[70].OneofWrappers = []any{}
 	file_control_proto_msgTypes[71].OneofWrappers = []any{}
 	file_control_proto_msgTypes[72].OneofWrappers = []any{}
 	file_control_proto_msgTypes[73].OneofWrappers = []any{}
 	file_control_proto_msgTypes[74].OneofWrappers = []any{}
 	file_control_proto_msgTypes[75].OneofWrappers = []any{}
+	file_control_proto_msgTypes[76].OneofWrappers = []any{}
 	file_control_proto_msgTypes[77].OneofWrappers = []any{}
-	file_control_proto_msgTypes[78].OneofWrappers = []any{}
 	file_control_proto_msgTypes[79].OneofWrappers = []any{}
-	file_control_proto_msgTypes[80].OneofWrappers = []any{
+	file_control_proto_msgTypes[80].OneofWrappers = []any{}
+	file_control_proto_msgTypes[81].OneofWrappers = []any{}
+	file_control_proto_msgTypes[82].OneofWrappers = []any{
 		(*ExternalValue_NullValue)(nil),
 		(*ExternalValue_BoolValue)(nil),
 		(*ExternalValue_NumberValue)(nil),
@@ -7039,7 +7172,7 @@ func file_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_control_proto_rawDesc), len(file_control_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   85,
+			NumMessages:   87,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

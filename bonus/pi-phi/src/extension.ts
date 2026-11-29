@@ -323,6 +323,9 @@ export function createExtension(
                 ...(getThinkingLevel ? { getThinkingLevel } : {}),
                 ...(setThinkingLevel ? { setThinkingLevel } : {}),
                 ...(hasSkillsApi ? { getSkills: () => hostSkills(pi) } : {}),
+                ...(hasSkillsApi
+                    ? { getCommands: () => nativeSkills.getCommands?.() ?? [] }
+                    : {}),
                 ...(hasInvokeApi
                     ? {
                           invokeSkill: (name: string) =>

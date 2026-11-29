@@ -140,6 +140,7 @@ function canonicalState(overrides = {}) {
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
         skills: null,
+        commands: null,
     };
     for (const [key, value] of Object.entries(overrides)) {
         if (value === undefined) delete state[key];
@@ -3781,5 +3782,88 @@ describe('Pi RPC transcript controller (compactionEnd regression pinning)', () =
         await reset;
         expect(statuses.length).toBe(statusCount);
         expect(controls.length).toBe(controlCount);
+    });
+});
+
+// The optional typed catalog rides the canonical state: a state that
+// carries one publishes the rows, and a newer canonical state without
+// one clears them while the legacy skill names survive. An absent field
+// is a clear, never a merge that retains old rows.
+describe('Pi RPC command catalog state', () => {
+    it('publishes, clears, and retains legacy skills across canonical states', async () => {
+        const root = document.createElement('div');
+        const wire = fakeClient();
+        const statuses = [];
+        const controls = [];
+        mountChatPi(
+            root,
+            '/work/demo',
+            wire.client,
+            undefined,
+            (status) => {
+                if (status) statuses.push(status);
+            },
+            (state) => {
+                if (state) controls.push(state);
+            },
+        );
+        wire.emit({
+            t: 'res',
+            id: 'sp',
+            ok: true,
+            data: {
+                sid: 's1',
+                title: 'demo',
+                snapshot: { lastSeq: 0, messages: [] },
+                state: canonicalState({
+                    skills: ['demo-skill'],
+                    commands: [
+                        {
+                            name: 'skill:demo-skill',
+                            description: 'demo',
+                            source: 'skill',
+                        },
+                        {
+                            name: 'ext-cmd',
+                            description: '',
+                            source: 'extension',
+                        },
+                    ],
+                }),
+            },
+        });
+        await Promise.resolve();
+        expect(statuses.at(-1)?.commands).toEqual([
+            { name: 'skill:demo-skill', description: 'demo', source: 'skill' },
+            { name: 'ext-cmd', description: '', source: 'extension' },
+        ]);
+        expect(controls.at(-1)?.commands).toEqual([
+            { name: 'skill:demo-skill', description: 'demo', source: 'skill' },
+            { name: 'ext-cmd', description: '', source: 'extension' },
+        ]);
+        expect(statuses.at(-1)?.skills).toEqual(['demo-skill']);
+
+        // A newer canonical state without the catalog clears the rows
+        // and retains the legacy skills.
+        wire.emit({
+            t: 'evt',
+            sid: 's1',
+            seq: 1,
+            evt: 'stateChanged',
+            data: canonicalState({ skills: ['demo-skill'] }),
+        });
+        expect(statuses.at(-1)?.commands).toBeNull();
+        expect(controls.at(-1)?.commands).toBeNull();
+        expect(statuses.at(-1)?.skills).toEqual(['demo-skill']);
+
+        // An absent catalog is distinct from a successful empty list.
+        wire.emit({
+            t: 'evt',
+            sid: 's1',
+            seq: 2,
+            evt: 'stateChanged',
+            data: canonicalState({ skills: ['demo-skill'], commands: [] }),
+        });
+        expect(statuses.at(-1)?.commands).toEqual([]);
     });
 });

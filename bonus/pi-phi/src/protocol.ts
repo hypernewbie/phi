@@ -15,6 +15,12 @@ export const CAPABILITY_CONTEXT = 'pi.context.v1';
 export const CAPABILITY_COMPACT = 'pi.compact.v1';
 export const CAPABILITY_RELOAD = 'pi.reload.v1';
 export const CAPABILITY_SKILLS = 'pi.skills.v1';
+/**
+ * Full host command catalog: extensions, prompt templates, and skills,
+ * as short display rows. Distinct from CAPABILITY_SKILLS because a
+ * peer may serve the skill list without exposing its whole registry.
+ */
+export const CAPABILITY_COMMANDS = 'pi.commands.v1';
 export const CAPABILITY_SYNCBOARD = 'pi.syncboard.v1';
 /**
  * Push delivery: this runtime can accept an unsolicited addressed message and
@@ -33,6 +39,10 @@ export const CAPABILITY_TERMINAL_REFRESH = 'pi.terminal-refresh.v1';
 export const CAPABILITY_TRANSCRIPT_SEARCH = 'pi.transcript-search.v2';
 /** Cap on skill entries per SkillsResponse; excess sets truncated. */
 export const MAX_SKILL_ENTRIES = 200;
+/** Composer catalog caps: entries per CommandsResponse, then one row. */
+export const MAX_COMMAND_ENTRIES = 200;
+export const MAX_COMMAND_NAME_BYTES = 128;
+export const MAX_COMMAND_DESCRIPTION_BYTES = 256;
 /**
  * Wire bounds for one skill entry, in UTF-8 bytes. Pi validates
  * character counts and only warns, so a loaded skill can still be
@@ -91,6 +101,7 @@ const SUPPORTED = new Set([
     CAPABILITY_COMPACT,
     CAPABILITY_RELOAD,
     CAPABILITY_SKILLS,
+    CAPABILITY_COMMANDS,
     CAPABILITY_SYNCBOARD,
     CAPABILITY_ATTACHMENTS,
     CAPABILITY_STATE,

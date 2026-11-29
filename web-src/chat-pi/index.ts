@@ -5,7 +5,7 @@ import { MessageBuffer } from './message-buffer.js';
 import type { Snapshot } from './message-buffer.js';
 import { savePersisted } from './persist.js';
 import { renderedUserText } from './render.js';
-import type { PiRpcStatus } from './render.js';
+import type { PiRpcCommand, PiRpcStatus } from './render.js';
 import { createReviewTranscriptView } from '../review-transcript.js';
 import type {
     ActiveTurnState,
@@ -34,6 +34,8 @@ export interface PiRpcControls {
     thinking: string;
     /** Skill command names published by this Pi session. */
     skills: string[];
+    /** Optional typed autocomplete catalog; null is absent or pending. */
+    commands: PiRpcCommand[] | null;
 }
 
 export interface ChatPiHandle {
@@ -76,6 +78,9 @@ function cloneStatus(status: PiRpcStatus): PiRpcStatus {
     return {
         ...status,
         skills: status.skills ? [...status.skills] : status.skills,
+        commands: status.commands
+            ? status.commands.map((entry) => ({ ...entry }))
+            : status.commands,
     };
 }
 
@@ -126,6 +131,23 @@ function isCanonicalState(
         !(
             Array.isArray(skills) &&
             skills.every((item) => typeof item === 'string')
+        )
+    )
+        return false;
+    // A canonical state always carries the catalog field: null is
+    // absent or pending, an array holds bounded display rows.
+    if (!Object.hasOwn(source, 'commands')) return false;
+    const commands = source.commands;
+    if (
+        commands !== null &&
+        !(
+            Array.isArray(commands) &&
+            commands.every(
+                (item) =>
+                    item !== null &&
+                    typeof item === 'object' &&
+                    typeof (item as Record<string, unknown>).name === 'string',
+            )
         )
     )
         return false;
@@ -207,6 +229,29 @@ function mergeState(
         ) {
             status.skills = value === null ? null : [...(value as string[])];
             changed = true;
+        }
+    }
+    // The catalog applies as a whole: a canonical state without one is
+    // a clear, never a merge that retains old rows.
+    if (Object.hasOwn(source, 'commands')) {
+        const value = source.commands;
+        if (value === null) {
+            if (status.commands !== null) {
+                status.commands = null;
+                changed = true;
+            }
+        } else if (Array.isArray(value)) {
+            const rows = (value as PiRpcCommand[]).map((row) => ({
+                name: row.name,
+                description: row.description,
+                source: row.source,
+            }));
+            const before = JSON.stringify(status.commands ?? null);
+            const after = JSON.stringify(rows);
+            if (before !== after) {
+                status.commands = rows;
+                changed = true;
+            }
         }
     }
     return changed;
@@ -501,6 +546,9 @@ export function mountChatPi(
             model: localStatus.model ?? '',
             thinking: localStatus.thinking ?? '',
             skills: localStatus.skills ? [...localStatus.skills] : [],
+            commands: localStatus.commands
+                ? localStatus.commands.map((entry) => ({ ...entry }))
+                : null,
         });
     const applyState = (state: unknown): void => {
         const source = state as Record<string, unknown> | null;
@@ -596,6 +644,7 @@ export function mountChatPi(
 
     onStatusChange(cloneStatus(localStatus));
     onControlChange({
+        commands: null,
         ready,
         exited,
         busy,

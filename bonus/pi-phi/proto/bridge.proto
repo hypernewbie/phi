@@ -55,6 +55,7 @@ message PiToPhi {
     TranscriptSearchResponse transcript_search_response = 28;
     SyncboardPushAck syncboard_push_ack = 29;
     TerminalRefreshAck terminal_refresh_ack = 30;
+    CommandsResponse commands_response = 31;
   }
 }
 
@@ -86,6 +87,7 @@ message PhiToPi {
     TranscriptSearchRequest transcript_search_request = 26;
     SyncboardNotification syncboard_notification = 27;
     TerminalRefreshRequest terminal_refresh_request = 28;
+    CommandsRequest commands_request = 29;
   }
 }
 
@@ -500,6 +502,37 @@ message ReloadReadiness {
 message SkillRef {
   string name = 1;
   string description = 2;
+}
+
+// CommandRef is one host command the session knows. name is the
+// invocation form already, including a leading slash-free prefix such
+// as "skill:": it is what the user types after the slash.
+// description is short host text. Both are display fields only.
+message CommandRef {
+  string name = 1;
+  string description = 2;
+}
+
+// CommandsRequest asks the extension for the session's host command
+// catalog: extensions, prompt templates, and skills. request_id
+// correlates exactly one CommandsResponse; the extension echoes it
+// verbatim. The extension bounds the list; excess entries truncate,
+// and an unrepresentable entry answers unavailable, never a partial
+// list shown as complete.
+message CommandsRequest {
+  string request_id = 1;
+}
+
+// CommandsResponse carries one command catalog for request_id,
+// mirroring SkillsResponse: truncated means the catalog hit the entry
+// cap and is partial; unavailable means the answer cannot be
+// represented on the wire. An empty commands array with unavailable
+// false is a successful empty catalog, distinct from absent data.
+message CommandsResponse {
+  string request_id = 1;
+  repeated CommandRef commands = 2;
+  bool truncated = 3;
+  bool unavailable = 4;
 }
 
 // SkillsRequest asks the extension for the skills the session knows.

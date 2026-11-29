@@ -19,9 +19,18 @@ export interface PiRpcStatus {
     cacheWriteTokens?: number | null;
     cost?: number | null;
     skills?: string[] | null;
+    /** The optional typed autocomplete catalog; null is absent or
+     * pending. Rows are bounded display fields. */
+    commands?: PiRpcCommand[] | null;
     /** Backend-published resume path. Empty until Pi's session file
      * exists; the backend only ever publishes a file-backed path. */
     sessionPath?: string | null;
+}
+
+export interface PiRpcCommand {
+    name: string;
+    description: string;
+    source: string;
 }
 
 export interface PiRpcStatusDisplay {

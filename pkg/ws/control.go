@@ -245,8 +245,11 @@ func (s *controlServer) dispatchResult(ctx context.Context, call *wspb.ControlCa
 		inst := lease.Instance()
 		s.subscribeInstance(inst)
 		if lease.Created() {
+			// Required bootstrap stays metadata-only: a stalled or
+			// rejected command discovery must never fail a spawn or
+			// hold the control-operation gate.
 			_, err := inst.WithControl(ctx, func(requestCtx context.Context) (any, error) {
-				for _, command := range []string{"get_state", "get_session_stats", "get_commands"} {
+				for _, command := range []string{"get_state", "get_session_stats"} {
 					if _, requestErr := inst.Request(requestCtx, command, nil); requestErr != nil {
 						return nil, requestErr
 					}
@@ -257,9 +260,33 @@ func (s *controlServer) dispatchResult(ctx context.Context, call *wspb.ControlCa
 				_ = s.mgr.FinishSpawn(lease, err)
 				return nil, err
 			}
+			// Capture the reset fence before FinishSpawn publishes the
+			// instance for reuse: a capture after publication could
+			// straddle a reset another client commits.
+			resetGen := inst.ResetGeneration()
 			if err := s.mgr.FinishSpawn(lease, nil); err != nil {
 				return nil, err
 			}
+			// One optional catalog read per created instance, owned by
+			// the creator lease. It never determines spawn success,
+			// never blocks this response, and never holds the control
+			// gate. Reused leases, hydrate, reconnect, and reset send
+			// no catalog request.
+			go func() {
+				deadline := time.Now().Add(rpc.OptionalCommandsDeadline)
+				data, err := inst.RequestOptional("get_commands", deadline)
+				if err != nil {
+					// Rejection, malformed data, and timeout leave the
+					// chat live without a catalog and without an error
+					// banner.
+					return
+				}
+				catalog, skills, ok := rpc.DecodeCommandsCatalog(data)
+				if !ok {
+					return
+				}
+				inst.PublishCommands(catalog, skills, resetGen, deadline)
+			}()
 		}
 		snapshot, state := inst.SnapshotStateCopy()
 		wireSnapshot, err := snapshotToWire(snapshot)
