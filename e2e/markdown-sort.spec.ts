@@ -924,6 +924,23 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
         await expect(
             page.locator('#markdown-file-list .md-sort-btn, .md-list-toolbar'),
         ).toHaveCount(0);
+        const sortIcon = sortButton.locator('svg.icon');
+        const refreshIcon = page.locator('#refresh-diff-btn svg.icon');
+        await expect(sortIcon).toHaveCount(1);
+        await expect(sortIcon).toHaveAttribute('viewBox', '0 0 24 24');
+        await expect(sortIcon).toHaveAttribute('aria-hidden', 'true');
+        for (const property of [
+            'width',
+            'height',
+            'stroke-width',
+            'stroke-linecap',
+        ]) {
+            const value = await refreshIcon.evaluate(
+                (icon, name) => getComputedStyle(icon).getPropertyValue(name),
+                property,
+            );
+            await expect(sortIcon).toHaveCSS(property, value);
+        }
         const headerBox = (await header.boundingBox())!;
         const buttonBox = (await sortButton.boundingBox())!;
         expect(headerBox.height).toBe(42);
@@ -937,6 +954,9 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
         );
     };
     await expectHeaderSort();
+    await header.screenshot({
+        path: testInfo.outputPath('md-sort-header-icons.png'),
+    });
     await sortButton.focus();
     await page.keyboard.press('ArrowDown');
     await waitForSortMenu(page);
@@ -1000,6 +1020,9 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
     ).toBeFocused();
     await expect(sortButton).toHaveCSS('min-width', '40px');
     await expectHeaderSort();
+    await header.screenshot({
+        path: testInfo.outputPath('md-sort-mobile-header-icons.png'),
+    });
     const touchBox = await page.locator('.md-sort-btn').boundingBox();
     expect(touchBox).not.toBeNull();
     expect(touchBox!.width).toBeGreaterThanOrEqual(40);
