@@ -1120,7 +1120,8 @@ export class App {
             if (!this.kanbanManager)
                 return;
             const wasOpen = prevProfileId
-                ? localStorage.getItem(`phi_kanban_open:${prevProfileId}`) === '1'
+                ? localStorage.getItem(`phi_kanban_open:${prevProfileId}`) ===
+                    '1'
                 : localStorage.getItem('phi_kanban_open') === '1';
             if (!wasOpen)
                 return;

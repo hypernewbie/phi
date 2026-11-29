@@ -1574,6 +1574,74 @@ func TestHandleProxy_RefusesUnconfiguredTarget(t *testing.T) {
 	}
 }
 
+// The sync coordinator is the server itself, or the desktop's own host: the
+// page asks the server to reach it, and it is on this machine. That is a
+// legitimate target, and only the sync mesh's own endpoints are asked for.
+func TestHandleProxy_ReachesThisMachineSyncEndpoint(t *testing.T) {
+	withTempConfig(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/sync/messages" {
+			t.Errorf("unexpected path %q", r.URL.Path)
+		}
+		w.Write([]byte(`[]`))
+	}))
+	defer upstream.Close()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/proxy?url="+url.QueryEscape(upstream.URL+"/api/sync/messages"), nil)
+	w := httptest.NewRecorder()
+	testServer.handleProxy(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected status 200 for this machine's sync endpoint, got %d (%s)", w.Code, w.Body.String())
+	}
+}
+
+// This machine is reachable, but only for the sync mesh: the proxy is not a
+// general door into the local network.
+func TestHandleProxy_RefusesThisMachineOtherPath(t *testing.T) {
+	withTempConfig(t)
+	hit := false
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+	}))
+	defer upstream.Close()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/proxy?url="+url.QueryEscape(upstream.URL+"/admin"), nil)
+	w := httptest.NewRecorder()
+	testServer.handleProxy(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("Expected status 403 for a path outside the sync mesh, got %d", w.Code)
+	}
+	if hit {
+		t.Error("the proxy reached a path outside the sync mesh")
+	}
+}
+
+// The cloud metadata service is link-local and is never a peer.
+func TestHandleProxy_RefusesMetadataAddress(t *testing.T) {
+	withTempConfig(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/proxy?url="+url.QueryEscape("http://169.254.169.254/api/sync/messages"), nil)
+	w := httptest.NewRecorder()
+	testServer.handleProxy(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("Expected status 403 for the metadata address, got %d", w.Code)
+	}
+}
+
+// Another machine on the network is not a peer, even for the sync path.
+func TestHandleProxy_RefusesOtherMachine(t *testing.T) {
+	withTempConfig(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/proxy?url="+url.QueryEscape("http://192.0.2.10:8080/api/sync/messages"), nil)
+	w := httptest.NewRecorder()
+	testServer.handleProxy(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("Expected status 403 for another machine, got %d", w.Code)
+	}
+}
+
 // An upstream cookie belongs to the upstream's origin. It must never be
 // planted in phi's origin, where any script on the page could read it.
 func TestHandleProxy_DropsUpstreamCookie(t *testing.T) {

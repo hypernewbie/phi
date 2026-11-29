@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -836,24 +837,111 @@ const (
 	proxyUpstreamMarkHeader = "X-Phi-Upstream"
 )
 
-// proxyAllowedHost reports whether the proxy may reach this target.
+// proxyAllowedTarget reports whether the proxy may reach this target.
 //
-// The proxy exists for the operator's own peers: the Kanban instance and the
-// sync coordinator. Both are configured, so both are known. Anything else is
-// refused: a proxy that reaches any host is a server-side request forgery
-// waiting for a stray link.
-func (app *Server) proxyAllowedHost(target *url.URL) bool {
+// The proxy has one job: the sync board asks the server to reach the
+// coordinator, which is often the server itself or the desktop's own host.
+// So a target is reachable when it is a peer the operator configured, or
+// this machine — and, for the coordinator, only the sync mesh's own
+// endpoints are asked for.
+//
+// A proxy that reaches any URL is a server-side request forgery waiting for
+// a stray link: the cloud metadata service, a neighbour's admin page, a
+// router's status page.
+func (app *Server) proxyAllowedTarget(target *url.URL) bool {
 	cfg := app.loadConfig()
-	for _, configured := range []string{cfg.KanbanURL, cfg.SyncCoordinator} {
-		configured = strings.TrimSpace(configured)
-		if configured == "" {
-			continue
+	// The Kanban instance is a named peer: the operator chose it, so its
+	// whole API is reachable.
+	if proxyHostMatches(cfg.KanbanURL, target.Host) {
+		return true
+	}
+	// The coordinator is the sync mesh. Nothing else is asked for through
+	// the proxy.
+	if !proxySyncPath(target.Path) {
+		return false
+	}
+	if proxyHostMatches(cfg.SyncCoordinator, target.Host) {
+		return true
+	}
+	return app.proxyTargetIsThisMachine(target)
+}
+
+// proxyHostMatches reports whether the target's host is the configured
+// peer's host.
+func proxyHostMatches(configured, host string) bool {
+	configured = strings.TrimSpace(configured)
+	if configured == "" {
+		return false
+	}
+	parsed, err := url.Parse(configured)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	return strings.EqualFold(parsed.Host, host)
+}
+
+// proxySyncPath reports whether the path is one of the sync mesh's own
+// endpoints.
+func proxySyncPath(path string) bool {
+	if path == "/api/sync/messages" || path == "/api/sync/pushes" {
+		return true
+	}
+	return strings.HasPrefix(path, "/api/sync/messages/")
+}
+
+// proxyTargetIsThisMachine reports whether the target is this machine.
+//
+// The sync coordinator's default is phi's own origin, so the server is a
+// legitimate proxy target for itself: the browser asks the server to reach
+// the coordinator, and the coordinator may be the server the browser is
+// already talking to. The desktop is the same story: the page's origin is
+// the desktop's own host.
+//
+// A name is resolved first, because the operator reaches their machines by
+// name (charon, venus) while the server knows them by address.
+func (app *Server) proxyTargetIsThisMachine(target *url.URL) bool {
+	host := target.Hostname()
+	if host == "" {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return app.proxyAddressAllowed(ip, target.Port())
+	}
+	ips, err := net.LookupIP(host)
+	if err != nil {
+		return false
+	}
+	for _, ip := range ips {
+		if app.proxyAddressAllowed(ip, target.Port()) {
+			return true
 		}
-		parsed, err := url.Parse(configured)
-		if err != nil || parsed.Host == "" {
-			continue
-		}
-		if strings.EqualFold(parsed.Host, target.Host) {
+	}
+	return false
+}
+
+// proxyAddressAllowed reports whether one address belongs to this machine.
+//
+// Loopback is this machine's own stack: the desktop's host and a local
+// server both live there. A routable address is this machine only on phi's
+// own port, so the proxy cannot be aimed at another service on the same
+// box. Link-local space is never a peer: that is where the cloud metadata
+// service lives.
+func (app *Server) proxyAddressAllowed(ip net.IP, port string) bool {
+	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	if port != "" && port != strconv.Itoa(app.port) {
+		return false
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, addr := range addrs {
+		if ipNet, ok := addr.(*net.IPNet); ok && ipNet.IP.Equal(ip) {
 			return true
 		}
 	}
@@ -876,7 +964,7 @@ func (app *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The proxy target must be an http(s) URL", http.StatusBadRequest)
 		return
 	}
-	if !app.proxyAllowedHost(parsed) {
+	if !app.proxyAllowedTarget(parsed) {
 		http.Error(w, "The proxy target is not a configured peer", http.StatusForbidden)
 		return
 	}
