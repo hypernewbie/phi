@@ -418,9 +418,14 @@ export class SlashAutocomplete {
             };
         }
         const catalog = tab._slashCatalog;
-        catalog.entries = entries
-            ? sanitizeLiveCommands(entries, 'commands')
-            : [];
+        const rows = sanitizeLiveCommands(entries, 'commands');
+        // RPC status updates can republish the same rows while chat streams.
+        // Keep the existing DOM so an in-progress click can still land.
+        if (rows.length === catalog.entries.length &&
+            rows.every((row, index) => row.name === catalog.entries[index].name &&
+                row.description === catalog.entries[index].description))
+            return;
+        catalog.entries = rows;
         this.refreshOpenMenu(tab);
     }
     // onInput runs after every user edit of the staged draft. It is the

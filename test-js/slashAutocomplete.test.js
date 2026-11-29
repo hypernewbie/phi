@@ -274,23 +274,15 @@ describe('slash autocomplete catalog', () => {
         );
     });
 
-    it('starts the lookup once and never again', async () => {
-        const fetcher = deferredFetch();
-        global.fetch = fetcher.stub;
-        const h = harness(bridgeTab());
-        h.menu.onBridgeView(h.tab, true);
-        await vi.advanceTimersByTimeAsync(0);
-        h.menu.onBridgeView(h.tab, true);
-        await vi.advanceTimersByTimeAsync(0);
-        expect(fetcher.calls).toHaveLength(1);
-    });
-
     it('keeps built-ins working before the deadline and merges on time', async () => {
         const fetcher = deferredFetch();
         global.fetch = fetcher.stub;
         const h = harness(bridgeTab());
         h.menu.onBridgeView(h.tab, true);
         await vi.advanceTimersByTimeAsync(0);
+        // Duplicate readiness during a pending read must not start another.
+        h.menu.onBridgeView(h.tab, true);
+        expect(fetcher.calls).toHaveLength(1);
         // Before the reply: built-ins serve the menu already.
         stage(h, '/mod');
         const menu = document.getElementById('slash-ac');
@@ -507,6 +499,20 @@ describe('slash autocomplete menu keys', () => {
         expect(fresh.handled).toBe(false);
         expect(fresh.defaultPrevented).toBe(false);
         expect(menu.classList.contains('hidden')).toBe(true);
+    });
+
+    it('keeps a row clickable when RPC chat republishes the same catalog', () => {
+        const h = harness(bridgeTab({ coder: 'pi-rpc' }));
+        const command = { name: 'skill:demo-skill', description: 'demo' };
+        h.menu.applyChatCatalog(h.tab, [command]);
+        stage(h, '/ski');
+        const row = document.querySelector('#slash-ac [role=option]');
+        row.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+        // A streaming chat status sends a fresh copy of the same rows.
+        h.menu.applyChatCatalog(h.tab, [{ ...command }]);
+        row.click();
+        expect(h.saved).toBe('/skill:demo-skill');
+        expect(document.activeElement).toBe(h.inputTextArea);
     });
 
     it('lets Tab move focus when a catalog update leaves no selection', () => {
