@@ -398,6 +398,72 @@ describe('single-tab switch: right panel surfaces', () => {
         expect(wsStore.activeCwd).toBe('/w-new/other');
     });
 
+    it('keeps the captured workspace over an older saved picker selection', async () => {
+        vi.spyOn(app, 'revalidate').mockResolvedValue(undefined);
+        const store = backendStores.get('p-old');
+        store.responses.set(
+            '/api/config',
+            JSON.stringify({ ...CONFIG, workspaces: ['/first', '/second'] }),
+        );
+        localStorage.setItem('phi_last_chosen_project:p-old', '/first');
+        app.sessionsManager.activeWorkspace = '/second';
+        app.sessionsManager.activeCWD = '/second/worktree';
+
+        await app.switchToBackend('p-picker-b', 'http://b:7070');
+        await app.switchToBackend('p-old', 'http://old:7070');
+
+        expect(app.sessionsManager.activeWorkspace).toBe('/second');
+        expect(app.sessionsManager.activeCWD).toBe('/second/worktree');
+        expect(app.sessionsManager.workspaceSelect.value).toBe('/second');
+    });
+
+    it('restores every cached tab, its draft, and its preview on A → B → A', async () => {
+        // This pins the shell's cached paint, not live replay or xterm
+        // fidelity. Hold revalidation back so we can inspect that boundary.
+        vi.spyOn(app, 'revalidate').mockResolvedValue(undefined);
+        const manager = app.tabManager;
+        const panes = [
+            { id: 'shell', title: 'A shell', coder: 'bash' },
+            { id: 'psi', title: 'A Psi', coder: 'pi', pi_mode: 'psi' },
+            { id: 'other', title: 'A other shell', coder: 'bash' },
+        ];
+        await manager.syncTabs(panes, { live: false });
+        for (const { id } of panes) {
+            manager.switchTab(id);
+            manager.inputTextArea.value = `draft for A/${id}`;
+            manager.tabs.get(id).serializeAddon = {
+                serialize: vi.fn(() => `preview for A/${id}`),
+            };
+        }
+        const order = ['other', 'shell', 'psi'];
+        manager.applyTabOrder(order);
+        // Psi is in the background when we leave A.
+        manager.switchTab('shell');
+
+        // A different backend can use the exact same pane ID.
+        const b = backendStores.get('p-multitab-b');
+        b.tabs = [{ id: 'psi', title: 'B shell', coder: 'bash' }];
+        await app.switchToBackend('p-multitab-b', 'http://b:7070');
+        expect([...manager.tabs.keys()]).toEqual(['psi']);
+        expect(manager.inputTextArea.value).toBe('');
+        manager.inputTextArea.value = 'draft for B/psi';
+        await app.switchToBackend('p-old', 'http://old:7070');
+
+        expect([...manager.tabs.keys()]).toEqual(order);
+        expect(manager.activePaneId).toBe('shell');
+        expect(manager.tabs.get('psi').piMode).toBe('psi');
+        expect(manager.inputTextArea.value).toBe('draft for A/shell');
+        for (const { id } of panes) {
+            const tab = manager.tabs.get(id);
+            expect(tab.draft).toBe(`draft for A/${id}`);
+            expect(tab._cachedScreen?.ansi).toBe(`preview for A/${id}`);
+        }
+        await app.switchToBackend('p-multitab-b', 'http://b:7070');
+        expect([...manager.tabs.keys()]).toEqual(['psi']);
+        expect(manager.tabs.get('psi').title).toBe('B shell');
+        expect(manager.inputTextArea.value).toBe('draft for B/psi');
+    });
+
     it('a backend with no captured selection does not inherit the previous one', async () => {
         app.sessionsManager.activeWorkspace = '/leak-me';
         app.sessionsManager.activeCWD = '/leak-me/wt';

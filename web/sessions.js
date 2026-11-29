@@ -673,18 +673,21 @@ export class SessionsManager {
             opt.title = ws;
             this.workspaceSelect.appendChild(opt);
         });
-        let lastChosen = null;
-        try {
-            lastChosen = localStorage.getItem(serverKey('phi_last_chosen_project'));
-        }
-        catch {
-            lastChosen = this.activeWorkspace;
-        }
-        if (lastChosen && this.workspaces.includes(lastChosen)) {
-            this.activeWorkspace = lastChosen;
-        }
-        else if (!this.workspaces.includes(this.activeWorkspace)) {
-            this.activeWorkspace = activeCwd || this.workspaces[0] || '';
+        // Keep the current selection (including a warm backend restore)
+        // while it is still registered. The saved preference is a fallback
+        // for startup or removal, not a second owner of the live selection.
+        if (!this.workspaces.includes(this.activeWorkspace)) {
+            let lastChosen = null;
+            try {
+                lastChosen = localStorage.getItem(serverKey('phi_last_chosen_project'));
+            }
+            catch {
+                // Storage may be unavailable; use the configured default.
+            }
+            this.activeWorkspace =
+                lastChosen && this.workspaces.includes(lastChosen)
+                    ? lastChosen
+                    : activeCwd || this.workspaces[0] || '';
         }
         this.workspaceSelect.value = this.activeWorkspace;
         this.updateWorkspaceSelectWidth();
