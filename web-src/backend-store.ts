@@ -49,6 +49,10 @@ export class BackendStore {
     tabs: TabMeta[] | null = null;
     notifications: NotificationMetadata[] | null = null;
     activeCwd: string | null = null;
+    /** The workspace selected on this backend, kept separate from the cwd
+     *  so a worktree tab and its project survive a switch without leaking
+     *  either value to another backend. */
+    activeWorkspace: string | null = null;
     registry?: BackendStoreRegistry;
 
     constructor(profileId: string, registry?: BackendStoreRegistry) {
@@ -62,6 +66,7 @@ export class BackendStore {
         this.tabs = null;
         this.notifications = null;
         this.activeCwd = null;
+        this.activeWorkspace = null;
     }
 
     async load<T = any>(

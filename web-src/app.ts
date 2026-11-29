@@ -48,6 +48,10 @@ import {
     readDesktopAppearance,
 } from './mobile-appearance.js';
 import { BackendStore, backendStores } from './backend-store.js';
+import {
+    captureBackendSelection,
+    restoreBackendSelection,
+} from './backend-switch-state.js';
 import { PiLaunchStore } from './pi-launch.js';
 import { NotificationManager } from './notifications.js';
 import { SyncManager } from './sync.js';
@@ -1147,6 +1151,15 @@ export class App {
                 );
             } catch {}
         }
+        // The target's captured selection is the starting point. It must be
+        // restored before its cached config is applied: that config belongs
+        // to this same backend and may refine the selection, but the
+        // previous backend's live values were cleared and must not leak in.
+        if (this.sessionsManager) {
+            const selection = restoreBackendSelection(store);
+            this.sessionsManager.activeWorkspace = selection.activeWorkspace;
+            this.sessionsManager.activeCWD = selection.activeCwd;
+        }
         const configDataRaw = store.responses?.get('/api/config');
         if (configDataRaw !== undefined) {
             try {
@@ -1155,15 +1168,6 @@ export class App {
                     stale: true,
                 });
             } catch {}
-        }
-        if (this.sessionsManager) {
-            const storeWorkspace =
-                (store as any).activeWorkspace ||
-                this.sessionsManager.activeWorkspace ||
-                '';
-            this.sessionsManager.activeWorkspace = storeWorkspace;
-            this.sessionsManager.activeCWD =
-                store.activeCwd || storeWorkspace || '';
         }
         const wsKey = `/api/git/worktrees?cwd=${encodeURIComponent(this.sessionsManager?.activeWorkspace || '')}`;
         const worktreesData = this.sessionsManager?.readCachedWorktrees?.(
@@ -1244,9 +1248,12 @@ export class App {
         if (prevProfileId) {
             const prevStore = backendStores.get(prevProfileId);
             this.tabManager?.captureBackendState?.(prevStore);
-            if (this.sessionsManager?.activeCWD) {
-                prevStore.activeCwd = this.sessionsManager.activeCWD;
-            }
+            const selection = captureBackendSelection({
+                activeCwd: this.sessionsManager?.activeCWD,
+                activeWorkspace: this.sessionsManager?.activeWorkspace,
+            });
+            prevStore.activeCwd = selection.activeCwd || null;
+            prevStore.activeWorkspace = selection.activeWorkspace || null;
         }
         notifications.endContext();
         this.tabManager?.detachAll?.({

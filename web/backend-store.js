@@ -13,6 +13,10 @@ export class BackendStore {
     tabs = null;
     notifications = null;
     activeCwd = null;
+    /** The workspace selected on this backend, kept separate from the cwd
+     *  so a worktree tab and its project survive a switch without leaking
+     *  either value to another backend. */
+    activeWorkspace = null;
     registry;
     constructor(profileId, registry) {
         this.profileId = profileId;
@@ -24,6 +28,7 @@ export class BackendStore {
         this.tabs = null;
         this.notifications = null;
         this.activeCwd = null;
+        this.activeWorkspace = null;
     }
     async load(url, scope, render) {
         const hit = this.responses.get(url);

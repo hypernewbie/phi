@@ -551,6 +551,9 @@ describe('last-good sidebar restoration and preference denial', () => {
             envelope([session('saved-row')]),
         );
         store.tabs = null;
+        // Returning to this backend: its own selection came back with it.
+        store.activeWorkspace = '/work';
+        store.activeCwd = '/work/demo';
         const fetcher = mockFetch(() => {
             throw new Error('cache paint must not fetch');
         });

@@ -213,6 +213,9 @@ class MainActivity : ComponentActivity() {
     private fun currentHost(): Host? =
         profiles.firstOrNull { it.id == activeId }?.origin?.let { hosts[it] }
 
+    private fun activeOrigin(): String? =
+        profiles.firstOrNull { it.id == activeId }?.origin
+
     private fun showServer(id: String) {
         val profile = profiles.firstOrNull { it.id == id } ?: return
         attention.remove(profile.origin)
@@ -244,6 +247,7 @@ class MainActivity : ComponentActivity() {
         activeId = null
         store.setActiveId(null)
         content.removeAllViews()
+        errorView = null
         // web/style.css .empty-state: the Φ mark, "Phi", and the one-line
         // identity — same type scale, no invented copy.
         val layout =
@@ -325,9 +329,21 @@ class MainActivity : ComponentActivity() {
         web.webViewClient =
             object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String) {
-                    hideLoadError()
+                    // Background health is scoped to this host, but the error
+                    // overlay belongs to the ACTIVE host only. A late finish
+                    // from the server switched away from must not clear B's
+                    // error surface.
                     runOnUiThread {
                         if (offline.remove(origin)) rebuildServerList()
+                        if (
+                            SwitchStatePolicy.shouldApplyLoadCallback(
+                                origin,
+                                activeOrigin(),
+                                forMainFrame = true,
+                            )
+                        ) {
+                            hideLoadError()
+                        }
                         applyZoomToViews()
                     }
                     // Mirror desktop low-power: page boots full; native
@@ -362,15 +378,22 @@ class MainActivity : ComponentActivity() {
 
                 override fun onReceivedError(
                     view: WebView,
-                    errorCode: Int,
-                    description: String,
-                    failingUrl: String,
+                    request: WebResourceRequest,
+                    error: android.webkit.WebResourceError,
                 ) {
-                    if (failingUrl.startsWith(origin)) {
-                        runOnUiThread {
-                            if (offline.add(origin)) rebuildServerList()
+                    if (!request.isForMainFrame) return
+                    if (!request.url.toString().startsWith(origin)) return
+                    runOnUiThread {
+                        if (offline.add(origin)) rebuildServerList()
+                        if (
+                            SwitchStatePolicy.shouldApplyLoadCallback(
+                                origin,
+                                activeOrigin(),
+                                forMainFrame = true,
+                            )
+                        ) {
+                            showLoadError()
                         }
-                        showLoadError()
                     }
                 }
             }
@@ -387,6 +410,16 @@ class MainActivity : ComponentActivity() {
             }
         web.loadUrl(origin)
         return web
+    }
+
+    override fun onDestroy() {
+        // One retained WebView per origin holds live page state while the
+        // activity lives. Destroy them with the activity so a real finish
+        // cannot leak renderers; ordinary server switching never reaches
+        // this path.
+        for (host in hosts.values) host.view.destroy()
+        hosts.clear()
+        super.onDestroy()
     }
 
     /** Server-reported hostname via /api/config; cached, silent on failure. */
@@ -858,7 +891,11 @@ class MainActivity : ComponentActivity() {
         actions.addView(android.view.View(this), LinearLayout.LayoutParams(1, dp(8)))
         actions.addView(
             row("Remove") {
-                hosts.remove(profile.origin)?.view?.destroy()
+                // A shared origin is still owned by another profile; never
+                // destroy the retained WebView out from under it.
+                if (profiles.none { it.id != profile.id && it.origin == profile.origin }) {
+                    hosts.remove(profile.origin)?.view?.destroy()
+                }
                 profiles.removeAll { it.id == profile.id }
                 store.save(profiles)
                 rebuildServerList()

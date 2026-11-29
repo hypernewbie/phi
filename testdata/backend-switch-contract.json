@@ -1,0 +1,88 @@
+{
+  "description": "Shared backend-switch state vectors for the desktop web shell and the Android shell. Every host must return the same values for selection cases and the same boolean for load-callback cases.",
+  "fields": ["activeCwd", "activeWorkspace"],
+  "restoreSelection": [
+    {
+      "name": "a backend keeps its own workspace and worktree cwd",
+      "stored": { "activeCwd": "/repo/worktree", "activeWorkspace": "/repo" },
+      "want": { "activeCwd": "/repo/worktree", "activeWorkspace": "/repo" }
+    },
+    {
+      "name": "a workspace-only capture supplies the cwd",
+      "stored": { "activeCwd": "", "activeWorkspace": "/repo" },
+      "want": { "activeCwd": "/repo", "activeWorkspace": "/repo" }
+    },
+    {
+      "name": "a cwd-only capture keeps the workspace empty rather than guessing",
+      "stored": { "activeCwd": "/repo", "activeWorkspace": "" },
+      "want": { "activeCwd": "/repo", "activeWorkspace": "" }
+    },
+    {
+      "name": "an empty backend starts empty instead of inheriting the previous one",
+      "stored": { "activeCwd": "", "activeWorkspace": "" },
+      "want": { "activeCwd": "", "activeWorkspace": "" }
+    },
+    {
+      "name": "a missing store starts empty",
+      "stored": null,
+      "want": { "activeCwd": "", "activeWorkspace": "" }
+    },
+    {
+      "name": "non-string stored values never cross backends",
+      "stored": { "activeCwd": 42, "activeWorkspace": ["/old"] },
+      "want": { "activeCwd": "", "activeWorkspace": "" }
+    }
+  ],
+  "captureSelection": [
+    {
+      "name": "a worktree cwd and its workspace are both captured",
+      "active": { "activeCwd": "/repo/worktree", "activeWorkspace": "/repo" },
+      "want": { "activeCwd": "/repo/worktree", "activeWorkspace": "/repo" }
+    },
+    {
+      "name": "a workspace-only selection supplies the cwd",
+      "active": { "activeCwd": "", "activeWorkspace": "/repo" },
+      "want": { "activeCwd": "/repo", "activeWorkspace": "/repo" }
+    },
+    {
+      "name": "an empty selection is captured empty",
+      "active": { "activeCwd": "", "activeWorkspace": "" },
+      "want": { "activeCwd": "", "activeWorkspace": "" }
+    },
+    {
+      "name": "non-string selections are dropped",
+      "active": { "activeCwd": null, "activeWorkspace": 7 },
+      "want": { "activeCwd": "", "activeWorkspace": "" }
+    }
+  ],
+  "loadCallback": [
+    {
+      "name": "the active host applies its own main-frame result",
+      "origin": "http://a:7070",
+      "activeOrigin": "http://a:7070",
+      "forMainFrame": true,
+      "want": true
+    },
+    {
+      "name": "a late result from the server switched away from never applies",
+      "origin": "http://a:7070",
+      "activeOrigin": "http://b:7070",
+      "forMainFrame": true,
+      "want": false
+    },
+    {
+      "name": "a subresource result never applies",
+      "origin": "http://a:7070",
+      "activeOrigin": "http://a:7070",
+      "forMainFrame": false,
+      "want": false
+    },
+    {
+      "name": "no active host applies nothing",
+      "origin": "http://a:7070",
+      "activeOrigin": null,
+      "forMainFrame": true,
+      "want": false
+    }
+  ]
+}

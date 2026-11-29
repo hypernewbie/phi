@@ -471,6 +471,10 @@ describe('Refresh Sessions cache painting', () => {
             cacheValue([session('cached', 'Cached session')]),
         );
         store.tabs = null;
+        // A store being painted is the backend being entered: its own
+        // captured selection is part of the cache contract.
+        store.activeWorkspace = '/work';
+        store.activeCwd = '/work/demo';
         const app = Object.assign(Object.create(App.prototype), {
             sessionsManager: manager,
             tabManager: null,

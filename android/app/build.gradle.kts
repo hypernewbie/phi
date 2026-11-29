@@ -34,6 +34,9 @@ android {
 dependencies {
     implementation("com.google.android.material:material:1.14.0")
     testImplementation("junit:junit:4.13.2")
+    // Android's stub org.json throws in JVM unit tests; the real artifact
+    // lets SwitchStatePolicyTest read the shared contract fixture.
+    testImplementation("org.json:json:20240303")
 }
 
 /**
@@ -62,6 +65,12 @@ android {
     sourceSets {
         named("main") {
             assets.srcDir(layout.buildDirectory.dir("vendor-web/www"))
+        }
+        named("test") {
+            // One shared fixture: the web suite and this unit test execute
+            // the same backend-switch vectors, so the two shells cannot
+            // drift apart silently.
+            resources.srcDir("${repoRoot}/testdata")
         }
     }
 }

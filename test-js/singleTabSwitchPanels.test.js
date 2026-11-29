@@ -366,6 +366,56 @@ describe('single-tab switch: right panel surfaces', () => {
         expect(tree.textContent).not.toContain('old-backend-tree');
     });
 
+    it('captures and restores the workspace selection per backend', async () => {
+        app.sessionsManager.activeWorkspace = '/w-old';
+        app.sessionsManager.activeCWD = '/w-old/worktree';
+        app.sessionsManager.workspaces = ['/w-old'];
+
+        const fetchStub = switchFetch();
+        globalThis.fetch = fetchStub;
+        global.fetch = fetchStub;
+        window.fetch = fetchStub;
+
+        await app.switchToBackend('p-ws', 'http://ws:7070');
+
+        // Leaving p-old captures BOTH the project and the worktree cwd;
+        // restoring the pair is what keeps a worktree tab coherent.
+        const oldStore = backendStores.peek('p-old');
+        expect(oldStore.activeWorkspace).toBe('/w-old');
+        expect(oldStore.activeCwd).toBe('/w-old/worktree');
+
+        app.sessionsManager.activeWorkspace = '/w-new';
+        app.sessionsManager.activeCWD = '/w-new/other';
+        await app.switchToBackend('p-other', 'http://other:7070');
+        await app.switchToBackend('p-old', 'http://old:7070');
+
+        expect(app.sessionsManager.activeWorkspace).toBe('/w-old');
+        expect(app.sessionsManager.activeCWD).toBe('/w-old/worktree');
+
+        // The backend left in the middle kept its own selection.
+        const wsStore = backendStores.peek('p-ws');
+        expect(wsStore.activeWorkspace).toBe('/w-new');
+        expect(wsStore.activeCwd).toBe('/w-new/other');
+    });
+
+    it('a backend with no captured selection does not inherit the previous one', async () => {
+        app.sessionsManager.activeWorkspace = '/leak-me';
+        app.sessionsManager.activeCWD = '/leak-me/wt';
+
+        const fetchStub = switchFetch();
+        globalThis.fetch = fetchStub;
+        global.fetch = fetchStub;
+        window.fetch = fetchStub;
+
+        await app.switchToBackend('p-cold-ws', 'http://cold:7070');
+
+        // The switch paint is immediate; no old workspace may remain on
+        // screen while the new backend's config is still in flight.
+        expect(app.sessionsManager.activeWorkspace).toBe('');
+        expect(app.sessionsManager.activeCWD).toBe('');
+        expect(backendStores.peek('p-cold-ws').activeWorkspace).toBeNull();
+    });
+
     it('(a) cold switch to a backend with no workspaces clears activeCWD/activeWorkspace and #git-files', async () => {
         app.sessionsManager.activeCWD = '/w-old';
         app.sessionsManager.activeWorkspace = '/w-old';
