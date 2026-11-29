@@ -5,30 +5,31 @@
 // and must never send a resize frame.
 //
 // Two sources feed the rows:
-//  - Baked-in interactive built-ins for the live Pi PTY mode. They work
+//  - Baked-in interactive commands for Pi and Psi PTY panes. They work
 //    with no bridge, no network, and no startup delay.
 //  - One bounded startup lookup per pane object. It never blocks typing,
 //    completion, or sending, and it never retries: not after a timeout,
 //    not after invalidation, not on reconnect.
 //
 // Enter and Tab stage the selected name only; a separate Enter uses the
-// ordinary submit path. Only command names are suggested, never
-// arguments. Rows render as text, never HTML.
+// ordinary submit path. Argument hints are display text, not completions.
+// Rows render as text, never HTML.
 
 import { piBridgeCapable } from './terminal.js';
 
-// Baked-in interactive built-in slash commands of the pinned Pi runtime
-// (source: @earendil-works/pi-coding-agent 1.0.1,
-// dist/core/slash-commands.js, BUILTIN_SLASH_COMMANDS). Names carry no
-// leading slash; insertion adds the single leading slash.
+// Native Pi 1.5.0 autocomplete copy. The display description includes
+// any argument hint; the invocation name never does.
 export const PI_BUILTIN_COMMANDS: ReadonlyArray<{
     name: string;
     description: string;
 }> = [
     { name: 'settings', description: 'Open settings menu' },
-    { name: 'model', description: 'Select model (opens selector UI)' },
+    {
+        name: 'model',
+        description: '<provider/model> — Select model (opens selector UI)',
+    },
     { name: 'tree', description: 'Navigate session tree (switch branches)' },
-    { name: 'thinking', description: 'Set thinking level' },
+    { name: 'thinking', description: '<level> — Set thinking level' },
     {
         name: 'scoped-models',
         description: 'Enable/disable models for Ctrl+P cycling',
@@ -40,10 +41,17 @@ export const PI_BUILTIN_COMMANDS: ReadonlyArray<{
     },
     {
         name: 'import',
-        description: 'Import and resume a session from a JSONL file',
+        description:
+            'Import a JSONL session, preserving its ID and working directory',
     },
-    { name: 'share', description: 'Share session as a secret GitHub gist' },
-    { name: 'bug', description: 'Report a bug to the Pi developers' },
+    {
+        name: 'share',
+        description: 'Share session via a Radius artifact or a GitHub gist',
+    },
+    {
+        name: 'bug',
+        description: '<description> — Report a bug to the Pi developers',
+    },
     { name: 'copy', description: 'Copy last agent message to clipboard' },
     { name: 'name', description: 'Set session display name' },
     { name: 'session', description: 'Show session info and stats' },
@@ -61,11 +69,14 @@ export const PI_BUILTIN_COMMANDS: ReadonlyArray<{
         name: 'trust',
         description: 'Save project trust decision for future sessions',
     },
-    { name: 'login', description: 'Configure provider authentication' },
+    {
+        name: 'login',
+        description: '<provider> — Configure provider authentication',
+    },
     { name: 'logout', description: 'Remove provider authentication' },
     { name: 'new', description: 'Start a new session' },
     { name: 'compact', description: 'Manually compact the session context' },
-    { name: 'resume', description: 'Resume a different session' },
+    { name: 'resume', description: 'Resume another session' },
     {
         name: 'reload',
         description:
@@ -74,15 +85,62 @@ export const PI_BUILTIN_COMMANDS: ReadonlyArray<{
     { name: 'quit', description: 'Quit pi' },
 ];
 
-// Psi-mode built-in commands: no authoritative Psi source was available
-// in this workspace (no psi binary on PATH and no approved workspace
-// copy of the versioned list), so nothing is baked in here. Psi panes
-// still get live rows through the skills route. Do not infer entries
-// from Pi, and do not include embedded extension commands.
-export const PSI_BUILTIN_COMMANDS: ReadonlyArray<{
+// Native Psi 0.5.1 (7531c70) autocomplete copy, including the default
+// embedded commands. Skills are loaded live.
+const PSI_BUILTIN_COMMANDS: ReadonlyArray<{
     name: string;
     description: string;
-}> = [];
+}> = [
+    { name: 'settings', description: 'Open settings menu' },
+    {
+        name: 'trust',
+        description: 'Save project trust decision for future sessions',
+    },
+    {
+        name: 'login',
+        description: '[provider] — Configure provider authentication',
+    },
+    {
+        name: 'logout',
+        description: 'Remove a stored API key or OAuth credential',
+    },
+    {
+        name: 'model',
+        description: '<provider/model> — Select model (opens selector UI)',
+    },
+    { name: 'thinking', description: '<level> — Set thinking level' },
+    { name: 'name', description: 'Set session display name' },
+    { name: 'session', description: 'Show session info and stats' },
+    { name: 'hotkeys', description: 'Show all keyboard shortcuts' },
+    {
+        name: 'clone',
+        description: 'Duplicate the current session at the current position',
+    },
+    { name: 'new', description: 'Start a new session' },
+    { name: 'compact', description: 'Manually compact the session context' },
+    { name: 'dequeue', description: 'Restore queued messages to the editor' },
+    { name: 'b', description: 'Request another response without a new prompt' },
+    {
+        name: 'bump',
+        description: 'Request another response without a new prompt',
+    },
+    { name: 'resume', description: 'Resume another session' },
+    {
+        name: 'reload',
+        description:
+            'Reload themes, display settings, prompt inputs, skills, queue modes, the local model catalog, and MCP configuration',
+    },
+    { name: 'mcp', description: 'Show MCP server and tool status' },
+    { name: 'quit', description: 'Quit psi' },
+    { name: 'ac', description: 'adaptive automatic compaction controls' },
+    { name: 'autocompact', description: 'alias for /ac' },
+    {
+        name: 'loop',
+        description:
+            'repeat work until the goal is confirmed, N passes, or the user stops',
+    },
+    { name: 'loop-stop', description: 'stop the active loop' },
+];
 
 // Catalog bounds. Byte limits are UTF-8, measured on the fields the
 // bridge sends, before the `skill:` prefix is added.
@@ -543,8 +601,7 @@ export class SlashAutocomplete {
     }
 
     // show filters the catalog and opens (or refreshes) the menu.
-    // Built-ins follow the pane's actual PTY mode; Psi has no baked-in
-    // list yet, so only its live rows can match.
+    // Built-ins follow the pane's actual PTY mode. RPC chat only uses live rows.
     private show(query: string, tab: SlashTabLike, resetSelection = true) {
         const builtins =
             tab.coder === 'pi-rpc'

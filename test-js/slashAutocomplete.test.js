@@ -23,7 +23,6 @@ vi.mock('../web/chat-pi/controller.js', () => ({
 // bridge-skills suite already exercises under jsdom.
 import {
     PI_BUILTIN_COMMANDS,
-    PSI_BUILTIN_COMMANDS,
     SlashAutocomplete,
     mergeCatalog,
     sanitizeLiveCommands,
@@ -200,7 +199,7 @@ describe('slash autocomplete catalog', () => {
         expect(names).toContain('/phi-fixture');
     });
 
-    it('chooses the skills route for Psi and older Pi peers', async () => {
+    it('shows Psi built-ins and loads skills for Psi and older Pi peers', async () => {
         const fetcher = deferredFetch();
         global.fetch = fetcher.stub;
         const psi = bridgeTab({
@@ -221,17 +220,41 @@ describe('slash autocomplete catalog', () => {
         expect(fetcher.calls[0].url).toBe(
             '/api/pi-bridge/skills?pane=psi-pane',
         );
+        const menu = document.getElementById('slash-ac');
+        const names = () =>
+            Array.from(
+                menu.querySelectorAll('.slash-ac-name'),
+                (row) => row.textContent,
+            );
+        stage(h, '/');
+        expect(menu.classList.contains('hidden')).toBe(false);
+        expect(names()).toEqual(expect.arrayContaining(['/compact', '/quit']));
+        expect(names()).not.toContain('/tree'); // Pi-only
+        const embedded = Array.from(
+            menu.querySelectorAll('.slash-ac-row'),
+            (row) => [
+                row.querySelector('.slash-ac-name').textContent,
+                row.querySelector('.slash-ac-desc').textContent,
+            ],
+        );
+        expect(embedded).toEqual(
+            expect.arrayContaining([
+                ['/ac', 'adaptive automatic compaction controls'],
+                ['/autocompact', 'alias for /ac'],
+                [
+                    '/loop',
+                    'repeat work until the goal is confirmed, N passes, or the user stops',
+                ],
+                ['/loop-stop', 'stop the active loop'],
+            ]),
+        );
         fetcher.resolve(
             skillsReply({ process_id: 'proc-psi', generation: '2' }),
         );
         await vi.advanceTimersByTimeAsync(0);
-        stage(h, '/skill:de');
-        const menu = document.getElementById('slash-ac');
-        expect(menu.textContent).toContain('/skill:demo-skill');
-        // Psi has no baked-in list yet: only live rows can match.
-        stage(h, '/set');
-        expect(menu.classList.contains('hidden')).toBe(true);
-        expect(PSI_BUILTIN_COMMANDS).toHaveLength(0);
+        expect(names()).toEqual(
+            expect.arrayContaining(['/compact', '/quit', '/skill:demo-skill']),
+        );
 
         const older = bridgeTab({
             paneId: 'old-pane',
@@ -439,6 +462,29 @@ describe('slash autocomplete menu keys', () => {
         expect(document.activeElement).toBe(h.inputTextArea);
         expect(menu.classList.contains('hidden')).toBe(true);
     });
+
+    it.each([
+        ['Pi', null, '<provider>'],
+        ['Psi', 'psi', '[provider]'],
+    ])(
+        'shows the native %s login hint without staging it',
+        (_name, piMode, hint) => {
+            const h = harness(bridgeTab({ piMode }));
+            stage(h, '/logi');
+            const selected = document.querySelector(
+                '#slash-ac [aria-selected=true]',
+            );
+            expect(selected.querySelector('.slash-ac-name').textContent).toBe(
+                '/login',
+            );
+            expect(selected.querySelector('.slash-ac-desc').textContent).toBe(
+                `${hint} — Configure provider authentication`,
+            );
+            expect(keydown(h, { key: 'Tab' }).handled).toBe(true);
+            expect(h.inputTextArea.value).toBe('/login');
+            expect(h.saved).toBe('/login');
+        },
+    );
 
     it('stages on Enter, swallows the held repeat, and frees the next press', () => {
         const { h, menu } = openMenu();

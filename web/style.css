@@ -3716,6 +3716,12 @@ body.has-terminal-bg
     overscroll-behavior: contain;
 }
 
+/* The composer's backdrop filter creates a stacking context. Raise the
+   open menu's parent above .term-container, not just the menu itself. */
+.input-bar-container:has(> .slash-ac:not(.hidden)) {
+    z-index: 3;
+}
+
 /* Slash-command autocomplete: an out-of-flow overlay above the staged
    input. Absolute positioning keeps it out of the composer's flex row,
    so opening, filtering, and dismissing it never resize the composer,

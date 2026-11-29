@@ -43,6 +43,7 @@ pi-bridge-skills.spec.ts › M1 stages a real Pi skill without resizing
 pi-bridge-skills.spec.ts › M2 lists live Pi commands without resizing on a phone
 pi-bridge-skills.spec.ts › a busy agent queues the skill as a follow-up
 pi-bridge-skills.spec.ts › bridge-live Pi lists and sends skills, bridge-absent keeps the composer
+pi-bridge-skills.spec.ts › desktop slash suggestions can be clicked above the terminal
 pi-bridge-skills.spec.ts › the skills picker lists, filters, and sends on a phone
 pi-history-recall.spec.ts › bridge-live Pi history recalls, bridge-absent falls back
 pi-model-cache-offline.spec.ts › model picker opens from cache when the catalog request fails

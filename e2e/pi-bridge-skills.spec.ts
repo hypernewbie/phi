@@ -831,6 +831,36 @@ test('M1 stages a real Pi skill without resizing', async ({
     }
 });
 
+test('desktop slash suggestions can be clicked above the terminal', async ({
+    page,
+    request,
+}) => {
+    const { provider, phi } = await startSkillPhi();
+    try {
+        const pane = await startM1Pane(request, phi, realpathSync(phi.dir));
+        const wire = watchPaneWire(page, pane);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(phi.url);
+        await page.locator(`.tab[data-pane-id="${pane}"]`).click();
+        const textarea = page.locator('#input-textarea');
+        await textarea.pressSequentially('/ski');
+        const suggestion = page.getByRole('option', {
+            name: new RegExp(`/skill:${SKILL_NAME}\\b`),
+        });
+        // A row can have a bounding box and still be behind xterm.
+        await suggestion.click({ timeout: 10_000 });
+        await expect(textarea).toHaveValue(`/skill:${SKILL_NAME}`);
+        await expect(textarea).toBeFocused();
+        await expect(suggestion).toBeHidden();
+        expect(
+            wire.input.filter((data) => !isTerminalProtocolReply(data)),
+        ).toHaveLength(0);
+    } finally {
+        await phi.stop();
+        await provider.close();
+    }
+});
+
 test('bridge-live Pi lists and sends skills, bridge-absent keeps the composer', async ({
     page,
     request,
