@@ -82,6 +82,7 @@ type syncTopicPeerConn struct {
 	secret string
 	cohort *syncTopicCohort
 	writer *syncTopicPeerWriter
+	bindBy time.Time
 	closed chan struct{}
 	once   sync.Once
 }
@@ -153,8 +154,12 @@ func (app *Server) handleSyncTopicPeer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws.SetReadLimit(syncTopicsPeerFrame)
-	conn := &syncTopicPeerConn{app: app, ws: ws, peerID: peer, secret: secret, writer: newSyncTopicPeerWriter(ws), closed: make(chan struct{})}
+	conn := &syncTopicPeerConn{
+		app: app, ws: ws, peerID: peer, secret: secret, writer: newSyncTopicPeerWriter(ws),
+		bindBy: time.Now().Add(syncTopicsPeerHandshakeTimeout), closed: make(chan struct{}),
+	}
 	defer conn.close()
+	_ = ws.SetReadDeadline(conn.bindBy)
 	offerFence, offerState := app.peerRegistry().offer(peer)
 	if err := conn.write(syncTopicPeerFrame{
 		Type: "offer", Version: syncTopicsPeerVersion, Epoch: app.syncTopics.epoch,
@@ -162,7 +167,6 @@ func (app *Server) handleSyncTopicPeer(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		return
 	}
-	_ = ws.SetReadDeadline(time.Now().Add(syncTopicsPeerHandshakeTimeout))
 	bindFrame, err := readPeerFrame(ws)
 	if err != nil || bindFrame.Type != "bind" || bindFrame.Version != syncTopicsPeerVersion ||
 		bindFrame.Epoch != app.syncTopics.epoch || !validPeerID(bindFrame.Instance) ||
@@ -293,19 +297,29 @@ func (r *syncTopicPeerRegistry) offer(peerID string) (fence, state string) {
 func (r *syncTopicPeerRegistry) bind(app *Server, peerID, instance, expected string, conn *syncTopicPeerConn) (*syncTopicCohort, error) {
 	r.ops.Lock()
 	defer r.ops.Unlock()
+	var replaced *syncTopicPeerConn
+	defer func() {
+		if replaced != nil {
+			replaced.close()
+		}
+	}()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	app.syncMu.Lock()
+	defer app.syncMu.Unlock()
+	// A bind read before its deadline can still expire waiting to commit.
+	if !conn.bindBy.IsZero() && !time.Now().Before(conn.bindBy) {
+		return nil, errSyncTopicPeerNotReady
+	}
 	current := r.byPeer[peerID]
 	if current != nil && current.instance == instance {
 		if current.conn != nil && current.conn.secret != conn.secret {
-			app.syncMu.Lock()
 			app.syncTopics.retirePeerLocked(current.key)
-			app.syncMu.Unlock()
 			current.retired = true
 			current.ready = false
 		}
-		if current.conn != nil && current.conn != conn {
-			current.conn.close()
+		if current.conn != conn {
+			replaced = current.conn
 		}
 		current.conn = conn
 		current.secret = conn.secret
@@ -314,9 +328,7 @@ func (r *syncTopicPeerRegistry) bind(app *Server, peerID, instance, expected str
 			current.state = "online"
 		}
 		current.ready = false
-		app.syncMu.Lock()
 		app.syncTopics.markRemoteReadyLocked(current.key, false)
-		app.syncMu.Unlock()
 		return current, nil
 	}
 	if current != nil {
@@ -326,12 +338,8 @@ func (r *syncTopicPeerRegistry) bind(app *Server, peerID, instance, expected str
 		if expected != current.fence {
 			return nil, errSyncTopicPeerConflict
 		}
-		app.syncMu.Lock()
 		app.syncTopics.retirePeerLocked(current.key)
-		app.syncMu.Unlock()
-		if current.conn != nil {
-			current.conn.close()
-		}
+		replaced = current.conn
 		current.state = "offline"
 		current.conn = nil
 		current.ready = false

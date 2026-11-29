@@ -11,6 +11,7 @@ func FuzzSyncTopicPeerTakeover(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte{1, 7, 0, 17, 3, 13, 2, 4, 0, 4, 5})
 	f.Add([]byte{0, 0, 0, 4, 19, 13, 7, 1, 5})
+	f.Add([]byte{6, 2, 7, 6, 0, 4, 7})
 	f.Fuzz(func(t *testing.T, events []byte) {
 		if len(events) > 64 {
 			return
@@ -107,8 +108,8 @@ func FuzzSyncTopicPeerTakeover(f *testing.F) {
 		}
 		check(-1)
 		for i, event := range events {
-			old := stale[int(event/6)%len(stale)]
-			switch event % 6 {
+			old := stale[int(event/8)%len(stale)]
+			switch event % 8 {
 			case 0: // Bound can be lost again, before or after close is processed.
 				stale = append(stale, current)
 				next := bind("replacement", original.fence)
@@ -131,6 +132,15 @@ func FuzzSyncTopicPeerTakeover(f *testing.F) {
 				candidate := &syncTopicPeerConn{app: app, peerID: peerID, secret: secret}
 				if _, err := registry.bind(app, peerID, "competitor", original.fence, candidate); !errors.Is(err, errSyncTopicPeerConflict) {
 					t.Fatalf("step %d: stale takeover got %v, want conflict", i, err)
+				}
+			case 6, 7: // An otherwise eligible candidate expired before commit.
+				instance := "replacement"
+				if event%8 == 7 {
+					instance = "competitor"
+				}
+				candidate := &syncTopicPeerConn{app: app, peerID: peerID, secret: secret, bindBy: now}
+				if _, err := registry.bind(app, peerID, instance, current.fence, candidate); !errors.Is(err, errSyncTopicPeerNotReady) {
+					t.Fatalf("step %d: expired candidate got %v, want not ready", i, err)
 				}
 			}
 			check(i)
