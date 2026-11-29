@@ -16,6 +16,42 @@ import (
 func TestResolvePiRestoreBoundsAndIdentity(t *testing.T) {
 	ctx := context.Background()
 
+	t.Run("valid hint wins before the walk budget", func(t *testing.T) {
+		cwd, sessionsDir := setupPiTestSessions(t)
+		path := writePiFixture(t, sessionsDir, "hint.jsonl", piSessionHeader("hint-id", cwd))
+
+		got, err := resolvePiRestoreSession(ctx, cwd, "hint-id", path, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.ID != "hint-id" || got.SessionPath != path {
+			t.Fatalf("resolved %+v, want %s", got, path)
+		}
+	})
+
+	t.Run("mismatched hint falls through instead of changing the id", func(t *testing.T) {
+		cwd, sessionsDir := setupPiTestSessions(t)
+		other := writePiFixture(t, sessionsDir, "other.jsonl", piSessionHeader("other-id", cwd))
+
+		if _, err := resolvePiRestoreSession(ctx, cwd, "wanted-id", other, 0, 0); err == nil || errors.Is(err, ErrPiRestoreSessionAbsent) {
+			t.Fatalf("mismatched hint resolved as %v, want an inconclusive error", err)
+		}
+	})
+
+	t.Run("legacy path takes precedence over a hint", func(t *testing.T) {
+		cwd, sessionsDir := setupPiTestSessions(t)
+		legacy := writePiFixture(t, sessionsDir, "legacy.jsonl", piSessionHeader("legacy-id", cwd))
+		hint := writePiFixture(t, sessionsDir, "hint.jsonl", piSessionHeader("hint-id", cwd))
+
+		got, err := resolvePiRestoreSession(ctx, cwd, legacy, hint, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.ID != "legacy-id" || got.SessionPath != legacy {
+			t.Fatalf("resolved %+v, want the legacy path %s", got, legacy)
+		}
+	})
+
 	t.Run("cancelled context is inconclusive", func(t *testing.T) {
 		cwd, sessionsDir := setupPiTestSessions(t)
 		writePiFixture(t, sessionsDir, "match.jsonl", piSessionHeader("wanted-id", cwd))
