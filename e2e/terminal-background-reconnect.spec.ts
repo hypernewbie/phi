@@ -1,7 +1,7 @@
 import { test, expect, type Page, type WebSocketRoute } from '@playwright/test';
 import { copyFileSync, writeFileSync } from 'node:fs';
 import { stripVTControlCharacters } from 'node:util';
-import { startPhi } from './_server.js';
+import { startPhi, type PhiServer } from './_server.js';
 import { readReplay } from './_terminal-replay.js';
 
 interface TerminalView {
@@ -536,3 +536,119 @@ for (const mobile of [false, true]) {
         });
     }
 }
+
+// A real browser offline cycle, not a synthetic visibility event: the OS
+// network goes away, both ends of every pane socket are dropped, redials are
+// refused while offline, and the same page must recover without a reload.
+test('a real offline cycle reconnects every pane and resumes input', async ({
+    browser,
+    request,
+}) => {
+    test.setTimeout(180_000);
+    let phi: PhiServer | undefined;
+    try {
+        phi = await startPhi({ config: { auto_reconnect: 'visible' } });
+        const panes: string[] = [];
+        for (let i = 0; i < 2; i++) {
+            const response = await request.post(`${phi.url}/api/terminals`, {
+                data: { coder: 'bash', cwd: phi.dir },
+            });
+            expect(response.ok()).toBe(true);
+            panes.push(
+                ((await response.json()) as { pane_id: string }).pane_id,
+            );
+        }
+        const context = await browser.newContext({
+            viewport: { width: 1440, height: 900 },
+        });
+        const page = await context.newPage();
+        const errors: string[] = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        const openByPane = new Map<string, number>();
+        const pairs: { client: WebSocketRoute; server: WebSocketRoute }[] = [];
+        let refuseDials = false;
+        await page.routeWebSocket('**/ws/pane/**', async (socket) => {
+            const pane = new URL(socket.url()).pathname.split('/').at(-1)!;
+            if (refuseDials) {
+                await socket.close({ code: 1011, reason: 'offline' });
+                return;
+            }
+            const server = socket.connectToServer();
+            pairs.push({ client: socket, server });
+            openByPane.set(pane, (openByPane.get(pane) ?? 0) + 1);
+            socket.onClose(() =>
+                openByPane.set(
+                    pane,
+                    Math.max(0, (openByPane.get(pane) ?? 1) - 1),
+                ),
+            );
+            server.onMessage((message) => socket.send(message));
+            socket.onMessage((message) => server.send(message));
+        });
+        await observe(page);
+        await page.goto(`${phi.url}/?pane=${panes[0]}`);
+        for (const pane of panes) {
+            await selectPane(page, pane);
+            await sendUI(page, `echo BEFORE${pane.slice(0, 4)}`);
+        }
+        for (const pane of panes) {
+            await expect
+                .poll(async () => (await screen(page, pane)).lines)
+                .toContain(`BEFORE${pane.slice(0, 4)}`);
+        }
+
+        refuseDials = true;
+        await context.setOffline(true);
+        for (const pair of pairs.splice(0)) {
+            await pair.client.close().catch(() => {});
+            await pair.server.close().catch(() => {});
+        }
+        await expect(page.locator('.tab.dead')).toHaveCount(2, {
+            timeout: 15_000,
+        });
+        await page.waitForTimeout(2_000);
+
+        // The page is online again; it must recover on its own, with no
+        // reload, no manual click, and no second live socket per pane.
+        refuseDials = false;
+        await context.setOffline(false);
+        for (const pane of panes) {
+            await expect
+                .poll(
+                    () =>
+                        page
+                            .locator(`#term-${pane} .reconnect-overlay`)
+                            .count(),
+                    { timeout: 60_000 },
+                )
+                .toBe(0);
+            await expect(
+                page.locator(`.tab[data-pane-id="${pane}"]`),
+            ).not.toHaveClass(/dead/, { timeout: 15_000 });
+        }
+        await expect(page.locator('#disconnect-banner')).toBeHidden({
+            timeout: 15_000,
+        });
+        await expect
+            .poll(() => openByPane.get(panes[0]) ?? 0, { timeout: 15_000 })
+            .toBe(1);
+        await expect
+            .poll(() => openByPane.get(panes[1]) ?? 0, { timeout: 15_000 })
+            .toBe(1);
+
+        await selectPane(page, panes[0]);
+        await sendUI(page, "echo AFT''EROFF");
+        await expect
+            .poll(async () => (await screen(page, panes[0])).lines, {
+                timeout: 30_000,
+            })
+            .toContain('AFTEROFF');
+        expect(errors).toEqual([]);
+        console.log(
+            `OFFLINE RECOVERED: panes=${panes.length} live=${[...openByPane]}`,
+        );
+        await context.close();
+    } finally {
+        await phi?.stop();
+    }
+});

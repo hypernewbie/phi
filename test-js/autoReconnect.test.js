@@ -19,6 +19,7 @@ function harness(overrides = {}) {
         updateDisconnectBanner: vi.fn(),
         _showReconnectOverlay: vi.fn(),
         _queuePanelFit: vi.fn(),
+        _probePaneStillExists: vi.fn(),
         getActiveTab: () => tab,
     });
     return { manager, tab };
@@ -76,8 +77,8 @@ describe('all-tab wake and shared scheduler', () => {
         expect(manager._showReconnectOverlay).not.toHaveBeenCalled();
     });
     it.each([false, true])(
-        'waits for auth refresh before redialing all panes (desktop shell=%s)',
-        async (desktopShell) => {
+        'hands every wake redial to reconnectTab, which owns the credential gate (desktop shell=%s)',
+        (desktopShell) => {
             if (!desktopShell)
                 document.documentElement.removeAttribute('data-phi-desktop');
             const { manager, tab } = harness();
@@ -85,20 +86,17 @@ describe('all-tab wake and shared scheduler', () => {
             const background = { ...tab, paneId: 'p2' };
             manager.tabs.set(background.paneId, background);
             const previousBridge = window.phiAccessAuth;
-            let releaseRefresh;
-            const refresh = new Promise((resolve) => {
-                releaseRefresh = resolve;
-            });
             window.phiAccessAuth = {
-                refreshAccessIfDue: vi.fn(() => refresh),
+                refreshAccessIfDue: vi.fn(() => new Promise(() => {})),
             };
 
             try {
                 manager._reviveActiveTabIfDead();
-                await vi.advanceTimersByTimeAsync(1000);
-                expect(manager.reconnectTab).not.toHaveBeenCalled();
-                releaseRefresh();
-                await vi.advanceTimersByTimeAsync(0);
+                // The wake hint never dials or refreshes on its own: the
+                // reconnect state machine decides what a dial needs.
+                expect(
+                    window.phiAccessAuth.refreshAccessIfDue,
+                ).not.toHaveBeenCalled();
                 expect(manager.reconnectTab.mock.calls).toEqual([
                     [tab, { auto: true }],
                     [background, { auto: true }],
@@ -203,7 +201,7 @@ describe('grace, jitter, budget, and manual intent', () => {
         vi.advanceTimersByTime(1);
         expect(manager.reconnectTab).toHaveBeenCalledWith(tab, { auto: true });
     });
-    it('executes attempt ten, refuses eleven, and leaves manual recovery actionable', () => {
+    it('executes attempt ten, then a slow probe keeps recovery alive', () => {
         const { manager, tab } = harness({ reconnectAttempts: 9 });
         tab.termContainer.innerHTML =
             '<div class="reconnect-overlay"><span class="reconnect-msg"></span><button class="reconnect-btn" disabled></button><button class="restart-btn" disabled></button></div>';
@@ -211,22 +209,28 @@ describe('grace, jitter, budget, and manual intent', () => {
         vi.advanceTimersByTime(1000);
         expect(manager.reconnectTab).toHaveBeenCalledOnce();
         expect(tab.reconnectAttempts).toBe(10);
+
+        // The rapid budget is spent, but recovery is not over: one slow
+        // timer keeps probing while the controls stay usable.
         expect(manager.maybeAutoReconnect(tab)).toBe(false);
         expect(tab.reconnectAttempts).toBe(10);
-        expect(vi.getTimerCount()).toBe(0);
+        expect(tab._slowReconnectTimer).toBeTruthy();
+        expect(vi.getTimerCount()).toBe(1);
         expect(
             tab.termContainer.querySelector('.reconnect-msg').innerText,
-        ).toBe('Auto-reconnect failed. Please retry manually.');
+        ).toBe('Connection lost — retrying automatically…');
         expect(tab.termContainer.querySelector('.reconnect-btn').disabled).toBe(
             false,
         );
         expect(tab.termContainer.querySelector('.restart-btn').disabled).toBe(
             false,
         );
+
         manager.activateTabViewport(tab, { scrollToBottom: false });
         expect(tab.reconnectAttempts).toBe(10);
         manager._reviveActiveTabIfDead();
         expect(tab.reconnectAttempts).toBe(0);
+        expect(tab._slowReconnectTimer).toBeNull();
     });
     it('keeps the scheduled attempt number in the overlay', () => {
         const { manager, tab } = harness({ reconnectAttempts: 2 });

@@ -34,6 +34,7 @@ function harness() {
         updateDisconnectBanner: vi.fn(),
         _refreshPiBridgeModels: vi.fn(),
         _invalidatePiBridgeCompact: vi.fn(),
+        _probePaneStillExists: vi.fn(),
         _hotOptions: () => ({}),
         _queuePanelFit: vi.fn(),
         _paneData: vi.fn(),
@@ -215,7 +216,7 @@ it.each([false, true])(
         expect(tab.reconnectAttempts).toBe(live ? 1 : 4);
     },
 );
-it('ten constructor failures exhaust the series; a real Retry starts a fresh series', () => {
+it('ten constructor failures hand over to a slow probe; a real Retry starts a fresh series', () => {
     const { manager, tab } = harness();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const attempts = vi.fn();
@@ -233,7 +234,8 @@ it('ten constructor failures exhaust the series; a real Retry starts a fresh ser
     expect(attempts).toHaveBeenCalledTimes(11);
     expect(tab.reconnectAttempts).toBe(10);
     expect(tab.autoReconnectPending).toBe(false);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(tab._slowReconnectTimer).toBeTruthy();
+    expect(vi.getTimerCount()).toBe(1);
     tab.termContainer.querySelector('.reconnect-btn').click();
     expect(tab.reconnectAttempts).toBe(1);
     expect(attempts).toHaveBeenCalledTimes(12);

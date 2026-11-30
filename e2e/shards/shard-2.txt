@@ -68,3 +68,4 @@ terminal-phone-performance.spec.ts › phone alternate raw replay and preview up
 terminal-phone-performance.spec.ts › phone normal raw replay and preview upload keep the event loop responsive
 terminal-raw-books.spec.ts › raw replay preserves alternate screen, split UTF-8 and return to primary
 terminal-redraw-tracepoint.spec.ts › every redraw lands on the trace track, fast ones included
+terminal-background-reconnect.spec.ts › a real offline cycle reconnects every pane and resumes input

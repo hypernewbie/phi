@@ -410,6 +410,14 @@ const AUTO_RECONNECT_MAX_DELAY_MS = 20000;
 // Floor under every redial. Full jitter alone can return ~0ms, which turned a
 // flapping PTY into a near-instant hammer loop against the server.
 const AUTO_RECONNECT_GRACE_MS = 1000;
+// After the rapid budget is spent recovery does not end. One gentle probe
+// keeps running while the page is visible, so a long outage heals without a
+// click and a red banner never becomes a dead end.
+const AUTO_RECONNECT_SLOW_RETRY_MS = 30000;
+// At the cap, ask the server whether the pane still exists. A pane that is
+// gone can never attach, so the tab must offer Restart instead of redialing
+// forever.
+const RECONNECT_PANE_PROBE_ATTEMPTS = 10;
 // Gap between the steps of pi's /model sequence. Time only -- long enough for
 // pi-tui to render the autocomplete before Esc dismisses it, and to settle
 // after the dismissal before Enter commits.
@@ -5214,6 +5222,14 @@ export class TabManager {
         }
         tabInfo._protocolBlocked = false;
         tabInfo._cachedScreen = null;
+        // A direct dial supersedes any pending reconnect wait: a refresh that
+        // resolves later must not open a second socket beside this one.
+        tabInfo._dialGen = (tabInfo._dialGen ?? 0) + 1;
+        tabInfo._credentialWait = false;
+        if (tabInfo._slowReconnectTimer) {
+            clearTimeout(tabInfo._slowReconnectTimer);
+            tabInfo._slowReconnectTimer = null;
+        }
         if (tabInfo.pinned) {
             const fetchFn = this.app?.scope && typeof this.app.scope.fetch === 'function'
                 ? (url, opts) => this.app.scope.fetch(url, opts)
@@ -5253,6 +5269,25 @@ export class TabManager {
             tabInfo._perfAttachAt = performance.now();
             tabInfo._perfWrote = false;
             termPerfMark('ws-open');
+            // A direct dial (initial attach or a restored tab) is also a
+            // recovery: no dead marker, overlay, or banner may outlive a
+            // socket that is now open. The reconnect path has its own
+            // richer reset; this covers every other caller.
+            if (tabInfo.isDead) {
+                this._clearReconnectTimers(tabInfo);
+                tabInfo.isDead = false;
+                tabInfo.isBusy = false;
+                tabInfo.lastOutputAt = undefined;
+                tabInfo.busyStartTime = null;
+                tabInfo.userTaskActive = false;
+                tabInfo.userTaskStartTime = null;
+                tabInfo.tabEl?.classList?.remove('dead');
+                tabInfo.termContainer
+                    ?.querySelector('.reconnect-overlay')
+                    ?.remove();
+                this.updateDocumentTitle();
+                this.updateDisconnectBanner();
+            }
             // Viewport activation waits for the hot bootstrap (or the
             // 300ms fallback) — _openTermAndViewport runs it after open.
             tabInfo._pendingViewport = () => {
@@ -6171,6 +6206,7 @@ export class TabManager {
             tabInfo[timer] = null;
         }
         tabInfo.reconnectInFlight = false;
+        tabInfo._credentialWait = false;
         tabInfo._replayAbort?.abort();
         if (tabInfo._refreshRequest) {
             if (tabInfo._refreshRequest.timer)
@@ -9553,6 +9589,12 @@ export class TabManager {
             clearTimeout(tab.reconnectWatchdogTimer);
             tab.reconnectWatchdogTimer = null;
         }
+        if (tab._slowReconnectTimer) {
+            clearTimeout(tab._slowReconnectTimer);
+            tab._slowReconnectTimer = null;
+        }
+        tab._credentialWait = false;
+        tab._paneProbe = null;
         try {
             if (tab.ws)
                 tab.ws.close?.();
@@ -10368,7 +10410,9 @@ export class TabManager {
             const reconnecting = Boolean(tabInfo?.isDead) &&
                 Boolean(tabInfo.reconnectInFlight ||
                     tabInfo.autoReconnectPending ||
-                    tabInfo.autoReconnectTimer) &&
+                    tabInfo.autoReconnectTimer ||
+                    tabInfo._slowReconnectTimer ||
+                    tabInfo._credentialWait) &&
                 this.app?.config?.auto_reconnect === 'visible';
             if (!reconnecting) {
                 this.app.showToast('Tab is disconnected — input not sent', {
@@ -14428,6 +14472,10 @@ export class TabManager {
             clearTimeout(tabInfo.autoReconnectTimer);
             tabInfo.autoReconnectTimer = null;
         }
+        if (tabInfo._slowReconnectTimer) {
+            clearTimeout(tabInfo._slowReconnectTimer);
+            tabInfo._slowReconnectTimer = null;
+        }
         if (tabInfo.reconnectWatchdogTimer) {
             clearTimeout(tabInfo.reconnectWatchdogTimer);
             tabInfo.reconnectWatchdogTimer = null;
@@ -14454,6 +14502,59 @@ export class TabManager {
         // Hot attach resumes the proven parser frontier through checkpoint/delta recovery.
         // Keep the visible screen until that recovery owns a replacement.
         tabInfo.awaitingReplay = true;
+        // One dial generation owns the next socket. A waiting refresh, a
+        // superseded attempt, and a late callback all compare against it so
+        // exactly one socket can win.
+        tabInfo._dialGen = (tabInfo._dialGen ?? 0) + 1;
+        const gen = tabInfo._dialGen;
+        const dial = () => {
+            if (tabInfo._dialGen !== gen)
+                return;
+            this._openReconnectSocket(tabInfo, { auto, gen });
+        };
+        // The server closes a pane socket at the admitted token exp, so a
+        // redial with that same bearer is refused again. Every dial — manual
+        // included — waits for a due refresh first. No auth module (or a v1
+        // session) keeps the dial synchronous and byte-identical.
+        let refresh;
+        try {
+            refresh = window.phiAccessAuth?.refreshAccessIfDue?.();
+        }
+        catch (_e) { }
+        if (refresh && typeof refresh.then === 'function') {
+            tabInfo._credentialWait = true;
+            this.updateDisconnectBanner();
+            void refresh
+                .catch(() => { })
+                .then(() => {
+                if (tabInfo._dialGen !== gen)
+                    return;
+                tabInfo._credentialWait = false;
+                dial();
+            });
+        }
+        else {
+            tabInfo._credentialWait = false;
+            dial();
+        }
+        // A dial in flight is not an actionable disconnect: the banner
+        // reflects only panes waiting for a human.
+        this.updateDisconnectBanner();
+    }
+    // Creates the replacement socket for one dial generation and arms its
+    // unopened-socket watchdog. Split from reconnectTab so the credential
+    // wait never counts as a dial timeout.
+    _openReconnectSocket(tabInfo, { auto, gen }) {
+        if (tabInfo._dialGen !== gen ||
+            this.tabs.get(tabInfo.paneId) !== tabInfo ||
+            tabInfo.finalizing ||
+            !this._canReconnectTab(tabInfo)) {
+            tabInfo.reconnectInFlight = false;
+            tabInfo._credentialWait = false;
+            this.updateDisconnectBanner();
+            return;
+        }
+        tabInfo._credentialWait = false;
         let opened = false;
         try {
             const newWs = new PTYWebSocket(tabInfo.paneId, (data) => {
@@ -14521,8 +14622,9 @@ export class TabManager {
                 tabInfo.userTaskStartTime = null;
                 tabInfo.tabEl.classList.remove('dead');
                 this.updateDocumentTitle();
-                if (overlay)
-                    overlay.remove();
+                tabInfo.termContainer
+                    ?.querySelector('.reconnect-overlay')
+                    ?.remove();
                 this.updateDisconnectBanner();
                 if (this._canReconnectTab(tabInfo) &&
                     tabInfo === this.getActiveTab()) {
@@ -14555,9 +14657,123 @@ export class TabManager {
             console.error('[term] PTYWebSocket instantiation threw:', e);
         }
     }
-    restartTab(tabInfo) {
+    // The rapid budget is finite to stop a hammer loop, but recovery is not:
+    // one slow probe keeps trying while the page is visible. A success resets
+    // the budget through the normal stable-window path.
+    _scheduleSlowReconnect(tabInfo) {
+        if (tabInfo._slowReconnectTimer)
+            return false;
+        if (!this._canReconnectTab(tabInfo) || !tabInfo.isDead)
+            return false;
+        if (this.app?.config?.auto_reconnect !== 'visible')
+            return false;
+        const timer = setTimeout(() => {
+            if (tabInfo._slowReconnectTimer !== timer)
+                return;
+            tabInfo._slowReconnectTimer = null;
+            if (this.tabs.get(tabInfo.paneId) !== tabInfo ||
+                tabInfo.finalizing ||
+                !this._canReconnectTab(tabInfo) ||
+                !tabInfo.isDead ||
+                this.app?.config?.auto_reconnect !== 'visible' ||
+                (typeof document !== 'undefined' &&
+                    document.visibilityState !== 'visible')) {
+                this.updateDisconnectBanner();
+                return;
+            }
+            // The slow probe is the only attempt; a failure re-caps and
+            // schedules the next one instead of spending a rapid retry.
+            tabInfo.reconnectAttempts = AUTO_RECONNECT_MAX_ATTEMPTS;
+            this.reconnectTab(tabInfo, { auto: true });
+        }, AUTO_RECONNECT_SLOW_RETRY_MS);
+        tabInfo._slowReconnectTimer = timer;
+        return true;
+    }
+    // A pane that no longer exists can never attach. After repeated failures,
+    // ask the server once; a missing pane becomes an expired session (Restart),
+    // not an endless redial loop. Transport failures leave recovery alone.
+    _probePaneStillExists(tabInfo) {
+        if (tabInfo._paneProbe)
+            return tabInfo._paneProbe;
+        const paneId = tabInfo.paneId;
+        const scope = this.app?.scope;
+        const fetchFn = scope && typeof scope.fetch === 'function'
+            ? (url, opts) => scope.fetch(url, opts)
+            : (url, opts) => fetch(url, opts);
+        const probe = (async () => {
+            try {
+                const res = await fetchFn('/api/terminals');
+                if (!res.ok)
+                    return;
+                const list = await res.json();
+                if (!Array.isArray(list))
+                    return;
+                if (this.tabs.get(paneId) !== tabInfo ||
+                    tabInfo.finalizing ||
+                    !tabInfo.isDead)
+                    return;
+                if (list.some((t) => (t.id ?? t.paneId) === paneId))
+                    return;
+                tabInfo.exitCode = -1;
+                this._clearReconnectTimers(tabInfo);
+                tabInfo.tabEl.classList.add('dead');
+                this.updateDocumentTitle();
+                this._showReconnectOverlay(tabInfo);
+                this.updateDisconnectBanner();
+            }
+            catch {
+                // Offline: unknown is not gone.
+            }
+            finally {
+                // No newer probe can start while this one is registered.
+                tabInfo._paneProbe = null;
+            }
+        })();
+        tabInfo._paneProbe = probe;
+        return probe;
+    }
+    _clearReconnectTimers(tabInfo) {
+        for (const timer of [
+            'autoReconnectTimer',
+            'reconnectWatchdogTimer',
+            'reconnectStableTimer',
+            '_slowReconnectTimer',
+        ]) {
+            const handle = tabInfo[timer];
+            if (handle)
+                clearTimeout(handle);
+            tabInfo[timer] = null;
+        }
+        tabInfo.autoReconnectPending = false;
+        tabInfo.reconnectInFlight = false;
+        tabInfo._credentialWait = false;
+    }
+    restartTab(tabInfo, { credentialPrepared = false } = {}) {
         if (tabInfo.coder === 'pi-rpc')
             return;
+        if (!credentialPrepared &&
+            this.tabs.get(tabInfo.paneId) === tabInfo &&
+            !tabInfo.finalizing) {
+            // Restart POSTs before it dials; a stale bearer would fail the
+            // spawn the same way it fails an attach.
+            let refresh;
+            try {
+                refresh = window.phiAccessAuth?.refreshAccessIfDue?.();
+            }
+            catch (_e) { }
+            if (refresh && typeof refresh.then === 'function') {
+                void refresh
+                    .catch(() => { })
+                    .then(() => {
+                    if (this.tabs.get(tabInfo.paneId) === tabInfo &&
+                        !tabInfo.finalizing)
+                        this.restartTab(tabInfo, {
+                            credentialPrepared: true,
+                        });
+                });
+                return;
+            }
+        }
         // Restart drops the old pane: release Thinking ownership while the
         // pending operation still carries this pane id.
         if (tabInfo.coder === 'pi')
@@ -14764,6 +14980,9 @@ export class TabManager {
         const currentCount = deadTabs.length;
         if (currentCount === 0) {
             banner.classList.add('hidden');
+            // Leave no stale count behind: a later show always renders a
+            // fresh surface for the current tabs.
+            banner.replaceChildren();
             this._bannerDismissed = false;
             this._dismissedCount = 0;
             return;
@@ -14855,6 +15074,10 @@ export class TabManager {
                 clearTimeout(tabInfo.autoReconnectTimer);
                 tabInfo.autoReconnectTimer = null;
             }
+            if (tabInfo._slowReconnectTimer) {
+                clearTimeout(tabInfo._slowReconnectTimer);
+                tabInfo._slowReconnectTimer = null;
+            }
             tabInfo.autoReconnectPending = false;
             tabInfo.reconnectAttempts = 0;
             candidates.push(tabInfo);
@@ -14863,35 +15086,20 @@ export class TabManager {
             this.updateDisconnectBanner();
             return;
         }
-        const redial = () => {
-            for (const tabInfo of candidates) {
-                if (this.tabs.get(tabInfo.paneId) === tabInfo &&
-                    !tabInfo._protocolBlocked &&
-                    this._canReconnectTab(tabInfo) &&
-                    tabInfo.isDead &&
-                    !tabInfo.reconnectInFlight &&
-                    this.app?.config?.auto_reconnect === 'visible' &&
-                    (typeof document === 'undefined' ||
-                        document.visibilityState === 'visible')) {
-                    this.reconnectTab(tabInfo, { auto: true });
-                }
-                else {
-                    if (tabInfo.isDead && !tabInfo.finalizing)
-                        this._showReconnectOverlay(tabInfo);
-                }
+        for (const tabInfo of candidates) {
+            if (this.tabs.get(tabInfo.paneId) === tabInfo &&
+                !tabInfo._protocolBlocked &&
+                this._canReconnectTab(tabInfo) &&
+                tabInfo.isDead &&
+                !tabInfo.reconnectInFlight &&
+                this.app?.config?.auto_reconnect === 'visible' &&
+                (typeof document === 'undefined' ||
+                    document.visibilityState === 'visible')) {
+                this.reconnectTab(tabInfo, { auto: true });
             }
-            this.updateDisconnectBanner();
-        };
-        let refresh;
-        try {
-            refresh = window.phiAccessAuth?.refreshAccessIfDue?.();
-        }
-        catch (_e) { }
-        if (refresh && typeof refresh.then === 'function') {
-            void refresh.catch(() => { }).then(redial);
-        }
-        else {
-            redial();
+            else if (tabInfo.isDead && !tabInfo.finalizing) {
+                this._showReconnectOverlay(tabInfo);
+            }
         }
         this.updateDisconnectBanner();
     }
@@ -14919,16 +15127,24 @@ export class TabManager {
             const btnEl = overlay?.querySelector('.reconnect-btn');
             const restartBtn = overlay?.querySelector('.restart-btn');
             if (msgEl)
-                msgEl.innerText =
-                    'Auto-reconnect failed. Please retry manually.';
+                msgEl.innerText = 'Connection lost — retrying automatically…';
             if (btnEl) {
                 btnEl.disabled = false;
-                btnEl.innerText = '⟳ Retry';
+                btnEl.innerText = '⟳ Retry now';
             }
             if (restartBtn)
                 restartBtn.disabled = false;
+            // Rapid attempts are capped to stop a hammer loop, not to give
+            // up: a slow probe keeps trying while the page is visible.
+            if (tabInfo.reconnectAttempts >= RECONNECT_PANE_PROBE_ATTEMPTS)
+                void this._probePaneStillExists(tabInfo);
+            this._scheduleSlowReconnect(tabInfo);
             this.updateDisconnectBanner();
             return false;
+        }
+        if (tabInfo._slowReconnectTimer) {
+            clearTimeout(tabInfo._slowReconnectTimer);
+            tabInfo._slowReconnectTimer = null;
         }
         tabInfo.reconnectAttempts++;
         tabInfo.autoReconnectPending = true;
@@ -14945,38 +15161,19 @@ export class TabManager {
                 return;
             tabInfo.autoReconnectTimer = null;
             tabInfo.autoReconnectPending = false;
-            const redial = () => {
-                if (this._canReconnectTab(tabInfo) &&
-                    tabInfo.isDead &&
-                    !tabInfo.reconnectInFlight &&
-                    this.app?.config?.auto_reconnect === 'visible' &&
-                    document.visibilityState === 'visible') {
-                    this.reconnectTab(tabInfo, { auto: true });
-                }
-                else {
-                    if (tabInfo.isDead && !tabInfo.finalizing)
-                        this._showReconnectOverlay(tabInfo);
-                    this.updateDisconnectBanner();
-                }
-            };
-            // The server closes a pane socket at the admitted token exp, so an
-            // expiry close leaves the in-memory bearer stale and redialing
-            // with it would be refused again. The timer above still owns the
-            // backoff; this only makes the redial wait for the due refresh.
-            // Keep status visible while refresh runs in the background.
-            this.updateDisconnectBanner();
-            let refresh;
-            try {
-                refresh = window.phiAccessAuth?.refreshAccessIfDue?.();
-            }
-            catch (_e) { }
-            // No auth module (or a v1 session) keeps the redial synchronous:
-            // bridge-free behavior must stay byte-identical.
-            if (refresh && typeof refresh.then === 'function') {
-                void refresh.catch(() => { }).then(redial);
+            if (this._canReconnectTab(tabInfo) &&
+                tabInfo.isDead &&
+                !tabInfo.reconnectInFlight &&
+                this.app?.config?.auto_reconnect === 'visible' &&
+                document.visibilityState === 'visible') {
+                // reconnectTab owns the credential gate for every dial,
+                // manual and automatic alike.
+                this.reconnectTab(tabInfo, { auto: true });
             }
             else {
-                redial();
+                if (tabInfo.isDead && !tabInfo.finalizing)
+                    this._showReconnectOverlay(tabInfo);
+                this.updateDisconnectBanner();
             }
         }, delay);
         tabInfo.autoReconnectTimer = timer;

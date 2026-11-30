@@ -188,7 +188,7 @@ it.each([
 // A pane socket the server closed at the admitted token exp must not redial
 // with that same expired token: maybeAutoReconnect keeps the backoff timer and
 // waits for the due refresh before handing the tab to reconnectTab.
-it('waits for a due refresh before redialing an expired pane', async () => {
+it('the backoff timer delegates the dial, including its credential gate', async () => {
     const h = replayHarness(encode(''));
     try {
         vi.useFakeTimers();
@@ -200,25 +200,15 @@ it('waits for a due refresh before redialing an expired pane', async () => {
         const redial = vi.fn();
         h.manager.reconnectTab = redial;
 
-        let releaseRefresh;
-        const refresh = new Promise((resolve) => {
-            releaseRefresh = resolve;
-        });
-        const refreshCalls = vi.fn(() => refresh);
-        window.phiAccessAuth = { refreshAccessIfDue: refreshCalls };
-
         expect(h.manager.maybeAutoReconnect(h.tab)).toBe(true);
-        // The backoff timer fires, but the redial waits on the refresh.
+        // The timer hands the attempt to reconnectTab, which owns both the
+        // refresh wait and the dial. A caller-side refresh would race that
+        // owner and dial a stale bearer.
         await vi.advanceTimersByTimeAsync(
             h.tab.autoReconnectTimerDelay ?? 21000,
         );
-        expect(refreshCalls).toHaveBeenCalledTimes(1);
-        expect(redial).not.toHaveBeenCalled();
-
-        releaseRefresh();
-        await Promise.resolve();
-        await Promise.resolve();
         expect(redial).toHaveBeenCalledTimes(1);
+        expect(redial).toHaveBeenCalledWith(h.tab, { auto: true });
     } finally {
         delete window.phiAccessAuth;
         vi.useRealTimers();

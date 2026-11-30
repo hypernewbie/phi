@@ -4,6 +4,9 @@ All notable changes to phi are documented here. Newest versions first.
 
 ## Unreleased
 
+### Fixed
+- **A web reconnect no longer needs a fresh page.** Only the automatic retry path refreshed an expiring bearer before dialing; every manual Retry, Reconnect all, and Reload terminal dialed the same stale token, was refused again, and left the red banner and its retry button failing forever — while a page reload, which bootstraps a new credential, worked. Every dial now passes the same credential gate, automatic and manual alike, and a restart waits for it too. Recovery also no longer ends when the ten rapid attempts are spent: one slow probe keeps trying while the page is visible, so a long outage heals without a click. A pane the server no longer has becomes "Session expired" with Restart instead of an endless redial loop, a socket opened by any path clears the dead marker and the banner, and hiding the banner clears its stale count.
+
 ## v0.41.3 — 2026-11-29
 
 ### Added
