@@ -4,8 +4,14 @@ All notable changes to phi are documented here. Newest versions first.
 
 ## Unreleased
 
+## v0.41.4 — 2026-11-30
+
+### Added
+- **Staged slash-command autocomplete for Pi, Psi, and RPC chat** (`dfcbc538`). The composer now suggests slash commands the way the native menus do: Psi built-ins and embedded commands appear, native argument hints are restored, and menu selection stays separate from submission so highlighting a row never sends it. The composer rises above the terminal while suggestions are visible so rows can be clicked, and suggestion rows survive unrelated catalog updates and RPC chat refreshes.
+
 ### Fixed
-- **A web reconnect no longer needs a fresh page.** Only the automatic retry path refreshed an expiring bearer before dialing; every manual Retry, Reconnect all, and Reload terminal dialed the same stale token, was refused again, and left the red banner and its retry button failing forever — while a page reload, which bootstraps a new credential, worked. Every dial now passes the same credential gate, automatic and manual alike, and a restart waits for it too. Recovery also no longer ends when the ten rapid attempts are spent: one slow probe keeps trying while the page is visible, so a long outage heals without a click. A pane the server no longer has becomes "Session expired" with Restart instead of an endless redial loop, a socket opened by any path clears the dead marker and the banner, and hiding the banner clears its stale count.
+- **A web reconnect no longer needs a fresh page** (`3b80c830`, `750240af`). Only the automatic retry path refreshed an expiring bearer before dialing; every manual Retry, Reconnect all, and Reload terminal dialed the same stale token, was refused again, and left the red banner and its retry button failing forever — while a page reload, which bootstraps a new credential, worked. Every dial now passes the same credential gate, automatic and manual alike, and a restart waits for it too. Recovery also no longer ends when the ten rapid attempts are spent: one slow probe keeps trying while the page is visible, so a long outage heals without a click. A pane the server no longer has becomes "Session expired" with Restart instead of an endless redial loop, a socket opened by any path clears the dead marker and the banner, and hiding the banner clears its stale count. A restart owns its tab until the replacement pane exists: duplicate Restart clicks during the credential wait issue one spawn, an older reconnect wait cannot dial the old pane after the POST starts, the pane probe never expires a restarting tab, and an expired marker no longer blocks its own rebirth.
+- **Pi and Psi panes reopen from their exact session files** (`11e0dd2e`). After a server restart, Pi and Psi panes resume the exact sessions they left — including on the bounded lookup path — instead of landing on an approximate match. A valid resume hint wins, and a legacy path still overrides it.
 
 ## v0.41.3 — 2026-11-29
 
