@@ -390,6 +390,115 @@ describe('credential gate: every dial waits for a due refresh', () => {
         expect(String(fetchSpy.mock.calls[0][0])).toContain('/api/terminals');
     });
 
+    it('duplicate Restart clicks during one refresh issue one spawn POST', async () => {
+        let release;
+        window.phiAccessAuth = {
+            refreshAccessIfDue: vi.fn(
+                () =>
+                    new Promise((resolve) => {
+                        release = resolve;
+                    }),
+            ),
+        };
+        const fetchSpy = vi.fn(() => new Promise(() => {}));
+        vi.stubGlobal('fetch', fetchSpy);
+        const manager = makeManager();
+        const tab = makeTab(manager);
+        tab.termContainer.innerHTML =
+            '<div class="reconnect-overlay"><span class="reconnect-msg"></span><button class="reconnect-btn"></button><button class="restart-btn"></button></div>';
+        manager.restartTab(tab);
+        manager.restartTab(tab);
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(
+            tab.termContainer.querySelector('.reconnect-msg').innerText,
+        ).toBe('restarting…');
+        release();
+        await flush();
+        await flush();
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('a pending reconnect cannot dial after Restart has begun its POST', async () => {
+        let releaseReconnect;
+        let releaseRestart;
+        const refreshes = [
+            new Promise((resolve) => {
+                releaseReconnect = resolve;
+            }),
+            new Promise((resolve) => {
+                releaseRestart = resolve;
+            }),
+        ];
+        window.phiAccessAuth = {
+            refreshAccessIfDue: vi.fn(() => refreshes.shift()),
+        };
+        const fetchSpy = vi.fn(() => new Promise(() => {}));
+        vi.stubGlobal('fetch', fetchSpy);
+        const manager = makeManager();
+        const tab = makeTab(manager);
+        manager.reconnectTab(tab);
+        manager.restartTab(tab);
+        releaseRestart();
+        await flush();
+        await flush();
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        releaseReconnect();
+        await flush();
+        await flush();
+        expect(FakeSocket.instances).toHaveLength(0);
+    });
+
+    it('a reconnect started during a restart is blocked', async () => {
+        let release;
+        const refresh = vi.fn(
+            () =>
+                new Promise((resolve) => {
+                    release = resolve;
+                }),
+        );
+        window.phiAccessAuth = { refreshAccessIfDue: refresh };
+        const fetchSpy = vi.fn(() => new Promise(() => {}));
+        vi.stubGlobal('fetch', fetchSpy);
+        const manager = makeManager();
+        const tab = makeTab(manager);
+        manager.restartTab(tab);
+        expect(refresh).toHaveBeenCalledTimes(1);
+        manager.reconnectTab(tab);
+        expect(refresh).toHaveBeenCalledTimes(1);
+        expect(FakeSocket.instances).toHaveLength(0);
+        release();
+        await flush();
+        await flush();
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(FakeSocket.instances).toHaveLength(0);
+    });
+
+    it('a pane probe does not expire a restarting tab', async () => {
+        const scopeFetch = vi.fn(async () => ({
+            ok: true,
+            json: async () => [],
+        }));
+        const manager = makeManager({ fetchImpl: scopeFetch });
+        const tab = makeTab(manager, 'p1', { reconnectAttempts: 10 });
+        tab._restartInFlight = true;
+        manager._probePaneStillExists(tab);
+        await flush();
+        await flush();
+        expect(scopeFetch).not.toHaveBeenCalled();
+        expect(tab.exitCode).toBeNull();
+    });
+
+    it('restart clears an expired marker so the new pane can recover', () => {
+        const fetchSpy = vi.fn(() => new Promise(() => {}));
+        vi.stubGlobal('fetch', fetchSpy);
+        const manager = makeManager();
+        const tab = makeTab(manager, 'p1', { exitCode: -1 });
+        manager.restartTab(tab);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(tab.exitCode).toBeNull();
+        expect(tab._restartInFlight).toBe(true);
+    });
+
     it('a direct dial supersedes a pending credential wait', async () => {
         let release;
         window.phiAccessAuth = {

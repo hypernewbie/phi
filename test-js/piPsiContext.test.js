@@ -224,16 +224,8 @@ describe('Pi launch requests carry the resolved agent', () => {
             ok: false,
         }));
         const noop = () => {};
-        const tm = Object.assign(Object.create(TabManager.prototype), {
-            app: { piLaunchStore: { mode: 'pi' } },
-            tabs: new Map([['old', {}]]),
-            activePaneId: 'old',
-            _invalidatePiBridgeThinking: noop,
-            _invalidatePiBridgeCompact: noop,
-            _invalidatePiBridgeReload: noop,
-        });
         const termContainer = document.createElement('div');
-        tm.restartTab({
+        const tab = {
             paneId: 'old',
             coder: 'pi',
             piMode: 'psi',
@@ -243,7 +235,16 @@ describe('Pi launch requests carry the resolved agent', () => {
             workspace: 'ws',
             termContainer,
             tabEl: document.createElement('div'),
+        };
+        const tm = Object.assign(Object.create(TabManager.prototype), {
+            app: { piLaunchStore: { mode: 'pi' } },
+            tabs: new Map([['old', tab]]),
+            activePaneId: 'old',
+            _invalidatePiBridgeThinking: noop,
+            _invalidatePiBridgeCompact: noop,
+            _invalidatePiBridgeReload: noop,
         });
+        tm.restartTab(tab);
         const body = JSON.parse(fetcher.mock.calls[0][1].body);
         expect(body.pi_mode).toBe('psi');
         expect(body.pi_psi).toBe(true);

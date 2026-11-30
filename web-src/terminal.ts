@@ -1341,6 +1341,8 @@ export interface TabInfo {
     _dialGen?: number;
     /** One in-flight pane-existence probe after repeated failures. */
     _paneProbe?: Promise<void> | null;
+    /** A restart owns its tab until the replacement pane is provisioned. */
+    _restartInFlight?: boolean;
     _resyncNeeded?: boolean;
     /** Last queued or server-certified grid, scoped to its socket. */
     _sizedGrid?: { ws: TabSocket | null; cols: number; rows: number };
@@ -6790,6 +6792,8 @@ export class TabManager {
             tabInfo.coder === 'pi-rpc'
         )
             return;
+        // A restart owns its tab until the new pane is provisioned.
+        if (tabInfo._restartInFlight) return;
         if (this._serverProtocolBlocked()) {
             this._showProtocolBlockedOverlay(tabInfo);
             return;
@@ -11671,6 +11675,7 @@ export class TabManager {
         }
         tab._credentialWait = false;
         tab._paneProbe = null;
+        tab._restartInFlight = false;
 
         try {
             if (tab.ws) tab.ws.close?.();
@@ -17345,6 +17350,8 @@ export class TabManager {
 
     reconnectTab(tabInfo: TabInfo, { auto = false } = {}) {
         if (!this._canReconnectTab(tabInfo)) return;
+        // A restart owns its tab until the new pane is provisioned.
+        if (tabInfo._restartInFlight) return;
         if (!auto) tabInfo.reconnectAttempts = 0;
         if (tabInfo.reconnectInFlight) {
             if (auto) return;
@@ -17595,6 +17602,7 @@ export class TabManager {
     // the budget through the normal stable-window path.
     _scheduleSlowReconnect(tabInfo: TabInfo) {
         if (tabInfo._slowReconnectTimer) return false;
+        if (tabInfo._restartInFlight) return false;
         if (!this._canReconnectTab(tabInfo) || !tabInfo.isDead) return false;
         if (this.app?.config?.auto_reconnect !== 'visible') return false;
         const timer = setTimeout(() => {
@@ -17603,6 +17611,7 @@ export class TabManager {
             if (
                 this.tabs.get(tabInfo.paneId) !== tabInfo ||
                 tabInfo.finalizing ||
+                tabInfo._restartInFlight ||
                 !this._canReconnectTab(tabInfo) ||
                 !tabInfo.isDead ||
                 this.app?.config?.auto_reconnect !== 'visible' ||
@@ -17626,6 +17635,8 @@ export class TabManager {
     // not an endless redial loop. Transport failures leave recovery alone.
     _probePaneStillExists(tabInfo: TabInfo) {
         if (tabInfo._paneProbe) return tabInfo._paneProbe;
+        if (tabInfo._restartInFlight)
+            return tabInfo._paneProbe ?? Promise.resolve();
         const paneId = tabInfo.paneId;
         const scope = this.app?.scope;
         const fetchFn =
@@ -17641,6 +17652,7 @@ export class TabManager {
                 if (
                     this.tabs.get(paneId) !== tabInfo ||
                     tabInfo.finalizing ||
+                    tabInfo._restartInFlight ||
                     !tabInfo.isDead
                 )
                     return;
@@ -17680,14 +17692,49 @@ export class TabManager {
 
     restartTab(
         tabInfo: TabInfo,
-        { credentialPrepared = false }: { credentialPrepared?: boolean } = {},
+        {
+            credentialPrepared = false,
+            _gen,
+        }: { credentialPrepared?: boolean; _gen?: number } = {},
     ) {
         if (tabInfo.coder === 'pi-rpc') return;
-        if (
-            !credentialPrepared &&
-            this.tabs.get(tabInfo.paneId) === tabInfo &&
-            !tabInfo.finalizing
-        ) {
+        if (this.tabs.get(tabInfo.paneId) !== tabInfo || tabInfo.finalizing)
+            return;
+        // A restart owns its tab from the first click until the replacement
+        // pane is provisioned. Duplicate clicks during the credential wait or
+        // the POST must not spawn duplicate sessions.
+        if (!credentialPrepared) {
+            if (tabInfo._restartInFlight) return;
+            tabInfo._restartInFlight = true;
+            // Invalidate any pending reconnect wait so an older refresh
+            // cannot dial the old pane after the POST starts.
+            tabInfo._dialGen = (tabInfo._dialGen ?? 0) + 1;
+            const gen = tabInfo._dialGen;
+            // Immediate feedback before any async gap.
+            const earlyOverlay =
+                tabInfo.termContainer.querySelector('.reconnect-overlay');
+            const earlyMsg =
+                earlyOverlay?.querySelector<HTMLElement>('.reconnect-msg');
+            const earlyReconnectBtn =
+                earlyOverlay?.querySelector<HTMLButtonElement>(
+                    '.reconnect-btn',
+                );
+            const earlyRestartBtn =
+                earlyOverlay?.querySelector<HTMLButtonElement>('.restart-btn');
+            if (earlyMsg) earlyMsg.innerText = 'restarting…';
+            if (earlyReconnectBtn) earlyReconnectBtn.disabled = true;
+            if (earlyRestartBtn) earlyRestartBtn.disabled = true;
+            // Clear slow probes and credential waits; an expired marker must
+            // not block its own rebirth.
+            this._clearReconnectTimers(tabInfo);
+            tabInfo.reconnectAttempts = 0;
+            tabInfo.exitCode = null;
+            if (tabInfo.ws) {
+                try {
+                    tabInfo.ws.close?.();
+                } catch (_e) {}
+                tabInfo.ws = null;
+            }
             // Restart POSTs before it dials; a stale bearer would fail the
             // spawn the same way it fails an attach.
             let refresh: Promise<unknown> | undefined;
@@ -17699,15 +17746,43 @@ export class TabManager {
                     .catch(() => {})
                     .then(() => {
                         if (
-                            this.tabs.get(tabInfo.paneId) === tabInfo &&
-                            !tabInfo.finalizing
-                        )
-                            this.restartTab(tabInfo, {
-                                credentialPrepared: true,
-                            });
+                            this.tabs.get(tabInfo.paneId) !== tabInfo ||
+                            tabInfo.finalizing ||
+                            !tabInfo._restartInFlight ||
+                            tabInfo._dialGen !== gen
+                        ) {
+                            // Superseded: release ownership and leave the
+                            // surface to the winner.
+                            if (tabInfo._dialGen !== gen)
+                                tabInfo._restartInFlight = false;
+                            if (
+                                this.tabs.get(tabInfo.paneId) !== tabInfo ||
+                                tabInfo.finalizing
+                            )
+                                tabInfo._restartInFlight = false;
+                            return;
+                        }
+                        this.restartTab(tabInfo, {
+                            credentialPrepared: true,
+                            _gen: gen,
+                        });
                     });
                 return;
             }
+            this.restartTab(tabInfo, {
+                credentialPrepared: true,
+                _gen: gen,
+            });
+            return;
+        }
+        // Continuation: only the owning generation may POST.
+        if (
+            !tabInfo._restartInFlight ||
+            (_gen !== undefined && tabInfo._dialGen !== _gen)
+        ) {
+            if (_gen !== undefined && tabInfo._dialGen !== _gen)
+                tabInfo._restartInFlight = false;
+            return;
         }
         // Restart drops the old pane: release Thinking ownership while the
         // pending operation still carries this pane id.
@@ -17725,17 +17800,9 @@ export class TabManager {
         if (reconnectBtn) reconnectBtn.disabled = true;
         if (restartBtn) restartBtn.disabled = true;
 
-        if (tabInfo.reconnectWatchdogTimer) {
-            clearTimeout(tabInfo.reconnectWatchdogTimer);
-            tabInfo.reconnectWatchdogTimer = null;
-        }
-        if (tabInfo.autoReconnectTimer) {
-            clearTimeout(tabInfo.autoReconnectTimer);
-            tabInfo.autoReconnectTimer = null;
-        }
-        tabInfo.autoReconnectPending = false;
-        tabInfo.reconnectInFlight = false;
+        this._clearReconnectTimers(tabInfo);
         tabInfo.reconnectAttempts = 0;
+        tabInfo.exitCode = null;
 
         if (tabInfo.ws) {
             try {
@@ -17777,6 +17844,12 @@ export class TabManager {
             })
             .then((data) => {
                 const oldPaneId = tabInfo.paneId;
+                // The replacement pane is provisioned: release ownership so
+                // recovery owns the new socket. Abort if the tab went away
+                // while the POST was in flight.
+                tabInfo._restartInFlight = false;
+                if (this.tabs.get(oldPaneId) !== tabInfo || tabInfo.finalizing)
+                    return;
 
                 // Update paneId and sessionId
                 tabInfo.paneId = data.pane_id;
@@ -17896,6 +17969,7 @@ export class TabManager {
             })
             .catch((err) => {
                 console.error('[restart] Failed to restart tab:', err);
+                tabInfo._restartInFlight = false;
                 if (msgEl) msgEl.innerText = 'restart failed';
                 if (reconnectBtn) reconnectBtn.disabled = false;
                 if (restartBtn) restartBtn.disabled = false;
@@ -18029,6 +18103,7 @@ export class TabManager {
         const candidates: TabInfo[] = [];
         for (const tabInfo of this.tabs.values()) {
             if (tabInfo._protocolBlocked) continue;
+            if (tabInfo._restartInFlight) continue;
             if (
                 !this._canReconnectTab(tabInfo) ||
                 !tabInfo.isDead ||
@@ -18073,6 +18148,7 @@ export class TabManager {
 
     maybeAutoReconnect(tabInfo: TabInfo) {
         if (tabInfo._protocolBlocked) return false;
+        if (tabInfo._restartInFlight) return false;
         if (
             !this._canReconnectTab(tabInfo) ||
             !tabInfo.isDead ||
