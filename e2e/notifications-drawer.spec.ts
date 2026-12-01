@@ -882,12 +882,9 @@ test('M2 real bridge settlements group distinct ready panes and open the existin
                 isMobile: false,
                 hasTouch: false,
                 compact: false,
-                visible: [
-                    'M2 prior 1',
-                    'M2 prior 2',
-                    'M2 prior 3',
-                    '2 tabs ready',
-                ],
+                // The status log paints at most two lines: the newest
+                // popups stay visible, older ones remain DOM-only.
+                visible: ['M2 prior 3', '2 tabs ready'],
             },
             {
                 name: 'touch phone',
