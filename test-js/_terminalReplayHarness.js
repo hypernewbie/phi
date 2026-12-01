@@ -86,6 +86,15 @@ export class ReplayWire {
                         ...(info.historyIncomplete !== undefined
                             ? { historyIncomplete: info.historyIncomplete }
                             : {}),
+                        ...(info.floorEventCursor !== undefined
+                            ? { floorEventCursor: info.floorEventCursor }
+                            : {}),
+                        ...(info.floorCols !== undefined
+                            ? { floorCols: info.floorCols }
+                            : {}),
+                        ...(info.floorRows !== undefined
+                            ? { floorRows: info.floorRows }
+                            : {}),
                         ...(info.ephemeral !== undefined
                             ? { ephemeral: info.ephemeral }
                             : {}),
