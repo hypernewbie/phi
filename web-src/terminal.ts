@@ -2721,8 +2721,7 @@ export class TabManager {
     // family (Pi and Psi panes share coder 'pi') is intercepted.
     _bindTabContextMenu(tabEl: HTMLDivElement) {
         tabEl.addEventListener('contextmenu', (e) => {
-            const currentPaneId =
-                tabEl.getAttribute('data-pane-id') ?? '';
+            const currentPaneId = tabEl.getAttribute('data-pane-id') ?? '';
             const tab = this.tabs.get(currentPaneId);
             if (!tab || tab.coder !== 'pi') return;
             e.preventDefault();
