@@ -201,6 +201,23 @@ test.describe('Pi launch default', () => {
                 timeout: 60_000,
             })
             .toBe(beforePsiAgain + 1);
+
+        // The open tab offers the same override: right-click the new
+        // Psi tab for the default-relative menu, no config change, no
+        // trip to the sidebar. The default is Pi here, so the tab menu
+        // offers Psi again and the launch carries the tab's session.
+        const beforePsiTab = recordsFor(server, exeName('psi')).length;
+        await page.locator('.tab').last().click({ button: 'right' });
+        await expect(page.locator('.session-ctx-item')).toHaveText(
+            'Open with Psi',
+        );
+        await page.locator('.session-ctx-item').click();
+        await expect
+            .poll(() => recordsFor(server, exeName('psi')).length, {
+                timeout: 60_000,
+            })
+            .toBe(beforePsiTab + 1);
+        await expect.poll(() => tabTitles(page)).toContain('+ Psi');
     });
 
     test('the configured path, arguments, and env reach the process', async ({

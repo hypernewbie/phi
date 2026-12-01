@@ -1648,6 +1648,21 @@ export class TabManager {
         if (!matchesDom || !matchesMap)
             this.applyTabOrder(desired);
     }
+    // _bindTabContextMenu hooks one tab's right-click to the one-shot
+    // agent override (see SessionsManager.openTabWithOppositeAgent).
+    // The pane id is read at event time: reconnects can reseat it after
+    // this binding runs. Non-Pi tabs keep the native menu; only the Pi
+    // family (Pi and Psi panes share coder 'pi') is intercepted.
+    _bindTabContextMenu(tabEl) {
+        tabEl.addEventListener('contextmenu', (e) => {
+            const currentPaneId = tabEl.getAttribute('data-pane-id') ?? '';
+            const tab = this.tabs.get(currentPaneId);
+            if (!tab || tab.coder !== 'pi')
+                return;
+            e.preventDefault();
+            this.app.sessionsManager?.openTabWithOppositeAgent(e, tab);
+        });
+    }
     handleTabDragStart(e, paneId) {
         // Only honor left-button drags. Touch and right-click shouldn't
         // initiate a reorder - the latter opens the context menu (if any).
@@ -5441,6 +5456,7 @@ export class TabManager {
             const currentPaneId = tabEl.getAttribute('data-pane-id') ?? '';
             this.openTabRenamer(currentPaneId, titleEl);
         });
+        this._bindTabContextMenu(tabEl);
         if (coder === 'review' || coder === 'kanban' || coder === 'pi-rpc') {
             if (coder === 'review' || coder === 'pi-rpc') {
                 termContainer.classList.add('review-panel');

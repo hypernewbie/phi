@@ -2596,6 +2596,22 @@ export class SessionsManager {
         return explicit ?? this.app?.piLaunchStore?.mode ?? null;
     }
 
+    // openTabWithOppositeAgent offers the session row's one-shot agent
+    // override from the open tab itself: right-click a Pi tab to open
+    // that same session under Psi (or back under Pi), without touching
+    // the configured default. Same menu item, same launch path — the
+    // tab just saves the trip back to the sidebar.
+    openTabWithOppositeAgent(
+        e: MouseEvent,
+        tab: { sessionId: string; title: string },
+    ): void {
+        const mode = this._oppositePiMode();
+        this._showPiLaunchMenu(e, mode, () => {
+            this.switchCoder('pi');
+            this.launchSession(tab.sessionId, tab.title, [], false, mode);
+        });
+    }
+
     // _oppositePiMode is the action the Pi context menus offer: the agent the
     // current default does not already use. Unknown defaults keep the
     // historical "Open with Psi".
