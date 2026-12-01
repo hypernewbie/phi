@@ -3317,6 +3317,13 @@ export class TabManager {
 
             // Recall must run before empty-input PTY forwarding. During
             // a cycle, recalled multiline entries remain browsable.
+            // Plain arrows never replace a live draft: with text in the
+            // box they move the caret natively and no history read
+            // starts, so Up can no longer delete a multiline prompt.
+            // Shift+Up forces the read even with a draft present; the
+            // draft is the cycle's newest end, and Down past the
+            // newest entry restores it, so the current prompt rides
+            // along as a history item instead of being lost.
             if (
                 (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
                 inputTab?.coder === 'pi' &&
@@ -3324,11 +3331,11 @@ export class TabManager {
                 !e.altKey &&
                 !e.ctrlKey &&
                 !e.metaKey &&
-                !e.shiftKey &&
                 !e.isComposing &&
                 this.inputTextArea.selectionStart ===
                     this.inputTextArea.selectionEnd &&
                 (this._piRecallCycleValid(inputTab) ||
+                    e.shiftKey ||
                     (e.key === 'ArrowUp'
                         ? this._caretOnFirstLine()
                         : this._caretOnLastLine())) &&
@@ -3346,16 +3353,24 @@ export class TabManager {
                     // Cache walk declined ('newer' at -1): fall through.
                 } else if (
                     recallDir === 'older' &&
-                    this.inputTextArea.value === ''
+                    (this.inputTextArea.value === '' || e.shiftKey)
                 ) {
-                    // Empty input can defer the PTY arrow until the read.
+                    // Empty input defers the PTY arrow until the read;
+                    // a shifted Up owns the key even with a draft, and
+                    // an empty box keeps the PTY fallback on failure
+                    // while a draft never replays an arrow it did not
+                    // send.
                     e.preventDefault();
-                    this._fetchPiRecall(recallDir, inputTab, e.key);
+                    this._fetchPiRecall(
+                        recallDir,
+                        inputTab,
+                        this.inputTextArea.value === '' ? e.key : null,
+                    );
                     return;
-                } else if (recallDir === 'older') {
-                    // Do not suppress a native caret move we cannot replay.
-                    this._fetchPiRecall(recallDir, inputTab, null);
                 }
+                // Anything else (plain arrows on a live draft, fresh
+                // Down) keeps native caret movement: no fetch, no
+                // replacement.
             }
             if (
                 this.inputTextArea.value === '' &&

@@ -95,29 +95,84 @@ function deferred() {
 }
 
 describe('production Pi recall keyboard flow', () => {
-    it('browses the snapshot through multiline entries and restores the draft', async () => {
+    it('plain Up on a live draft moves the caret and never fetches history', async () => {
         const fetch = mockFetch(() => ({
             entries: ['one\ntwo', '!echo older'],
         }));
-        const tm = makeTm('draft');
-        const tab = tm.getActiveTab();
+        const tm = makeTm('first\nlast');
+        tm.inputTextArea.setSelectionRange(0, 0); // caret on first line
         expect(key(tm, 'ArrowUp').defaultPrevented).toBe(false);
         await flush();
-        expect(tm.inputTextArea.value).toBe('one\ntwo');
-        expect(tm._piRecall.cursor).toBe(0);
-        expect(key(tm, 'ArrowUp').defaultPrevented).toBe(true);
-        expect(tm.inputTextArea.value).toBe('!echo older');
-        key(tm, 'ArrowUp'); // clamp at oldest
-        expect(tm.inputTextArea.value).toBe('!echo older');
-        key(tm, 'ArrowDown');
-        expect(tm.inputTextArea.value).toBe('one\ntwo');
-        key(tm, 'ArrowDown');
+        expect(fetch).not.toHaveBeenCalled();
+        expect(tm.inputTextArea.value).toBe('first\nlast');
+        expect(tm._piRecall).toBeNull();
+        expect(writes(tm.getActiveTab())).toEqual([]);
+    });
+
+    it('plain Up on a single-line draft leaves it alone too', async () => {
+        const fetch = mockFetch(() => ({ entries: ['!echo older'] }));
+        const tm = makeTm('draft');
+        expect(key(tm, 'ArrowUp').defaultPrevented).toBe(false);
+        await flush();
+        expect(fetch).not.toHaveBeenCalled();
         expect(tm.inputTextArea.value).toBe('draft');
         expect(tm._piRecall).toBeNull();
-        key(tm, 'ArrowUp');
+    });
+
+    it('Shift+Up forces a read over a draft and Down restores the draft', async () => {
+        const fetch = mockFetch(() => ({
+            entries: ['one\ntwo', '!echo older'],
+        }));
+        const tm = makeTm('my draft');
+        const tab = tm.getActiveTab();
+        expect(key(tm, 'ArrowUp', { shiftKey: true }).defaultPrevented).toBe(
+            true,
+        );
+        // The draft stands until the read lands.
+        expect(tm.inputTextArea.value).toBe('my draft');
+        await flush();
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(tm.inputTextArea.value).toBe('one\ntwo');
+        expect(tm._piRecall.cursor).toBe(0);
+        key(tm, 'ArrowUp', { shiftKey: true });
+        expect(tm.inputTextArea.value).toBe('!echo older');
+        key(tm, 'ArrowUp', { shiftKey: true }); // clamp at oldest
+        expect(tm.inputTextArea.value).toBe('!echo older');
+        // Plain arrows walk back inside the forced cycle.
+        key(tm, 'ArrowDown');
+        expect(tm.inputTextArea.value).toBe('one\ntwo');
+        key(tm, 'ArrowDown');
+        expect(tm.inputTextArea.value).toBe('my draft');
+        expect(tm._piRecall).toBeNull();
+        key(tm, 'ArrowUp', { shiftKey: true });
         await flush();
         expect(fetch).toHaveBeenCalledTimes(2);
         expect(writes(tab)).toEqual([]);
+    });
+
+    it('Shift+Up on a failed read keeps the draft and sends nothing', async () => {
+        mockFetch(() => {
+            throw new Error('offline');
+        });
+        const tm = makeTm('my draft');
+        expect(
+            key(tm, 'ArrowUp', { shiftKey: true }).defaultPrevented,
+        ).toBe(true);
+        await flush();
+        expect(tm.inputTextArea.value).toBe('my draft');
+        expect(tm._piRecall).toBeNull();
+        expect(writes(tm.getActiveTab())).toEqual([]);
+        expect(tm.app.showToast).not.toHaveBeenCalled();
+    });
+
+    it('Shift+Down on a fresh draft keeps native movement and fetches nothing', () => {
+        const fetch = mockFetch(() => ({ entries: ['one'] }));
+        const tm = makeTm('my draft');
+        expect(
+            key(tm, 'ArrowDown', { shiftKey: true }).defaultPrevented,
+        ).toBe(false);
+        expect(fetch).not.toHaveBeenCalled();
+        expect(tm.inputTextArea.value).toBe('my draft');
     });
 
     it('defers an empty Up, fetches the pane, and changes only the Phi box', async () => {
@@ -142,7 +197,9 @@ describe('production Pi recall keyboard flow', () => {
         expect(fetch).not.toHaveBeenCalled();
     });
 
-    it.each(['altKey', 'ctrlKey', 'metaKey', 'shiftKey', 'isComposing'])(
+    // shiftKey is absent here on purpose: Shift+Up is the forced-recall
+    // key and owns the draft cycle instead of leaving it alone.
+    it.each(['altKey', 'ctrlKey', 'metaKey', 'isComposing'])(
         'does not start recall for %s',
         (modifier) => {
             const fetch = mockFetch(() => ({ entries: ['one'] }));
@@ -200,6 +257,21 @@ describe('production Pi recall keyboard flow', () => {
         key(tm, 'ArrowDown');
         key(tm, 'ArrowDown');
         expect(tm.inputTextArea.value).toBe('');
+        expect(writes(tab)).toEqual([]);
+    });
+
+    it('Pi RPC Up over a draft saves it and Down restores it', () => {
+        const tm = makeTm('my draft');
+        const tab = tm.getActiveTab();
+        tab.coder = 'pi-rpc';
+        tab.promptHistory = ['chat one', 'chat two'];
+        key(tm, 'ArrowUp');
+        expect(tm.inputTextArea.value).toBe('chat one');
+        key(tm, 'ArrowUp');
+        expect(tm.inputTextArea.value).toBe('chat two');
+        key(tm, 'ArrowDown');
+        key(tm, 'ArrowDown');
+        expect(tm.inputTextArea.value).toBe('my draft');
         expect(writes(tab)).toEqual([]);
     });
 });
