@@ -341,9 +341,7 @@ describe('toast discipline: bottom-right status log', () => {
 
     it('paints at most two lines', () => {
         expect(
-            css.includes(
-                '.toast-container > .toast:nth-last-child(n + 3)',
-            ),
+            css.includes('.toast-container > .toast:nth-last-child(n + 3)'),
             '.toast-container must cap visible popups at two lines',
         ).toBe(true);
     });

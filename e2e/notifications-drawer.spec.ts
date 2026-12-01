@@ -2461,13 +2461,10 @@ test('M3c injected Electron errors share the browser notification history and co
                 reducedMotion: undefined,
                 lowPower: false,
                 theme: undefined,
-                visibleCount: 4,
-                visibleMessages: [
-                    'M3c ordinary one',
-                    'M3c ordinary two',
-                    '2 tabs ready',
-                    errorMessage,
-                ],
+                // The status log paints at most two lines: the newest
+                // popups stay visible, older ones remain DOM-only.
+                visibleCount: 2,
+                visibleMessages: ['2 tabs ready', errorMessage],
             },
             {
                 name: 'touch phone',
