@@ -256,12 +256,13 @@ test('M1 notifications drawer caps compact popups and dismisses locally', async 
             );
             // Compact shells never paint popups: the drawer and badge
             // carry notifications there, so zero paint while all five
-            // entries still land in history.
+            // entries still land in history. The status log paints at
+            // most two lines: the newest popups stay visible.
             await expect(visiblePopupMessages).toHaveCount(
-                view.compact ? 0 : 5,
+                view.compact ? 0 : 2,
             );
             expect(await visiblePopupMessages.allTextContents()).toEqual(
-                view.compact ? [] : ['N1', 'N2', 'N3', 'N4', 'N5'],
+                view.compact ? [] : ['N4', 'N5'],
             );
             expect(
                 await page.locator('#toast-container > .toast').count(),

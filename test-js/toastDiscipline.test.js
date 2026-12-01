@@ -13,7 +13,8 @@
 //
 // This file enforces (1) structurally: the call-site count is frozen,
 // every top-level `key:` inside a showToast(...) span must be on the
-// ballot, and the popup anchors bottom-left, notification-style.
+// ballot, and the popup renders as a two-line status log anchored
+// bottom-right.
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { isRegisteredToastKey, TOAST_REGISTRY } from '../web/toast-registry.js';
@@ -297,7 +298,7 @@ describe('toast discipline: the ballot itself', () => {
     });
 });
 
-describe('toast discipline: bottom-left, notification-style', () => {
+describe('toast discipline: bottom-right status log', () => {
     const css = readFileSync('web/style.css', 'utf8');
     const baseContainer = (() => {
         const start = css.indexOf('.toast-container {');
@@ -307,30 +308,54 @@ describe('toast discipline: bottom-left, notification-style', () => {
         const start = css.indexOf('.toast {');
         return css.slice(start, css.indexOf('}', start) + 1);
     })();
+    const baseToastMessage = (() => {
+        const start = css.indexOf('.toast-message {');
+        return css.slice(start, css.indexOf('}', start) + 1);
+    })();
 
-    it('anchors the container bottom-left, never top-right', () => {
+    it('anchors the log bottom-right, never top-left', () => {
         expect(
             /bottom\s*:/.test(baseContainer),
             '.toast-container must set bottom:',
         ).toBe(true);
         expect(
-            /left\s*:/.test(baseContainer),
-            '.toast-container must set left:',
+            /right\s*:/.test(baseContainer),
+            '.toast-container must set right:',
         ).toBe(true);
         expect(
             /top\s*:/.test(baseContainer),
-            '.toast-container must NOT set top: (top-right is forbidden)',
+            '.toast-container must NOT set top: (top is forbidden)',
         ).toBe(false);
         expect(
-            /right\s*:/.test(baseContainer),
-            '.toast-container must NOT set right: (top-right is forbidden)',
+            /left\s*:/.test(baseContainer),
+            '.toast-container must NOT set left: (left is forbidden)',
         ).toBe(false);
     });
 
-    it('slides in from the left edge', () => {
+    it('slides in from the right edge', () => {
         expect(
-            baseToast.includes('translateX(-12px)'),
-            '.toast must enter with translateX(-12px)',
+            baseToast.includes('translateX(12px)'),
+            '.toast must enter with translateX(12px)',
+        ).toBe(true);
+    });
+
+    it('paints at most two lines', () => {
+        expect(
+            css.includes(
+                '.toast-container > .toast:nth-last-child(n + 3)',
+            ),
+            '.toast-container must cap visible popups at two lines',
+        ).toBe(true);
+    });
+
+    it('keeps each line on one row', () => {
+        expect(
+            baseToastMessage.includes('white-space: nowrap'),
+            '.toast-message must not wrap',
+        ).toBe(true);
+        expect(
+            baseToastMessage.includes('text-overflow: ellipsis'),
+            '.toast-message must ellipsize',
         ).toBe(true);
     });
 });

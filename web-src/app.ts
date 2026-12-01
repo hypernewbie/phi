@@ -3288,7 +3288,7 @@ export class App {
     }
 
     /**
-     * Show a transient toast notification in the top-right corner.
+     * Show a transient status-log line in the bottom-right corner.
      * @param {string} message - body text (the precise error/info)
      * @param {object} [opts]
      * @param {'error'|'info'|'success'} [opts.type='info']

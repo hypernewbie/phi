@@ -6701,10 +6701,6 @@ html[data-phi-config-page] .settings-modal {
         padding-top: 5px !important;
     }
 
-    .toast-container > .toast:nth-last-child(n + 4) {
-        display: none;
-    }
-
     .modal-overlay.notifications-overlay {
         z-index: 10001 !important;
         align-items: stretch !important;
@@ -7437,43 +7433,50 @@ html[data-phi-config-page] .settings-modal {
     font-style: italic;
 }
 
-/* ── Toast notifications ──────────────────────────────────────────────── */
-/* Toast discipline: every transient popup anchors bottom-left,
-notification-style. Top-right is forbidden: popups must never cover
-the tab/session controls that live top-right. Compact shells hide
-popups entirely (see the media query below) — the drawer owns them. */
+/* ── Status log ───────────────────────────────────────────────────────── */
+/* Toast discipline: transient popups are a two-line status log anchored
+bottom-right. Top is forbidden: the log must never cover the tab/session
+controls that live top-right. Left is forbidden: the sidebar and diff
+work live there. Compact shells hide the log entirely (see the media
+query below) — the drawer owns it. */
 .toast-container {
     position: fixed;
-    bottom: 16px;
-    left: 16px;
+    right: 12px;
+    bottom: 12px;
     z-index: 9999;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    max-width: min(420px, calc(100vw - 32px));
+    gap: 4px;
+    width: min(320px, calc(100vw - 24px));
     pointer-events: none;
+}
+
+/* Two lines max: older popups stay in the DOM (drawer history, dedup,
+ready-group coalescing all key off them) but never paint. */
+.toast-container > .toast:nth-last-child(n + 3) {
+    display: none;
 }
 
 .toast {
     pointer-events: auto;
     display: flex;
-    align-items: flex-start;
-    gap: 0.7143rem;
-    padding: 0.8571rem 1rem;
+    align-items: center;
+    gap: 0.4286rem;
+    padding: 0.3571rem 0.5714rem;
     background-color: var(--bg-elevated);
     border: 1px solid var(--bg-border);
-    border-left: 3px solid var(--accent);
-    border-radius: 8px;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+    border-left: 2px solid var(--accent);
+    border-radius: 6px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
     color: var(--text-primary);
     font-family: var(--font-ui);
-    font-size: 1rem;
-    line-height: 1.45;
+    font-size: 0.8571rem;
+    line-height: 1.3;
     opacity: 0;
-    transform: translateX(-12px);
+    transform: translateX(12px);
     transition:
-        opacity 0.18s ease,
-        transform 0.18s ease;
+        opacity 0.15s ease,
+        transform 0.15s ease;
 }
 
 .toast.show {
@@ -7489,30 +7492,40 @@ popups entirely (see the media query below) — the drawer owns them. */
     border-left-color: var(--green);
 }
 
-.toast.toast-success .toast-icon {
-    color: var(--green);
-    text-shadow: 0 0 6px var(--green-glow);
-}
-
 .toast-icon {
-    flex: 0 0 auto;
-    font-size: 1.0714rem;
-    line-height: 1.3;
+    display: none;
 }
 
 .toast-body {
     flex: 1 1 auto;
     min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 0.4286rem;
 }
 
 .toast-title {
+    flex: 0 0 auto;
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-weight: 600;
-    margin-bottom: 2px;
 }
 
 .toast-message {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--text-muted);
-    word-break: break-word;
+}
+
+.toast .toast-action-btn {
+    margin-top: 0 !important;
+    padding: 1px 6px !important;
+    font-size: 0.7857rem !important;
 }
 
 .toast-close {
@@ -7520,7 +7533,7 @@ popups entirely (see the media query below) — the drawer owns them. */
     background: none;
     border: none;
     color: var(--text-muted);
-    font-size: 1.1429rem;
+    font-size: 0.8571rem;
     line-height: 1;
     cursor: pointer;
     padding: 0 0.1429rem;
