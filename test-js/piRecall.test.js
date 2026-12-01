@@ -155,9 +155,9 @@ describe('production Pi recall keyboard flow', () => {
             throw new Error('offline');
         });
         const tm = makeTm('my draft');
-        expect(
-            key(tm, 'ArrowUp', { shiftKey: true }).defaultPrevented,
-        ).toBe(true);
+        expect(key(tm, 'ArrowUp', { shiftKey: true }).defaultPrevented).toBe(
+            true,
+        );
         await flush();
         expect(tm.inputTextArea.value).toBe('my draft');
         expect(tm._piRecall).toBeNull();
@@ -168,9 +168,9 @@ describe('production Pi recall keyboard flow', () => {
     it('Shift+Down on a fresh draft keeps native movement and fetches nothing', () => {
         const fetch = mockFetch(() => ({ entries: ['one'] }));
         const tm = makeTm('my draft');
-        expect(
-            key(tm, 'ArrowDown', { shiftKey: true }).defaultPrevented,
-        ).toBe(false);
+        expect(key(tm, 'ArrowDown', { shiftKey: true }).defaultPrevented).toBe(
+            false,
+        );
         expect(fetch).not.toHaveBeenCalled();
         expect(tm.inputTextArea.value).toBe('my draft');
     });

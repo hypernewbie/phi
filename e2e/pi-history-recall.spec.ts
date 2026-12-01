@@ -178,9 +178,25 @@ test('bridge-live Pi history recalls, bridge-absent falls back', async ({
         await staged.press('ArrowDown');
         await expect(staged).toHaveValue('', { timeout: 5_000 });
 
-        // A nonempty draft survives one recall cycle.
+        // A nonempty draft survives plain arrows: Up/Down move the
+        // caret and start no recall. Shift+Up forces the read with the
+        // draft as the cycle's newest end, and Down walks back to it.
         await staged.fill('unsent draft');
         await staged.press('ArrowUp');
+        await expect(staged).toHaveValue('unsent draft', {
+            timeout: 5_000,
+        });
+        await staged.press('ArrowDown');
+        await expect(staged).toHaveValue('unsent draft', { timeout: 5_000 });
+        await staged.press('Shift+ArrowUp');
+        await expect(staged).toHaveValue('!echo phi-history-two', {
+            timeout: 5_000,
+        });
+        await staged.press('ArrowUp');
+        await expect(staged).toHaveValue('!echo phi-history-one', {
+            timeout: 5_000,
+        });
+        await staged.press('ArrowDown');
         await expect(staged).toHaveValue('!echo phi-history-two', {
             timeout: 5_000,
         });
