@@ -42,6 +42,9 @@ func (c *client) Select(ctx context.Context) (SelectResult, error) {
 		if c.cfg.Coder == "" {
 			return SelectResult{}, fmt.Errorf("phic: --new requires --coder")
 		}
+		if c.cfg.Psi && c.cfg.Coder != "pi" {
+			return SelectResult{}, fmt.Errorf("phic: --psi starts pi sessions as Psi, not backend %s", QuotedID(c.cfg.Coder))
+		}
 		return c.chooseSpawn(ctx, dir, c.cfg.Coder)
 	}
 	switch len(matched) {

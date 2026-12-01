@@ -194,7 +194,7 @@ func TestTUISpawnCaptureEmptyResumeIdentity(t *testing.T) {
 
 	m := newModelWithServer(t, srv)
 	m.worktree = "/work/wt"
-	cmd := m.spawnForCoder("shell", false, "")
+	cmd := m.spawnForCoder("shell", false, "", false)
 	if cmd == nil {
 		t.Fatal("spawn command missing")
 	}

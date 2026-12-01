@@ -192,6 +192,15 @@ func (m *tuiModel) contextLayout() chromeLine {
 		muted.Render("Coder:") + " " + focus(coder) + muted.Render(" [c]"),
 		lg.NewStyle().Foreground(accent).Render("[n] New Session"),
 	}
+	// The agent toggle only applies to Pi sessions, so it only
+	// takes header space when Pi is the selected coder.
+	if m.selectedCoderID() == "pi" {
+		agent := "Pi"
+		if m.psiToggle {
+			agent = "Psi"
+		}
+		parts = append(parts, muted.Render("Agent:")+" "+focus(agent)+muted.Render(" [A]"))
+	}
 	if m.width < 100 {
 		parts = []string{"P: " + project + " [p]", "W: " + worktree + " [w]", "C: " + coder + " [c]", "[n] New"}
 	}
@@ -199,6 +208,9 @@ func (m *tuiModel) contextLayout() chromeLine {
 		parts = []string{"P: " + truncateCells(project, 8) + " [p]", "C: " + truncateCells(coder, 8) + " [c]", "[n] New"}
 	}
 	actions := []string{"project", "worktree", "coder", "new"}
+	if len(parts) > len(actions) {
+		actions = append(actions, "agent")
+	}
 	if m.width < 70 {
 		actions = []string{"project", "coder", "new"}
 	}

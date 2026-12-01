@@ -23,6 +23,7 @@ type TerminalView struct {
 	Coder         string `json:"coder"`
 	SessionID     string `json:"session_id,omitempty"`
 	OpenCodeMode  string `json:"opencode_mode,omitempty"`
+	PiMode        string `json:"pi_mode,omitempty"`
 	ActiveWSCount int    `json:"ActiveWSCount"`
 	CreatedAt     string `json:"created_at,omitempty"`
 	LastOutputSeq uint64 `json:"last_output_seq"`
@@ -79,6 +80,8 @@ type SpawnRequest struct {
 	Workspace    string   `json:"workspace,omitempty"`
 	ExtraArgs    []string `json:"extra_args,omitempty"`
 	OpenCodeMini bool     `json:"opencode_mini,omitempty"`
+	PiMode       string   `json:"pi_mode,omitempty"`
+	PiPsi        bool     `json:"pi_psi,omitempty"`
 }
 
 // SpawnResponse is the JSON returned by POST /api/terminals.
@@ -100,6 +103,26 @@ func (a *apiClient) Spawn(ctx context.Context, req SpawnRequest) (SpawnResponse,
 		return SpawnResponse{}, fmt.Errorf("phic: spawn: %w", err)
 	}
 	return out, nil
+}
+
+// displayCoder names the agent a pane actually runs. Psi panes share
+// coder "pi" with Pi panes; pi_mode tells them apart for the picker.
+func displayCoder(p TerminalView) string {
+	if p.Coder == "pi" && p.PiMode == "psi" {
+		return "psi"
+	}
+	return p.Coder
+}
+
+// applyPiAgentSpawn marks a pi spawn to launch under Psi. It is a
+// no-op for other backends and when psi is false, so callers can apply
+// it unconditionally after choosing the agent.
+func applyPiAgentSpawn(req *SpawnRequest, psi bool) {
+	if req == nil || req.Coder != "pi" || !psi {
+		return
+	}
+	req.PiMode = "psi"
+	req.PiPsi = true
 }
 
 // DeleteTerminal terminates a pane process. A 404 is treated as already gone

@@ -257,13 +257,13 @@ func (m *tuiModel) handlePrefixKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case 'n':
 		return m, m.newSession()
 	case 'S':
-		return m, m.spawnForCoder(m.shellCoderID(), false, "")
+		return m, m.spawnForCoder(m.shellCoderID(), false, "", false)
 	case 'P':
 		return m, m.openBridgePanel()
 	case 'Y':
 		return m, m.openSyncPanel()
 	case 'o':
-		return m, m.spawnForCoder("opencode", true, "")
+		return m, m.spawnForCoder("opencode", true, "", false)
 	case 'm':
 		m.openRenameServer()
 	case 'a':
@@ -378,6 +378,8 @@ func (m *tuiModel) handleSessionsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.focus = focusTabs
 	case 'n':
 		return m, m.newSession()
+	case 'A':
+		m.togglePsiAgent()
 	case 'c':
 		m.openCoderModal()
 	case 'p':
@@ -714,7 +716,7 @@ func (m *tuiModel) submitModal() (tea.Model, tea.Cmd) {
 			m.modal.items[m.modal.cursor].value == "mini"
 		m.closeModal()
 		m.focus = focusTerminal
-		return m, m.spawnForCoder("opencode", mini, "")
+		return m, m.spawnForCoder("opencode", mini, "", false)
 	case modalCoder:
 		if m.modal.cursor >= 0 && m.modal.cursor < len(m.modal.items) {
 			m.coderIdx = m.modal.cursor
@@ -925,6 +927,13 @@ func (m *tuiModel) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.openProjectModal()
 		case "coder":
 			m.openCoderModal()
+		case "agent":
+			m.psiToggle = !m.psiToggle
+			if m.psiToggle {
+				m.setStatus("Psi launches for Pi sessions (A toggles back)", false)
+			} else {
+				m.setStatus("Pi launches for Pi sessions (A toggles Psi)", false)
+			}
 		case "diff":
 			m.diff.open = !m.diff.open
 			if m.diff.open {
@@ -1249,7 +1258,7 @@ func (m *tuiModel) newSession() tea.Cmd {
 		m.openOpenCodeModal()
 		return nil
 	}
-	return m.spawnForCoder(coder, false, "")
+	return m.spawnForCoder(coder, false, "", m.psiAgentFor(coder))
 }
 
 // openOpenCodeModal offers the per-launch Open/Open Mini choice. Full TUI
@@ -1297,7 +1306,24 @@ func (m *tuiModel) paneActionCmd(key paneKey, status string, fn func(ctx context
 // spawnForCoder captures origin, project, worktree, coder, presentation, and
 // widget geometry at activation. One POST creates a fresh pane with an empty
 // resume identity.
-func (m *tuiModel) spawnForCoder(coder string, mini bool, sessionID string, titles ...string) tea.Cmd {
+// togglePsiAgent flips the Pi/Psi launch override shared by the
+// sessions-sidebar A key and the Agent header click.
+func (m *tuiModel) togglePsiAgent() {
+	m.psiToggle = !m.psiToggle
+	if m.psiToggle {
+		m.setStatus("Psi launches for Pi sessions (A toggles back)", false)
+	} else {
+		m.setStatus("Pi launches for Pi sessions (A toggles Psi)", false)
+	}
+}
+
+// psiAgentFor reports whether a pi spawn should launch under Psi: the
+// sessions-sidebar toggle or the --psi flag, for the pi backend only.
+func (m *tuiModel) psiAgentFor(coder string) bool {
+	return coder == "pi" && m.psiToggle
+}
+
+func (m *tuiModel) spawnForCoder(coder string, mini bool, sessionID string, psi bool, titles ...string) tea.Cmd {
 	origin := m.currentOrigin()
 	if origin == "" {
 		m.setStatus("select a server first", true)
@@ -1326,6 +1352,7 @@ func (m *tuiModel) spawnForCoder(coder string, mini bool, sessionID string, titl
 		coder:     coder,
 		mini:      mini,
 		sessionID: sessionID,
+		psi:       psi && coder == "pi",
 		cols:      cols,
 		rows:      rows,
 	}
@@ -1362,7 +1389,7 @@ func (m *tuiModel) resumeSession(s Session) tea.Cmd {
 		m.setStatus("saved session has no resume identity", true)
 		return nil
 	}
-	return m.spawnForCoder(coder, false, resumeID, s.Title)
+	return m.spawnForCoder(coder, false, resumeID, m.psiAgentFor(coder), s.Title)
 }
 
 // openPaneDirect implements --pane: attach the exact pane without a project,

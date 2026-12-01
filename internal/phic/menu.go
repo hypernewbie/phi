@@ -69,7 +69,9 @@ func (c *client) chooseSpawn(ctx context.Context, dir, coder string) (SelectResu
 	}
 	for _, d := range registry {
 		if d.ID == coder {
-			return SelectResult{NewSpawn: &SpawnRequest{Coder: coder, Dir: dir}}, nil
+			req := &SpawnRequest{Coder: coder, Dir: dir}
+			applyPiAgentSpawn(req, c.cfg.Psi)
+			return SelectResult{NewSpawn: req}, nil
 		}
 	}
 	return SelectResult{}, fmt.Errorf("phic: backend %s is not advertised by Phi", QuotedID(coder))
@@ -94,6 +96,9 @@ func (c *client) chooseStartup(ctx context.Context, dir string, panes []Terminal
 				name = d.Name
 				break
 			}
+		}
+		if displayCoder(p) != p.Coder {
+			name = "Psi"
 		}
 		labels = append(labels, fmt.Sprintf("● %s · %s", menuLabel(name), menuLabel(p.Title)))
 	}
@@ -132,6 +137,17 @@ func (c *client) chooseStartup(ctx context.Context, dir string, panes []Terminal
 			}
 		}
 	}
+	if choice.NewSpawn != nil && choice.NewSpawn.Coder == "pi" {
+		if c.cfg.Psi {
+			applyPiAgentSpawn(choice.NewSpawn, true)
+		} else if errors.As(err, &action) {
+			variant, e := c.choose(ctx, "Pi agent", []string{"Open with Pi", "Open with Psi"})
+			if e != nil {
+				return SelectResult{}, e
+			}
+			applyPiAgentSpawn(choice.NewSpawn, variant == 1)
+		}
+	}
 	if choice.NewSpawn == nil {
 		return choice, nil
 	}
@@ -163,6 +179,17 @@ func (c *client) chooseStartup(ctx context.Context, dir string, panes []Terminal
 			return SelectResult{}, e
 		}
 		choice.NewSpawn.OpenCodeMini = variant == 1
+	}
+	if descriptor.ID == "pi" {
+		if c.cfg.Psi {
+			applyPiAgentSpawn(choice.NewSpawn, true)
+		} else if errors.As(err, &action) {
+			variant, e := c.choose(ctx, "Pi agent", []string{"Open with Pi", "Open with Psi"})
+			if e != nil {
+				return SelectResult{}, e
+			}
+			applyPiAgentSpawn(choice.NewSpawn, variant == 1)
+		}
 	}
 	if i > 0 {
 		selected := saved[i-1]

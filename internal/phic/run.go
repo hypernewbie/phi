@@ -47,6 +47,7 @@ func parseFlags(args []string) (config, error) {
 	fs.StringVar(&c.Pane, "pane", "", "exact live pane ID to attach to")
 	fs.StringVar(&c.Coder, "coder", "", "backend name (e.g. pi, opencode, bash)")
 	fs.BoolVar(&c.NewPane, "new", false, "create a fresh pane rather than reattaching")
+	fs.BoolVar(&c.Psi, "psi", false, "start pi sessions as Psi (new panes and saved sessions)")
 	fs.BoolVar(&c.Help, "help", false, "show usage")
 	fs.BoolVar(&c.Version, "version", false, "show version")
 	fs.BoolVar(&c.Diff, "diff", false, "show diff in the native pager and exit")
@@ -72,8 +73,8 @@ func parseFlags(args []string) (config, error) {
 		}
 		c.Dir = rest[0]
 	}
-	if c.Pane != "" && (c.NewPane || c.Coder != "" || c.Worktrees) {
-		return c, fmt.Errorf("phic: --pane cannot be combined with --new, --coder, or --worktrees")
+	if c.Pane != "" && (c.NewPane || c.Coder != "" || c.Worktrees || c.Psi) {
+		return c, fmt.Errorf("phic: --pane cannot be combined with --new, --coder, --worktrees, or --psi")
 	}
 	return c, nil
 }
@@ -86,6 +87,7 @@ type config struct {
 	Coder          string
 	Dir            string
 	NewPane        bool
+	Psi            bool
 	Help           bool
 	Version        bool
 	Diff           bool
@@ -104,6 +106,7 @@ Options:
   --pane ID       attach to an exact live pane ID
   --coder NAME    backend name (e.g. pi, opencode, bash)
   --new           create a fresh pane rather than reattaching (requires --coder)
+  --psi           start pi sessions as Psi (new panes and saved sessions; live panes attach unchanged)
   --diff          open the console with the diff panel visible
   --sessions, -s  open the console with the sessions panel focused
   --worktrees     choose a worktree before startup

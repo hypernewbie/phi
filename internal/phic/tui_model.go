@@ -326,6 +326,11 @@ type tuiModel struct {
 	cliApplied bool
 
 	build func(termemu.Options) (termemu.Terminal, error)
+
+	// psiToggle makes pi spawns (new panes and saved sessions)
+	// launch under Psi. Toggled with A in the sessions sidebar,
+	// seeded by --psi. Live panes attach unchanged.
+	psiToggle bool
 }
 
 func newTUIModel(version string, cfg config, store *desktopStore, servers []*serverState, active int, build func(termemu.Options) (termemu.Terminal, error)) *tuiModel {
@@ -343,6 +348,7 @@ func newTUIModel(version string, cfg config, store *desktopStore, servers []*ser
 		pendingSpawn: map[string]bool{},
 		events:       make(chan paneEvent, 1024),
 		build:        build,
+		psiToggle:    cfg.Psi,
 		sidebarWidth: 27,
 		readerWidth:  44,
 	}
@@ -515,6 +521,7 @@ type spawnCapture struct {
 	mini         bool
 	sessionID    string
 	title        string
+	psi          bool
 	startupInput string
 	cols         int
 	rows         int
@@ -662,6 +669,7 @@ func (m *tuiModel) spawnCmd(cap spawnCapture) tea.Cmd {
 			Cols:         uint16(cap.cols),
 			Rows:         uint16(cap.rows),
 		}
+		applyPiAgentSpawn(&req, cap.psi)
 		resp, err := s.api.Spawn(ctx, req)
 		if err != nil {
 			out.err = err.Error()
@@ -950,7 +958,7 @@ func (m *tuiModel) applyServerLoaded(msg serverLoadedMsg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, cmd)
 		}
 	} else if m.cfg.NewPane && m.cfg.Coder != "" {
-		cmds = append(cmds, m.spawnForCoder(m.cfg.Coder, false, ""))
+		cmds = append(cmds, m.spawnForCoder(m.cfg.Coder, false, "", m.psiAgentFor(m.cfg.Coder)))
 	}
 	return m, tea.Batch(cmds...)
 }
@@ -1888,6 +1896,10 @@ func (m *tuiModel) openHelp() {
   Ctrl-] y        copy diff
   Ctrl-] ?        this help
   Ctrl-] q        quit phic
+
+Sessions sidebar: n new, A Pi/Psi agent toggle, c coder,
+p project, w worktree, r refresh, / search, ? this help.
+New and resumed Pi sessions follow the agent toggle.
 
 Tab strip: [x] soft close with 3s [u] undo, [X] final close,
 [r] rename, [p] pin, [m] mark.

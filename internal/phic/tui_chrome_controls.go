@@ -35,7 +35,7 @@ func (m *tuiModel) railLabel(s *serverState) string {
 	return strings.ToUpper(menuLabel(label))
 }
 func (m *tuiModel) spawnBtop() tea.Cmd {
-	cmd := m.spawnForCoder(m.shellCoderID(), false, "", "btop")
+	cmd := m.spawnForCoder(m.shellCoderID(), false, "", false, "btop")
 	if cmd == nil {
 		return nil
 	}
