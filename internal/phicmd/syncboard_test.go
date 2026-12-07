@@ -391,8 +391,7 @@ func TestCmdSyncboardCoordinatorEnvFallback(t *testing.T) {
 	defer b.ts.Close()
 	// No profiles document at all: the coordinator address alone must be
 	// enough to reach the board.
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
+	isolateConfigDir(t)
 	t.Setenv("PHI_COORDINATOR", b.url())
 
 	out, code := captureRun(t, "syncboard", "list", "--json")

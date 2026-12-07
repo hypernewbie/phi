@@ -110,10 +110,22 @@ func TestDefaultPathOverrideWins(t *testing.T) {
 	}
 }
 
+func isolateUserConfigDir(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	t.Setenv("AppData", filepath.Join(home, "AppData"))
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestDefaultPathFallsBackToBak(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
-	legacy := filepath.Join(dir, "config", "phi-client")
+	configDir := isolateUserConfigDir(t)
+	legacy := filepath.Join(configDir, "phi-client")
 	if err := os.MkdirAll(legacy, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -130,13 +142,12 @@ func TestDefaultPathFallsBackToBak(t *testing.T) {
 }
 
 func TestDefaultPathNoDocumentAnywhere(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	configDir := isolateUserConfigDir(t)
 	p, err := DefaultPath("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p != filepath.Join(dir, "config", "phi-client", "profiles.json") {
+	if p != filepath.Join(configDir, "phi-client", "profiles.json") {
 		t.Fatalf("fresh-host default: got %q", p)
 	}
 }

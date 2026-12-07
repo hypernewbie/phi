@@ -532,12 +532,22 @@ func strExternal(s string) *wspb.ExternalValue {
 	return &wspb.ExternalValue{Kind: &wspb.ExternalValue_StringValue{StringValue: s}}
 }
 
+// isolateConfigDir redirects os.UserConfigDir to a fresh temp directory
+// across Linux (XDG_CONFIG_HOME), macOS (HOME), and Windows (AppData).
+func isolateConfigDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv("AppData", filepath.Join(dir, "AppData"))
+	return dir
+}
+
 // profileEnv writes a profiles document pointing at the backend and a
 // clean phi-cmd state dir, returning the CLI argv prefix.
 func profileEnv(t *testing.T, b *fakeBackend) []string {
 	t.Helper()
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	dir := isolateConfigDir(t)
 	profiles := `{"profiles":[{"id":"fake","name":"Fake","origin":"` + b.url() + `"}]}`
 	path := filepath.Join(dir, "config", "phi-client", "profiles.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -553,8 +563,7 @@ func profileEnv(t *testing.T, b *fakeBackend) []string {
 // an isolated phi-cmd state dir, returning the CLI argv prefix.
 func multiProfileEnv(t *testing.T, servers ...[2]string) ([]string, string) {
 	t.Helper()
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	dir := isolateConfigDir(t)
 	entries := make([]string, 0, len(servers))
 	for _, s := range servers {
 		entries = append(entries, fmt.Sprintf(`{"id":%q,"name":%q,"origin":%q}`, s[0], s[0], s[1]))
