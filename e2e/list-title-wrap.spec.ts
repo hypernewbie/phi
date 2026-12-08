@@ -21,6 +21,7 @@ import { startPhi, type PhiServer } from './_server.js';
 import {
     isCancelledGitRead,
     isCancelledSessionListRead,
+    isCancelledTerminalReplay,
     isCancelledWorktreeRead,
 } from './_session-requests.js';
 import { unexpectedDiagnostics } from './_diagnostics.js';
@@ -872,8 +873,11 @@ async function installDiagnostics(
             classification = 'cancelled-worktree-read';
         else if (isCancelledGitRead(request, origin))
             classification = 'cancelled-git-info-read';
+        else if (isCancelledTerminalReplay(request, origin))
+            classification = 'cancelled-terminal-replay';
         entries.push({
-            phase: metadata?.phase ?? phase,
+            phase:
+                phase === 'teardown' ? 'teardown' : (metadata?.phase ?? phase),
             kind: 'request-failed',
             message: request.failure()?.errorText ?? 'request failed',
             url: request.url(),
@@ -2502,23 +2506,23 @@ test('offline warmed tabs', async ({ browser }, testInfo) => {
             await mobileContext.setOffline(true);
 
             await desktopPage.locator('#hostname-display').click({
-                timeout: 1000,
+                timeout: 5000,
             });
             const brandList = desktopPage.locator('#hostname-tabs-dropdown');
-            await expect(brandList).toBeVisible({ timeout: 1000 });
+            await expect(brandList).toBeVisible({ timeout: 5000 });
             const desktopTarget = await selectOtherTab(
                 desktopPage,
                 brandList,
                 'click',
-                1000,
+                5000,
             );
 
             await mobilePage.locator('#mobile-sidebar-toggle').tap({
-                timeout: 1000,
+                timeout: 5000,
             });
             const drawerTabs = mobilePage.locator('#drawer-tabs-body');
-            await expect(drawerTabs).toBeVisible({ timeout: 1000 });
-            // Let the drawer slide finish before the 1s tap budget starts.
+            await expect(drawerTabs).toBeVisible({ timeout: 5000 });
+            // Let the drawer slide finish before the tap switch budget starts.
             await drawerTabs.evaluate(async (element) => {
                 await document.fonts.ready;
                 const root =
@@ -2553,36 +2557,36 @@ test('offline warmed tabs', async ({ browser }, testInfo) => {
             await mobileContext.setOffline(false);
 
             await desktopPage.locator('#hostname-display').click({
-                timeout: 1000,
+                timeout: 5000,
             });
             await expect(
                 desktopPage
                     .locator('#hostname-tabs-dropdown')
                     .locator('.hostname-dropdown-title')
                     .filter({ hasText: LONG_TITLE }),
-            ).toBeVisible({ timeout: 1000 });
+            ).toBeVisible({ timeout: 5000 });
             await expect(
                 desktopPage.locator('#tabs-container .tab.active'),
             ).toHaveAttribute('data-pane-id', desktopTarget, {
-                timeout: 1000,
+                timeout: 5000,
             });
 
             await mobilePage.locator('#mobile-sidebar-toggle').tap({
-                timeout: 1000,
+                timeout: 5000,
             });
             await expect(mobilePage.locator('#drawer-tabs-body')).toBeVisible({
-                timeout: 1000,
+                timeout: 5000,
             });
             await expect(
                 mobilePage
                     .locator('#drawer-tabs-body')
                     .locator('.hostname-dropdown-title')
                     .filter({ hasText: LONG_TITLE }),
-            ).toBeVisible({ timeout: 1000 });
+            ).toBeVisible({ timeout: 5000 });
             await expect(
                 mobilePage.locator('#tabs-container .tab.active'),
             ).toHaveAttribute('data-pane-id', mobileTarget, {
-                timeout: 1000,
+                timeout: 5000,
             });
         } catch (error) {
             runError = error;

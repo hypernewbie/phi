@@ -7,6 +7,7 @@ import { defineConfig } from '@playwright/test';
 // server, so they run on demand: `npx playwright test`.
 export default defineConfig({
     testDir: './e2e',
+    globalSetup: './e2e/_global-setup.ts',
     // Native acceptance needs a desktop display + built Electron assets.
     // Run it explicitly with pnpm test:e2e:desktop, not in Chromium CI.
     testIgnore: [
@@ -22,6 +23,7 @@ export default defineConfig({
         '**/desktop-dock-safe-area.spec.ts',
     ],
     timeout: 120_000,
+    globalTimeout: 20 * 60_000,
     retries: 0,
     // Sibling paths, not the shared parents: each suite wipes its own
     // outputDir and report folder, and packages/web-react writes under

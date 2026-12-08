@@ -16,6 +16,7 @@ import { startPhi, type PhiServer } from './_server.js';
 import {
     isCancelledBackgroundRead,
     isCancelledBellAudio,
+    isCancelledTerminalReplay,
 } from './_session-requests.js';
 
 // The served bundle carries no types; bind its runtime codecs to the
@@ -107,7 +108,8 @@ test('terminal pane flows over protobuf in Chromium', async ({ page }) => {
     page.on('requestfailed', (req) => {
         if (
             isCancelledBackgroundRead(req, phi.url) ||
-            isCancelledBellAudio(req, phi.url)
+            isCancelledBellAudio(req, phi.url) ||
+            isCancelledTerminalReplay(req, phi.url)
         )
             return;
         // Pin synchronization can finish with an empty 200 response that

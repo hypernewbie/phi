@@ -1,6 +1,9 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
     appendFileSync,
+    chmodSync,
+    copyFileSync,
+    existsSync,
     mkdtempSync,
     mkdirSync,
     rmSync,
@@ -20,6 +23,9 @@ vi.mock('node:fs', async (importOriginal) => {
     const actual = await importOriginal();
     return {
         ...actual,
+        chmodSync: vi.fn(),
+        copyFileSync: vi.fn(),
+        existsSync: vi.fn(),
         mkdtempSync: vi.fn(),
         mkdirSync: vi.fn(),
         writeFileSync: vi.fn(),
@@ -245,6 +251,9 @@ beforeEach(() => {
 afterEach(() => {
     global.fetch = realFetch;
     delete process.env.F1_PROBE_OUTER;
+    delete process.env.PHI_E2E_PREBUILT_BIN;
+    delete process.env.PHI_E2E_PREBUILT_REVISION;
+    delete process.env.PHI_E2E_PREBUILT_FINGERPRINT;
     vi.useRealTimers();
 });
 
@@ -623,5 +632,34 @@ describe('startPhi fixture isolation', () => {
         const calls = spawn.mock.calls.length;
         await expect(phi.restart()).rejects.toThrow('already disposed');
         expect(spawn.mock.calls.length).toBe(calls);
+    });
+
+    test('reuses prebuilt binary when revision and fingerprint match', async () => {
+        existsSync.mockReturnValue(true);
+        process.env.PHI_E2E_PREBUILT_BIN = '/fake-tmp/prebuilt-phi';
+        process.env.PHI_E2E_PREBUILT_REVISION = 'fixture-revision';
+        process.env.PHI_E2E_PREBUILT_FINGERPRINT = 'clean:fixture-revision';
+
+        const phi = await startPhi();
+        expect(copyFileSync).toHaveBeenCalledWith(
+            '/fake-tmp/prebuilt-phi',
+            join(DIR, process.platform === 'win32' ? 'phi.exe' : 'phi'),
+        );
+        expect(spawn.mock.calls.some(([cmd]) => cmd === 'go')).toBe(false);
+        expect(phi.identity.buildRevision).toBe('fixture-revision');
+        expect(phi.identity.buildDirty).toBe(false);
+        await phi.stop();
+    });
+
+    test('rebuilds binary when prebuilt fingerprint does not match', async () => {
+        existsSync.mockReturnValue(true);
+        process.env.PHI_E2E_PREBUILT_BIN = '/fake-tmp/prebuilt-phi';
+        process.env.PHI_E2E_PREBUILT_REVISION = 'fixture-revision';
+        process.env.PHI_E2E_PREBUILT_FINGERPRINT = 'dirty:stale';
+
+        const phi = await startPhi();
+        expect(copyFileSync).not.toHaveBeenCalled();
+        expect(spawn.mock.calls.some(([cmd]) => cmd === 'go')).toBe(true);
+        await phi.stop();
     });
 });

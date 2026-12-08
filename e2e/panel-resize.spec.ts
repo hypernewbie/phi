@@ -1774,23 +1774,22 @@ test('drawer edge touch respects minimum width and keeps tab controls usable', a
                     .getAttribute('data-pane-id');
                 const rect = await body.boundingBox();
                 expect(rect).not.toBeNull();
-                await body.evaluate((el) => {
-                    el.scrollTop = 0;
-                });
-                await dispatchTouchPath(page, [
-                    {
+                await body.evaluate(
+                    (el) =>
+                        new Promise<void>((resolve) => {
+                            el.scrollTop = 0;
+                            requestAnimationFrame(() =>
+                                requestAnimationFrame(() => resolve()),
+                            );
+                        }),
+                );
+                await dispatchTouchPath(
+                    page,
+                    [0.82, 0.7, 0.58, 0.45, 0.32, 0.2].map((fraction) => ({
                         x: rect!.x + rect!.width * 0.45,
-                        y: rect!.y + rect!.height * 0.8,
-                    },
-                    {
-                        x: rect!.x + rect!.width * 0.45,
-                        y: rect!.y + rect!.height * 0.55,
-                    },
-                    {
-                        x: rect!.x + rect!.width * 0.45,
-                        y: rect!.y + rect!.height * 0.3,
-                    },
-                ]);
+                        y: rect!.y + rect!.height * fraction,
+                    })),
+                );
                 await expect
                     .poll(() => body.evaluate((el) => el.scrollTop))
                     .toBeGreaterThan(0);

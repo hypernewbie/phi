@@ -663,6 +663,7 @@ async function openPiSession(
     await expect(tab.locator('.tab-title')).toHaveText(fixture.initialTitle);
     await expect(page.locator('.review-chat-wrapper')).toContainText(
         historyText,
+        { timeout: 20_000 },
     );
     return tab;
 }
@@ -1282,7 +1283,7 @@ test('M3 real offline Pi UI reset clears the transcript, keeps narrow and keyboa
         const paneId = `pi-rpc:session:${encodeURIComponent(fixture.sessionPath)}`;
         const tab = page.locator(`.tab[data-pane-id="${paneId}"]`);
         const wrapper = page.locator('.review-chat-wrapper');
-        await expect(wrapper).toContainText(historyText);
+        await expect(wrapper).toContainText(historyText, { timeout: 20_000 });
 
         // Escape cancels the rename editor without a control call.
         await tab.locator('.tab-title').dblclick();

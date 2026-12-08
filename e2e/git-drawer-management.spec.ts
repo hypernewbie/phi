@@ -27,7 +27,7 @@ type FailedRequest = {
     cancelledWorktreeRead?: boolean;
 };
 
-// Context changes can abort obsolete Git metadata and worktree-dirty reads.
+// Context changes can abort obsolete Git metadata and worktree reads.
 // The file list is a metadata read with the same lifecycle.
 function unexpectedFailedRequests(requests: FailedRequest[]): FailedRequest[] {
     return requests.filter((request) => {
@@ -38,6 +38,7 @@ function unexpectedFailedRequests(requests: FailedRequest[]): FailedRequest[] {
                 '/api/git/info',
                 '/api/git/status-files',
                 '/api/git/worktree-dirty',
+                '/api/git/worktrees',
             ].includes(url.pathname) &&
             request.error === 'net::ERR_ABORTED'
         );

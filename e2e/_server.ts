@@ -1,14 +1,17 @@
 import { createHash } from 'node:crypto';
 import {
+    accessSync,
     appendFileSync,
-    mkdtempSync,
-    rmSync,
+    chmodSync,
+    copyFileSync,
+    existsSync,
     mkdirSync,
-    writeFileSync,
+    mkdtempSync,
     readFileSync,
     realpathSync,
-    accessSync,
+    rmSync,
     statSync,
+    writeFileSync,
     constants as fsConstants,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -485,7 +488,7 @@ async function captureProcessIdentity(
                     );
                 }
                 await new Promise((resolveDelay) =>
-                    setTimeout(resolveDelay, 100),
+                    setTimeout(resolveDelay, 50),
                 );
                 continue;
             }
@@ -506,7 +509,7 @@ async function captureProcessIdentity(
                     `fixture executable identity unavailable for PID ${pid}`,
                 );
             }
-            await new Promise((resolveDelay) => setTimeout(resolveDelay, 100));
+            await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
         }
     };
     let rejectChild!: (error: Error) => void;
@@ -606,7 +609,7 @@ export async function waitForOwnedServer(
             if (Date.now() >= deadline) {
                 throw new Error('phi server never came up');
             }
-            await new Promise((resolveDelay) => setTimeout(resolveDelay, 500));
+            await new Promise((resolveDelay) => setTimeout(resolveDelay, 100));
         }
     };
 
@@ -766,6 +769,76 @@ function verifyOwnedServer(
     }
 }
 
+export async function buildPhiBinary(
+    cwd: string,
+    outPath: string,
+): Promise<void> {
+    await run('go', ['build', '-buildvcs=true', '-o', outPath, '.'], cwd);
+}
+
+/** Snapshot git revision, raw status, and a content digest of dirty/untracked
+ *  source files so Playwright workers can safely share a single compiled binary. */
+export async function computeSourceIdentity(cwd: string): Promise<{
+    revision: string;
+    status: string;
+    fingerprint: string;
+}> {
+    const [revisionOut, status] = await Promise.all([
+        output('git', ['rev-parse', 'HEAD'], cwd),
+        output('git', ['status', '--porcelain', '--untracked-files=all'], cwd),
+    ]);
+    const revision = revisionOut.trim();
+    const relevantLines = status
+        .split(/\r?\n/)
+        .filter((line) => {
+            if (!line) return false;
+            const path = line.slice(3).trim();
+            return (
+                !path.startsWith('test-results/') &&
+                !path.startsWith('playwright-report/') &&
+                !path.startsWith('webdist/') &&
+                !path.startsWith('coverage/')
+            );
+        })
+        .sort();
+    if (relevantLines.length === 0) {
+        return { revision, status, fingerprint: `clean:${revision}` };
+    }
+    const diff = await output(
+        'git',
+        [
+            'diff',
+            'HEAD',
+            '--',
+            '.',
+            ':!test-results',
+            ':!playwright-report',
+            ':!webdist',
+            ':!coverage',
+        ],
+        cwd,
+    );
+    const hash = createHash('sha256')
+        .update(revision)
+        .update('\0')
+        .update(relevantLines.join('\n'))
+        .update('\0')
+        .update(diff);
+    for (const line of relevantLines) {
+        if (!line.startsWith('?? ')) continue;
+        const filePath = join(cwd, line.slice(3).trim());
+        try {
+            const st = statSync(filePath);
+            hash.update('\0')
+                .update(filePath)
+                .update(`:${st.size}:${st.mtimeMs}`);
+        } catch {
+            hash.update('\0').update(filePath).update(':missing');
+        }
+    }
+    return { revision, status, fingerprint: `dirty:${hash.digest('hex')}` };
+}
+
 export async function startPhi(
     options: {
         config?: Record<string, unknown>;
@@ -824,23 +897,44 @@ export async function startPhi(
         await options.setup?.(dir);
         const port = await freePort();
         const bin = join(dir, process.platform === 'win32' ? 'phi.exe' : 'phi');
-        await run(
+        const prebuiltBin = process.env.PHI_E2E_PREBUILT_BIN;
+        let reusedPrebuilt = false;
+        let revision: string;
+        let status: string;
+        if (prebuiltBin && existsSync(prebuiltBin)) {
+            const current = await computeSourceIdentity(process.cwd());
+            revision = current.revision;
+            status = current.status;
+            if (
+                current.revision === process.env.PHI_E2E_PREBUILT_REVISION &&
+                current.fingerprint === process.env.PHI_E2E_PREBUILT_FINGERPRINT
+            ) {
+                copyFileSync(prebuiltBin, bin);
+                if (process.platform !== 'win32') chmodSync(bin, 0o755);
+                reusedPrebuilt = true;
+            }
+        }
+        if (!reusedPrebuilt) {
+            await buildPhiBinary(process.cwd(), bin);
+            const [revOut, statusOut] = await Promise.all([
+                output('git', ['rev-parse', 'HEAD'], process.cwd()),
+                output(
+                    'git',
+                    ['status', '--porcelain', '--untracked-files=all'],
+                    process.cwd(),
+                ),
+            ]);
+            revision = revOut;
+            status = statusOut;
+        }
+        const executable = realpathSync(bin);
+        const goVersion = await output(
             'go',
-            ['build', '-buildvcs=true', '-o', bin, '.'],
+            ['version', '-m', bin],
             process.cwd(),
         );
-        const executable = realpathSync(bin);
-        const [revision, status, goVersion] = await Promise.all([
-            output('git', ['rev-parse', 'HEAD'], process.cwd()),
-            output(
-                'git',
-                ['status', '--porcelain', '--untracked-files=all'],
-                process.cwd(),
-            ),
-            output('go', ['version', '-m', bin], process.cwd()),
-        ]);
-        const buildRevision = revision.trim();
-        const buildDirty = status.trim() !== '';
+        const buildRevision = revision!.trim();
+        const buildDirty = status!.trim() !== '';
         const binarySha256 = createHash('sha256')
             .update(readFileSync(bin))
             .digest('hex');
