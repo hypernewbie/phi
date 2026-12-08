@@ -3217,6 +3217,88 @@ body.has-terminal-bg
     white-space: nowrap;
 }
 
+.input-actions .agy-auto-enter-btn {
+    padding: 0 10px;
+    gap: 6px;
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--bg-border);
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.8571rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    transform: none;
+}
+
+.input-actions .agy-auto-enter-btn:hover {
+    color: var(--text-primary);
+    background-color: var(--bg-border);
+    border-color: var(--accent-edge);
+    box-shadow: 0 0 12px var(--accent-glow);
+    transform: none;
+}
+
+.input-actions .agy-auto-enter-btn:active {
+    transform: scale(0.98);
+}
+
+.input-actions .agy-auto-enter-btn.active {
+    color: var(--accent-bright);
+    background-color: var(--accent-glow);
+    border-color: var(--accent);
+    box-shadow:
+        inset 0 0 0 1px var(--accent-wash),
+        0 0 16px var(--accent-glow);
+}
+
+.agy-auto-enter-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    border: 1.5px solid currentColor;
+    background-color: transparent;
+    opacity: 0.6;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    transition:
+        background-color 0.15s ease,
+        border-color 0.15s ease,
+        box-shadow 0.15s ease,
+        opacity 0.15s ease;
+}
+
+.agy-auto-enter-btn.active .agy-auto-enter-dot {
+    background-color: var(--accent-bright);
+    border-color: var(--accent-bright);
+    opacity: 1;
+    box-shadow: 0 0 6px var(--accent-bright);
+}
+
+#agy-auto-enter-btn.hidden,
+#agy-auto-enter-btn[hidden] {
+    display: none !important;
+}
+
+.tab-auto-enter-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    padding: 0 4px;
+    height: 15px;
+    border-radius: 3px;
+    background-color: var(--accent-glow);
+    border: 1px solid var(--accent);
+    color: var(--accent-bright);
+    font-family: var(--font-mono);
+    font-size: 0.7143rem;
+    line-height: 1;
+}
+
+.tab-auto-enter-badge::before {
+    content: "↵";
+}
+
 #attachment-source-dropup {
     max-width: calc(100vw - 24px);
 }
@@ -6545,14 +6627,18 @@ html[data-phi-config-page] .settings-modal {
     }
 
     /* Grey controls hug the left edge; the interrupt and Send take the
-       right corner together, ✕ just left of Send. */
+       right corner together, ✕ just left of Send (and Auto-Enter beside Send). */
     #cancel-input-btn {
         order: 1;
         margin-left: auto;
     }
 
-    #send-input-btn {
+    #agy-auto-enter-btn {
         order: 2;
+    }
+
+    #send-input-btn {
+        order: 3;
     }
 
     /* Both composer rows use the shared rem metric so the controls follow

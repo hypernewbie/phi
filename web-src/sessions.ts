@@ -962,6 +962,7 @@ export class SessionsManager {
         if (activeTab) {
             this.app.tabManager.renderPresets(activeTab.coder);
         }
+        this.app?.tabManager?.syncAgyAutoEnterConfig?.();
 
         if (data.hostname && this.app) {
             this.app.hostname = data.hostname;

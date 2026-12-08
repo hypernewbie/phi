@@ -191,6 +191,15 @@ type Config struct {
 	// off by default so normal shell tabs and other coders remain untouched.
 	AgyThemeAnsi bool `json:"agy_theme_ansi" toml:"agy_theme_ansi"`
 
+	// AgyAutoEnter controls whether Agy tabs show the per-tab Auto-Enter
+	// toggle next to Send. Nil (absent key in older configs) defaults to true;
+	// each tab's repeater still starts off until toggled by the user.
+	AgyAutoEnter *bool `json:"agy_auto_enter,omitempty" toml:"agy_auto_enter,omitempty"`
+
+	// AgyAutoEnterSeconds sets the repeat interval in seconds for the Agy
+	// Auto-Enter toggle. 0/unset uses 3 seconds; explicit values clamp to 1..60.
+	AgyAutoEnterSeconds int `json:"agy_auto_enter_seconds,omitempty" toml:"agy_auto_enter_seconds,omitempty"`
+
 	// CompressionEnabled gates gzip/brotli encoding of embedded web
 	// assets. Defaults to true, seeded in loadConfig before unmarshal
 	// (absent key keeps the default; explicit false wins). Operators
@@ -552,6 +561,38 @@ func NormalizeOpenCodeIdleStopMinutes(mins int) int {
 		return 1440
 	}
 	return mins
+}
+
+const (
+	DefaultAgyAutoEnterSeconds = 3
+	MinAgyAutoEnterSeconds     = 1
+	MaxAgyAutoEnterSeconds     = 60
+)
+
+// AgyAutoEnterEnabled reports whether the Agy Auto-Enter control is enabled
+// in configuration. An omitted setting defaults to true.
+func (cfg Config) AgyAutoEnterEnabled() bool {
+	return cfg.AgyAutoEnter == nil || *cfg.AgyAutoEnter
+}
+
+// ResolvedAgyAutoEnterSeconds returns the effective Agy Auto-Enter interval,
+// defaulting 0/unset to 3 seconds and clamping positive values to 1..60.
+func ResolvedAgyAutoEnterSeconds(sec int) int {
+	if sec <= 0 {
+		return DefaultAgyAutoEnterSeconds
+	}
+	return ClampAgyAutoEnterSeconds(sec)
+}
+
+// ClampAgyAutoEnterSeconds clamps an explicit Agy Auto-Enter interval to 1..60.
+func ClampAgyAutoEnterSeconds(sec int) int {
+	if sec < MinAgyAutoEnterSeconds {
+		return MinAgyAutoEnterSeconds
+	}
+	if sec > MaxAgyAutoEnterSeconds {
+		return MaxAgyAutoEnterSeconds
+	}
+	return sec
 }
 
 var legacyAgyDefaults = []string{

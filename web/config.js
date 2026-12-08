@@ -20,6 +20,8 @@ const SHARED_FIELDS = [
     'pi_bridge_no_inject',
     'claude_dangerously_skip_permissions',
     'agy_theme_ansi',
+    'agy_auto_enter',
+    'agy_auto_enter_seconds',
     'opencode_idle_stop_minutes',
 ];
 async function bootConfigPage() {

@@ -96,6 +96,7 @@ func (app *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/config/pi-bridge-no-inject", app.handlePiBridgeNoInject)
 	mux.HandleFunc("/api/config/claude-dangerously-skip-permissions", app.handleClaudeDangerouslySkipPermissions)
 	mux.HandleFunc("/api/config/agy-theme-ansi", app.handleAgyThemeAnsi)
+	mux.HandleFunc("/api/config/agy-auto-enter", app.handleAgyAutoEnter)
 	mux.HandleFunc("/api/config/auto-reconnect", app.handleAutoReconnect)
 	mux.HandleFunc("/api/opencode/service", app.handleOpenCodeService)
 	mux.HandleFunc("/api/opencode/service/stop", app.handleOpenCodeServiceStop)

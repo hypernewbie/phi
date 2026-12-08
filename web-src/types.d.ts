@@ -142,6 +142,8 @@ export interface PhiAccessAuthBridge {
 /** The \ keys the settings view edits. Unmodelled keys are read
  *  generically by the settings reconciliation sweep. */
 export interface PhiConfig {
+    agy_auto_enter?: boolean;
+    agy_auto_enter_seconds?: number;
     agy_theme_ansi?: boolean;
     auto_reconnect?: 'off' | 'visible';
     claude_dangerously_skip_permissions?: boolean;

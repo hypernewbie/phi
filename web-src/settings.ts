@@ -129,6 +129,7 @@ interface SettingsApp {
         applyTerminalFontSizeToAll(size: number): void;
         applyThemeToAllActiveTerminals?(): void;
         updateDisconnectBanner?(): void;
+        syncAgyAutoEnterConfig?(): void;
     } | null;
     showToast(
         message: string,
@@ -1391,6 +1392,84 @@ export function openSettingsModal(
             }
         });
 
+    const agyAutoEnterEnabled = app.config?.agy_auto_enter !== false;
+    const agyAutoEnterRow = _buildCheckboxRow(
+        'Show Auto-Enter toggle on Agy tabs',
+        'settings-agy-auto-enter',
+        agyAutoEnterEnabled,
+    );
+    behGroup.appendChild(agyAutoEnterRow);
+
+    const clampAgyAutoEnterSeconds = (raw: unknown): number => {
+        const parsed = Number.parseInt(String(raw ?? ''), 10);
+        if (!Number.isFinite(parsed) || parsed <= 0) return 3;
+        return Math.min(60, Math.max(1, parsed));
+    };
+    const agyAutoEnterSecondsRow = _buildNumberRow(
+        'Agy Auto-Enter interval (seconds)',
+        'settings-agy-auto-enter-seconds',
+        clampAgyAutoEnterSeconds(app.config?.agy_auto_enter_seconds),
+        1,
+        60,
+    );
+    behGroup.appendChild(agyAutoEnterSecondsRow);
+    const syncAgyAutoEnterSecondsDisabled = (ready = true) => {
+        const cb = agyAutoEnterRow.querySelector('input');
+        const secInp = agyAutoEnterSecondsRow.querySelector('input');
+        const rowEnabled = !cb || cb.checked;
+        agyAutoEnterSecondsRow.classList.toggle('disabled', !rowEnabled);
+        if (secInp) secInp.disabled = !ready || !rowEnabled;
+    };
+    syncAgyAutoEnterSecondsDisabled(app.settingsReady !== false);
+
+    agyAutoEnterRow
+        .querySelector('input')
+        ?.addEventListener('change', async (e) => {
+            const enabled = !!(e.target as HTMLInputElement).checked;
+            if (app.config) app.config.agy_auto_enter = enabled;
+            syncAgyAutoEnterSecondsDisabled(app.settingsReady !== false);
+            app.tabManager?.syncAgyAutoEnterConfig?.();
+            try {
+                await request('/api/config/agy-auto-enter', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled }),
+                });
+                broadcast('behavior');
+            } catch (err) {
+                console.warn(
+                    '[settings] failed to persist agy-auto-enter toggle',
+                    err,
+                );
+            }
+        });
+
+    agyAutoEnterSecondsRow
+        .querySelector('input')
+        ?.addEventListener('change', async (e) => {
+            const input = e.target as HTMLInputElement;
+            const parsed = Number.parseInt(input.value, 10);
+            const seconds = Number.isFinite(parsed)
+                ? Math.min(60, Math.max(1, parsed))
+                : 3;
+            input.value = String(seconds);
+            if (app.config) app.config.agy_auto_enter_seconds = seconds;
+            app.tabManager?.syncAgyAutoEnterConfig?.();
+            try {
+                await request('/api/config/agy-auto-enter', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ seconds }),
+                });
+                broadcast('behavior');
+            } catch (err) {
+                console.warn(
+                    '[settings] failed to persist agy-auto-enter interval',
+                    err,
+                );
+            }
+        });
+
     const openCodeIdleOptions = [
         { value: '0', label: 'Off' },
         { value: '15', label: '15 min' },
@@ -1609,6 +1688,18 @@ export function openSettingsModal(
             const idle = openCodeIdleRow.querySelector('select');
             if (idle && !idle.dataset.settingsEdited)
                 idle.value = String(app.config.opencode_idle_stop_minutes || 0);
+            const agyAutoEnterCb = agyAutoEnterRow.querySelector('input');
+            if (agyAutoEnterCb && !agyAutoEnterCb.dataset.settingsEdited)
+                agyAutoEnterCb.checked = app.config.agy_auto_enter !== false;
+            const agyAutoEnterSec =
+                agyAutoEnterSecondsRow.querySelector('input');
+            if (agyAutoEnterSec && !agyAutoEnterSec.dataset.settingsEdited)
+                agyAutoEnterSec.value = String(
+                    clampAgyAutoEnterSeconds(app.config.agy_auto_enter_seconds),
+                );
+        }
+        syncAgyAutoEnterSecondsDisabled(ready);
+        if (ready && app.config) {
             const lowPower = fastModeRow.querySelector('input');
             if (
                 lowPower &&

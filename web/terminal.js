@@ -725,6 +725,8 @@ export class TabManager {
     _attachmentServerMemory;
     selfHudEl;
     sendInputBtn;
+    agyAutoEnterBtn;
+    _autoEnterClock;
     cancelInputBtn;
     sessionSearchBtn;
     copyInputBtn;
@@ -877,6 +879,11 @@ export class TabManager {
         this.selfHudOpen = false;
         this.selfHudCloseTimer = null;
         this.sendInputBtn = document.getElementById('send-input-btn');
+        this.agyAutoEnterBtn = document.getElementById('agy-auto-enter-btn');
+        this._autoEnterClock = {
+            setInterval: ((handler, timeout, ...args) => globalThis.setInterval(handler, timeout, ...args)),
+            clearInterval: ((id) => globalThis.clearInterval(id)),
+        };
         this.cancelInputBtn = document.getElementById('cancel-input-btn');
         this.sessionSearchBtn = document.getElementById('session-search-btn');
         this.copyInputBtn = document.getElementById('copy-input-btn');
@@ -2300,6 +2307,12 @@ export class TabManager {
         this.sendInputBtn?.addEventListener('click', () => {
             this.sendStagedInput();
         });
+        this.agyAutoEnterBtn?.addEventListener('click', () => {
+            const activeTab = this.getActiveTab();
+            if (!activeTab)
+                return;
+            this.toggleTabAutoEnter(activeTab);
+        });
         // Drag-and-drop and clipboard-paste attachments. Drop handler is on
         // .input-bar-container (not document) so tab-reorder drags on the
         // tabs strip don't conflict. Paste handler is on #input-textarea
@@ -2380,6 +2393,7 @@ export class TabManager {
                     // is collapsed but sits in the composer row when it is
                     // staged. Its Enter/Tab must open search, never type.
                     t.closest('#session-search-btn') ||
+                    t.closest('#agy-auto-enter-btn') ||
                     // Thinking is UI-only: its Enter/Tab must not reach the
                     // PTY as raw keys on coarse pointers.
                     t.closest('.pi-rpc-thinking-trigger') ||
@@ -5187,11 +5201,12 @@ export class TabManager {
             else {
                 this.sendInputBtn?.parentElement?.append(this.cancelInputBtn);
                 if (this.sessionSearchBtn)
-                    this.sendInputBtn?.before(this.sessionSearchBtn);
+                    (this.agyAutoEnterBtn ?? this.sendInputBtn)?.before(this.sessionSearchBtn);
             }
         }
         toggle.setAttribute('aria-expanded', String(!tab.directMode));
         toggle.setAttribute('aria-controls', 'input-bar-container');
+        this.updateAgyAutoEnterUI(tab);
         // Toggle Ctrl+T button visibility based on backend
         if (this.ctrlTBtn) {
             if (['opencode', 'pi'].includes(tab.coder)) {
@@ -8981,6 +8996,7 @@ export class TabManager {
         // Show/hide staged input & direct mode based on tab settings
         if (newTab.coder === 'review' || newTab.coder === 'kanban') {
             this.inputBarContainer.classList.add('hidden');
+            this.updateAgyAutoEnterUI(newTab);
         }
         else {
             this.inputBarContainer.classList.remove('hidden');
@@ -9672,6 +9688,7 @@ export class TabManager {
         // real close drops the entry.
         if (!preserveStorage)
             this._forgetPiRpcModelCache(tab.coder, tab.paneId);
+        this._stopTabAutoEnter(tab);
         this.tabs.delete(paneId);
         if (!preserveStorage) {
             try {
@@ -9692,6 +9709,7 @@ export class TabManager {
                 this.activePaneId = null;
                 this._setPiRpcActionVisibility?.(null);
                 this._closePiRpcDropups?.(true);
+                this.updateAgyAutoEnterUI(null);
                 this.inputBarContainer?.classList?.add('hidden');
                 this.presetsContainer?.replaceChildren?.();
                 this.presetsContainer?.classList?.add('hidden');
@@ -12726,6 +12744,162 @@ export class TabManager {
         if (sent && submit)
             this._resumeFollowOnSubmit(tabInfo);
         return sent;
+    }
+    isAgyAutoEnterConfigEnabled() {
+        return this.app?.config?.agy_auto_enter !== false;
+    }
+    getAgyAutoEnterSeconds() {
+        const raw = Number.parseInt(String(this.app?.config?.agy_auto_enter_seconds ?? ''), 10);
+        if (!Number.isFinite(raw) || raw <= 0)
+            return 3;
+        return Math.min(60, Math.max(1, raw));
+    }
+    toggleTabAutoEnter(tab = this.getActiveTab()) {
+        if (!tab ||
+            tab.coder !== 'agy' ||
+            !this.isAgyAutoEnterConfigEnabled()) {
+            this.updateAgyAutoEnterUI();
+            return false;
+        }
+        if (tab.autoEnterActive) {
+            this._stopTabAutoEnter(tab);
+            this.updateAgyAutoEnterUI();
+            return false;
+        }
+        this._startTabAutoEnter(tab, { immediate: true });
+        this.updateAgyAutoEnterUI();
+        return true;
+    }
+    _startTabAutoEnter(tab, { immediate = true } = {}) {
+        if (tab.coder !== 'agy' || !this.isAgyAutoEnterConfigEnabled())
+            return;
+        if (tab._autoEnterTimer != null) {
+            this._autoEnterClock.clearInterval(tab._autoEnterTimer);
+            tab._autoEnterTimer = null;
+        }
+        const intervalMs = this.getAgyAutoEnterSeconds() * 1000;
+        tab.autoEnterActive = true;
+        tab._autoEnterIntervalMs = intervalMs;
+        this._syncTabAutoEnterBadge(tab);
+        if (immediate) {
+            this._fireTabAutoEnterTick(tab);
+        }
+        tab._autoEnterTimer = this._autoEnterClock.setInterval(() => {
+            this._fireTabAutoEnterTick(tab);
+        }, intervalMs);
+    }
+    _stopTabAutoEnter(tab) {
+        if (!tab)
+            return;
+        if (tab._autoEnterTimer != null) {
+            this._autoEnterClock.clearInterval(tab._autoEnterTimer);
+            tab._autoEnterTimer = null;
+        }
+        tab.autoEnterActive = false;
+        tab._autoEnterIntervalMs = undefined;
+        this._syncTabAutoEnterBadge(tab);
+    }
+    _fireTabAutoEnterTick(tab) {
+        if (!tab.autoEnterActive ||
+            tab.coder !== 'agy' ||
+            !this.isAgyAutoEnterConfigEnabled() ||
+            this.tabs.get(tab.paneId) !== tab) {
+            this._stopTabAutoEnter(tab);
+            if (this.getActiveTab() === tab)
+                this.updateAgyAutoEnterUI(tab);
+            return false;
+        }
+        // Skip quietly while disconnected or reconnecting so background ticks
+        // never spam error toasts or force reconnect overlays.
+        if (!tab.ws || tab.isDead)
+            return false;
+        const ok = tab.ws.sendInput('\r');
+        if (!ok)
+            return false;
+        tab.userTaskActive = true;
+        tab.userTaskStartTime = Date.now();
+        return true;
+    }
+    _syncTabAutoEnterBadge(tab) {
+        const tabEl = tab.tabEl;
+        if (!tabEl)
+            return;
+        const active = Boolean(tab.autoEnterActive && tab.coder === 'agy');
+        tabEl.classList?.toggle?.('auto-enter-active', active);
+        const existing = tabEl.querySelector?.('.tab-auto-enter-badge');
+        if (active) {
+            if (!existing && typeof document !== 'undefined') {
+                const badge = document.createElement('span');
+                badge.className = 'tab-auto-enter-badge';
+                badge.setAttribute('aria-hidden', 'true');
+                badge.title = `Auto-Enter active (every ${this.getAgyAutoEnterSeconds()}s)`;
+                const closeBtn = tabEl.querySelector?.('.tab-close');
+                if (closeBtn)
+                    closeBtn.before(badge);
+                else
+                    tabEl.appendChild?.(badge);
+            }
+            else if (existing instanceof HTMLElement) {
+                existing.title = `Auto-Enter active (every ${this.getAgyAutoEnterSeconds()}s)`;
+            }
+        }
+        else {
+            existing?.remove?.();
+        }
+    }
+    syncAgyAutoEnterConfig() {
+        const enabled = this.isAgyAutoEnterConfigEnabled();
+        const intervalMs = this.getAgyAutoEnterSeconds() * 1000;
+        for (const tab of this.tabs.values()) {
+            if (!tab.autoEnterActive)
+                continue;
+            if (!enabled || tab.coder !== 'agy') {
+                this._stopTabAutoEnter(tab);
+            }
+            else if (tab._autoEnterIntervalMs !== intervalMs) {
+                this._startTabAutoEnter(tab, { immediate: false });
+            }
+            else {
+                this._syncTabAutoEnterBadge(tab);
+            }
+        }
+        this.updateAgyAutoEnterUI();
+    }
+    updateAgyAutoEnterUI(tab) {
+        const btn = this.agyAutoEnterBtn;
+        if (!btn)
+            return;
+        const target = tab === undefined ? this.getActiveTab() : tab;
+        const visible = Boolean(target) &&
+            target?.coder === 'agy' &&
+            this.isAgyAutoEnterConfigEnabled();
+        if (!visible || !target) {
+            btn.classList.add('hidden');
+            btn.hidden = true;
+            btn.classList.remove('active');
+            btn.setAttribute('aria-pressed', 'false');
+            return;
+        }
+        const seconds = this.getAgyAutoEnterSeconds();
+        const active = Boolean(target.autoEnterActive);
+        btn.classList.remove('hidden');
+        btn.hidden = false;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+        const labelEl = btn.querySelector('.agy-auto-enter-label');
+        if (labelEl) {
+            labelEl.textContent = `↵ ${seconds}s`;
+        }
+        else {
+            btn.textContent = `↵ ${seconds}s`;
+        }
+        const statusText = active
+            ? `Auto-Enter every ${seconds}s: On — click to stop`
+            : `Auto-Enter every ${seconds}s: Off — click to press Enter every ${seconds}s`;
+        btn.title = statusText;
+        btn.setAttribute('aria-label', active
+            ? `Auto-Enter every ${seconds}s (On)`
+            : `Auto-Enter every ${seconds}s (Off)`);
     }
     /**
      * Raw key→PTY forwarding shared by the staged-input bar (when empty),

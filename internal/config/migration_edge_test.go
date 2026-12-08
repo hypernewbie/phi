@@ -496,8 +496,11 @@ func TestMigrationCompareAndSwap(t *testing.T) {
 			cfg.AuthOrigins = []string{"https://mesh.local"}
 			cfg.Peers = []PeerConfig{{Name: "peer-node-1", URL: "http://peer1:8080"}}
 			cfg.OpenCodeIdleStopMinutes = 40
+			agyAutoEnter := false
 			cfg.ClaudeDangerouslySkipPermissions = true
 			cfg.AgyThemeAnsi = true
+			cfg.AgyAutoEnter = &agyAutoEnter
+			cfg.AgyAutoEnterSeconds = 7
 			cfg.CompressionEnabled = true
 			cfg.ReplayBufferBytes = &replayLimit
 			cfg.PushoverUserKey = "push-user"
@@ -698,6 +701,13 @@ func assertUnrelatedFieldsEqual(t *testing.T, want, got Config) {
 	}
 	if got.AgyThemeAnsi != want.AgyThemeAnsi {
 		t.Errorf("AgyThemeAnsi mismatch: got %v, want %v", got.AgyThemeAnsi, want.AgyThemeAnsi)
+	}
+	if (got.AgyAutoEnter == nil) != (want.AgyAutoEnter == nil) ||
+		(got.AgyAutoEnter != nil && *got.AgyAutoEnter != *want.AgyAutoEnter) {
+		t.Errorf("AgyAutoEnter mismatch: got %v, want %v", got.AgyAutoEnter, want.AgyAutoEnter)
+	}
+	if got.AgyAutoEnterSeconds != want.AgyAutoEnterSeconds {
+		t.Errorf("AgyAutoEnterSeconds mismatch: got %d, want %d", got.AgyAutoEnterSeconds, want.AgyAutoEnterSeconds)
 	}
 	if got.CompressionEnabled != want.CompressionEnabled {
 		t.Errorf("CompressionEnabled mismatch: got %v, want %v", got.CompressionEnabled, want.CompressionEnabled)

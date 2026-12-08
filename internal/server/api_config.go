@@ -66,6 +66,8 @@ func (app *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"opencode_legacy":                     cfg.OpenCodeLegacy,
 		"claude_dangerously_skip_permissions": cfg.ClaudeDangerouslySkipPermissions,
 		"agy_theme_ansi":                      cfg.AgyThemeAnsi,
+		"agy_auto_enter":                      cfg.AgyAutoEnterEnabled(),
+		"agy_auto_enter_seconds":              config.ResolvedAgyAutoEnterSeconds(cfg.AgyAutoEnterSeconds),
 		"auto_reconnect":                      cfg.AutoReconnect,
 		"sync_coordinator":                    cfg.SyncCoordinatorURL(addr),
 		"ui_font_family":                      cfg.UIFontFamily,
@@ -1048,6 +1050,40 @@ func (app *Server) handleAgyThemeAnsi(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]bool{"enabled": cfg.AgyThemeAnsi})
+}
+
+// handleAgyAutoEnter updates whether Agy tabs show the per-tab Auto-Enter
+// button and/or its repeat interval in seconds.
+func (app *Server) handleAgyAutoEnter(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		Enabled *bool `json:"enabled"`
+		Seconds *int  `json:"seconds"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	cfg := app.loadConfig()
+	if req.Enabled != nil {
+		enabled := *req.Enabled
+		cfg.AgyAutoEnter = &enabled
+	}
+	if req.Seconds != nil {
+		cfg.AgyAutoEnterSeconds = config.ClampAgyAutoEnterSeconds(*req.Seconds)
+	}
+	app.saveConfig(cfg)
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"enabled": cfg.AgyAutoEnterEnabled(),
+		"seconds": config.ResolvedAgyAutoEnterSeconds(cfg.AgyAutoEnterSeconds),
+	})
 }
 
 // handleAutoReconnect toggles the automatic-reconnect master switch (wake,

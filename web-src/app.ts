@@ -3280,6 +3280,7 @@ export class App {
                                 !!data.use_existing_terminal_tab;
                             this.useHiddenTerminal = !!data.use_hidden_terminal;
                             this.applyFastMode?.();
+                            this.tabManager?.syncAgyAutoEnterConfig?.();
                         }
                     } catch {}
                 }
