@@ -1531,6 +1531,10 @@ export class EmbeddedTransport {
     const headers = new Headers({
       'Content-Type': contentType,
       'Content-Length': String(body.byteLength),
+      // Never cache local embedded app assets inside the persistent partition:
+      // reinstalling or upgrading phi-client keeps userData on disk and must
+      // immediately serve the newly bundled HTML/JS/CSS.
+      'Cache-Control': 'no-store',
     });
 
     return new Response(req.method === 'HEAD' ? null : body, {

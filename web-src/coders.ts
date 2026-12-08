@@ -43,6 +43,7 @@ export interface CoderDescriptor {
     opencode_mode?: 'tui' | 'mini' | 'legacy';
     opencode_mini_presets?: Array<{ name: string; value: string }>;
     pi_mode?: string;
+    auto_enter_eligible?: boolean;
 }
 
 export interface RecipeStep {
@@ -145,6 +146,7 @@ export function seedBuiltins(): void {
                 pi_rpc: false,
             },
             model_switch_disabled: false,
+            auto_enter_eligible: true,
         },
         pi: {
             id: 'pi',
@@ -324,6 +326,7 @@ function coerceDescriptor(id: string, raw: unknown): CoderDescriptor | null {
                 : undefined,
         opencode_mini_presets: coercePresets(r.opencode_mini_presets),
         pi_mode: typeof r.pi_mode === 'string' ? r.pi_mode : undefined,
+        auto_enter_eligible: r.auto_enter_eligible === true || id === 'agy',
     };
 }
 
@@ -447,6 +450,13 @@ export function hasSessions(id: string): boolean {
 
 export function modelSwitchDisabled(id: string): boolean {
     return registry.get(id)?.model_switch_disabled === true;
+}
+
+// isAgyAutoEnterEligible reports whether a coder is Antigravity (built-in
+// "agy" or a custom backend wrapping agy advertised by /api/coders).
+export function isAgyAutoEnterEligible(id: string | null | undefined): boolean {
+    if (!id) return false;
+    return id === 'agy' || registry.get(id)?.auto_enter_eligible === true;
 }
 
 // hasModelSwitch reports whether the registry has any model-switch

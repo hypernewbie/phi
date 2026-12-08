@@ -3272,7 +3272,10 @@ export class App {
                     } catch {}
                 } else if (msg.type === 'behavior') {
                     try {
-                        const res = await fetch('/api/config');
+                        const request = this.authContext?.fetch || fetch;
+                        const res = await request('/api/config', {
+                            cache: 'no-store',
+                        });
                         if (res.ok) {
                             const data = await res.json();
                             this.config = data;

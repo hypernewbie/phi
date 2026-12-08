@@ -811,6 +811,7 @@ func cloneConfig(cfg Config) Config {
 	cfg.MobileUIFontSize = clonePtr(cfg.MobileUIFontSize)
 	cfg.MobileTerminalFontFamily = clonePtr(cfg.MobileTerminalFontFamily)
 	cfg.MobileTerminalFontSize = clonePtr(cfg.MobileTerminalFontSize)
+	cfg.AgyAutoEnter = clonePtr(cfg.AgyAutoEnter)
 	cfg.ReplayBufferBytes = clonePtr(cfg.ReplayBufferBytes)
 	cfg.PsiArgs = slices.Clone(cfg.PsiArgs)
 	cfg.PsiEnv = maps.Clone(cfg.PsiEnv)

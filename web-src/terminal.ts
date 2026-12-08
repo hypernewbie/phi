@@ -105,6 +105,7 @@ import {
     hasModelSwitch,
     getCoder,
     isShell,
+    isAgyAutoEnterEligible,
 } from './coders.js';
 import {
     createSessionSearchBar,
@@ -3150,7 +3151,9 @@ export class TabManager {
                 }
             } else {
                 this.showEmptyState();
+                this.updateAgyAutoEnterUI(null);
             }
+            this.updateAgyAutoEnterUI();
         } finally {
             this.restoringTabs = false;
             this.saveTabOrder();
@@ -6789,12 +6792,21 @@ export class TabManager {
 
         // Keep the same interrupt and search buttons, with their handlers, in
         // the collapsed row; restore them beside Send when staged input returns.
+        // Auto-Enter placement is synchronized right below in updateAgyAutoEnterUI.
         if (this.cancelInputBtn) {
             if (tab.directMode) {
                 toggle.before(this.cancelInputBtn);
                 if (this.sessionSearchBtn)
                     this.cancelInputBtn.before(this.sessionSearchBtn);
             } else {
+                if (
+                    this.agyAutoEnterBtn &&
+                    this.sendInputBtn &&
+                    this.agyAutoEnterBtn.parentElement !==
+                        this.sendInputBtn.parentElement
+                ) {
+                    this.sendInputBtn.before(this.agyAutoEnterBtn);
+                }
                 this.sendInputBtn?.parentElement?.append(this.cancelInputBtn);
                 if (this.sessionSearchBtn)
                     (this.agyAutoEnterBtn ?? this.sendInputBtn)?.before(
@@ -10942,6 +10954,7 @@ export class TabManager {
                 }
             }
             this.renderPiRpcStatusBar();
+            this.updateAgyAutoEnterUI(activeTab);
             return;
         }
 
@@ -11911,6 +11924,7 @@ export class TabManager {
             this.disposeTabClient(paneId, { preserveStorage: true });
         }
         this.activePaneId = null;
+        this.updateAgyAutoEnterUI(null);
         this.inputBarContainer?.classList?.add('hidden');
         this.presetsContainer?.replaceChildren?.();
         this.presetsContainer?.classList?.add('hidden');
@@ -15547,6 +15561,10 @@ export class TabManager {
         return sent;
     }
 
+    isAgyAutoEnterTab(tab?: TabInfo | null): boolean {
+        return Boolean(tab && isAgyAutoEnterEligible(tab.coder));
+    }
+
     isAgyAutoEnterConfigEnabled(): boolean {
         return this.app?.config?.agy_auto_enter !== false;
     }
@@ -15565,7 +15583,7 @@ export class TabManager {
     ): boolean {
         if (
             !tab ||
-            tab.coder !== 'agy' ||
+            !this.isAgyAutoEnterTab(tab) ||
             !this.isAgyAutoEnterConfigEnabled()
         ) {
             this.updateAgyAutoEnterUI();
@@ -15585,7 +15603,8 @@ export class TabManager {
         tab: TabInfo,
         { immediate = true }: { immediate?: boolean } = {},
     ) {
-        if (tab.coder !== 'agy' || !this.isAgyAutoEnterConfigEnabled()) return;
+        if (!this.isAgyAutoEnterTab(tab) || !this.isAgyAutoEnterConfigEnabled())
+            return;
         if (tab._autoEnterTimer != null) {
             this._autoEnterClock.clearInterval(tab._autoEnterTimer);
             tab._autoEnterTimer = null;
@@ -15616,7 +15635,7 @@ export class TabManager {
     _fireTabAutoEnterTick(tab: TabInfo): boolean {
         if (
             !tab.autoEnterActive ||
-            tab.coder !== 'agy' ||
+            !this.isAgyAutoEnterTab(tab) ||
             !this.isAgyAutoEnterConfigEnabled() ||
             this.tabs.get(tab.paneId) !== tab
         ) {
@@ -15637,7 +15656,9 @@ export class TabManager {
     _syncTabAutoEnterBadge(tab: TabInfo) {
         const tabEl = tab.tabEl;
         if (!tabEl) return;
-        const active = Boolean(tab.autoEnterActive && tab.coder === 'agy');
+        const active = Boolean(
+            tab.autoEnterActive && this.isAgyAutoEnterTab(tab),
+        );
         tabEl.classList?.toggle?.('auto-enter-active', active);
         const existing = tabEl.querySelector?.('.tab-auto-enter-badge');
         if (active) {
@@ -15662,7 +15683,7 @@ export class TabManager {
         const intervalMs = this.getAgyAutoEnterSeconds() * 1000;
         for (const tab of this.tabs.values()) {
             if (!tab.autoEnterActive) continue;
-            if (!enabled || tab.coder !== 'agy') {
+            if (!enabled || !this.isAgyAutoEnterTab(tab)) {
                 this._stopTabAutoEnter(tab);
             } else if (tab._autoEnterIntervalMs !== intervalMs) {
                 this._startTabAutoEnter(tab, { immediate: false });
@@ -15679,14 +15700,42 @@ export class TabManager {
         const target = tab === undefined ? this.getActiveTab() : tab;
         const visible =
             Boolean(target) &&
-            target?.coder === 'agy' &&
+            this.isAgyAutoEnterTab(target) &&
             this.isAgyAutoEnterConfigEnabled();
         if (!visible || !target) {
+            if (
+                this.sendInputBtn &&
+                btn.parentElement !== this.sendInputBtn.parentElement
+            ) {
+                this.sendInputBtn.before(btn);
+            }
             btn.classList.add('hidden');
             btn.hidden = true;
             btn.classList.remove('active');
             btn.setAttribute('aria-pressed', 'false');
             return;
+        }
+        // Keep Auto-Enter reachable in direct-input (collapsed composer) mode
+        // right beside Interrupt/Expand, and restore it beside Send when expanded.
+        if (target.directMode && this.directModeToggle) {
+            const anchor =
+                this.cancelInputBtn &&
+                this.cancelInputBtn.parentElement ===
+                    this.directModeToggle.parentElement
+                    ? this.cancelInputBtn
+                    : this.directModeToggle;
+            if (
+                btn.parentElement !== anchor.parentElement ||
+                btn.nextElementSibling !== anchor
+            ) {
+                anchor.before(btn);
+            }
+        } else if (
+            this.sendInputBtn &&
+            (btn.parentElement !== this.sendInputBtn.parentElement ||
+                btn.nextElementSibling !== this.sendInputBtn)
+        ) {
+            this.sendInputBtn.before(btn);
         }
         const seconds = this.getAgyAutoEnterSeconds();
         const active = Boolean(target.autoEnterActive);

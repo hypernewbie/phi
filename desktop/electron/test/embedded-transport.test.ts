@@ -168,6 +168,7 @@ describe('embedded-transport', () => {
 
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
+      expect(res.headers.get('cache-control')).toBe('no-store');
       const text = await res.text();
       expect(text).toBe('<!doctype html><title>Phi</title>');
     });

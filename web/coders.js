@@ -98,6 +98,7 @@ export function seedBuiltins() {
                 pi_rpc: false,
             },
             model_switch_disabled: false,
+            auto_enter_eligible: true,
         },
         pi: {
             id: 'pi',
@@ -270,6 +271,7 @@ function coerceDescriptor(id, raw) {
             : undefined,
         opencode_mini_presets: coercePresets(r.opencode_mini_presets),
         pi_mode: typeof r.pi_mode === 'string' ? r.pi_mode : undefined,
+        auto_enter_eligible: r.auto_enter_eligible === true || id === 'agy',
     };
 }
 // coerceModelSwitch validates a descriptor-supplied model_switch
@@ -375,6 +377,13 @@ export function hasSessions(id) {
 }
 export function modelSwitchDisabled(id) {
     return registry.get(id)?.model_switch_disabled === true;
+}
+// isAgyAutoEnterEligible reports whether a coder is Antigravity (built-in
+// "agy" or a custom backend wrapping agy advertised by /api/coders).
+export function isAgyAutoEnterEligible(id) {
+    if (!id)
+        return false;
+    return id === 'agy' || registry.get(id)?.auto_enter_eligible === true;
 }
 // hasModelSwitch reports whether the registry has any model-switch
 // recipe for the supplied coder. New custom profiles with no recipe

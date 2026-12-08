@@ -683,6 +683,35 @@ func TestDescriptorExcludesPrivateFields(t *testing.T) {
 	}
 }
 
+func TestDescriptorAutoEnterEligible(t *testing.T) {
+	cases := []struct {
+		name  string
+		coder Coder
+		want  bool
+	}{
+		{"builtin agy", DefaultRegistry()["agy"], true},
+		{"builtin claude", DefaultRegistry()["claude"], false},
+		{"builtin bash", DefaultRegistry()["bash"], false},
+		{"custom session_source agy_files", Coder{ID: "agy-work", Name: "Agy Work", Command: "wrapper", SessionSource: "agy_files"}, true},
+		{"custom posix agy command", Coder{ID: "my-agy", Name: "My Agy", Command: "/usr/local/bin/agy"}, true},
+		{"custom windows agy.exe", Coder{ID: "win-agy", Name: "Win Agy", Command: `C:\Users\dev\bin\AGY.EXE`}, true},
+		{"custom windows agy.cmd", Coder{ID: "win-agy-cmd", Name: "Win Agy Cmd", Command: `C:\tools\agy.cmd`}, true},
+		{"unrelated custom command", Coder{ID: "other", Name: "Other", Command: "agy-helper"}, false},
+	}
+	for _, tc := range cases {
+		d := tc.coder.Descriptor()
+		if d.AutoEnterEligible != tc.want {
+			t.Errorf("%s: AutoEnterEligible = %v, want %v", tc.name, d.AutoEnterEligible, tc.want)
+		}
+		if tc.coder.Command != "" && tc.coder.Command != tc.coder.ID {
+			b, _ := jsonMarshal(d)
+			if strings.Contains(string(b), tc.coder.Command) || strings.Contains(string(b), `"command"`) {
+				t.Errorf("%s: Descriptor leaked private command %q in %s", tc.name, tc.coder.Command, string(b))
+			}
+		}
+	}
+}
+
 func TestShortLabelFallsBackToFirstWord(t *testing.T) {
 	cases := []struct {
 		name string

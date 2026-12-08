@@ -1,5 +1,10 @@
 package coders
 
+import (
+	"path"
+	"strings"
+)
+
 // CoderDescriptor is the allowlisted browser DTO served by /api/coders.
 // It contains ONLY the fields the UI needs to render a tab, name it,
 // decide whether to show transcript/review/rename/model buttons, and
@@ -33,6 +38,25 @@ type CoderDescriptor struct {
 	OpenCodeMode        string            `json:"opencode_mode,omitempty"`
 	OpenCodeMiniPresets []Preset          `json:"opencode_mini_presets,omitempty"`
 	PiMode              string            `json:"pi_mode,omitempty"`
+	AutoEnterEligible   bool              `json:"auto_enter_eligible,omitempty"`
+}
+
+// isAgyAutoEnterEligible reports whether a coder represents Antigravity (Agy),
+// covering both the built-in "agy" profile and custom backends wrapping agy.
+func isAgyAutoEnterEligible(c Coder) bool {
+	if c.ID == "agy" || c.SessionSource == "agy_files" {
+		return true
+	}
+	cmd := strings.TrimSpace(c.Command)
+	if cmd == "" {
+		return false
+	}
+	// Normalise Windows backslashes so filepath/path basename works on every OS.
+	base := strings.ToLower(path.Base(strings.ReplaceAll(cmd, "\\", "/")))
+	for _, ext := range []string{".exe", ".cmd", ".bat", ".ps1"} {
+		base = strings.TrimSuffix(base, ext)
+	}
+	return base == "agy"
 }
 
 // Descriptor converts a resolved Coder into its public DTO. The
@@ -52,6 +76,7 @@ func (c Coder) Descriptor() CoderDescriptor {
 		ModelSwitch:         append([]ModelSwitchStep(nil), c.ModelSwitch...),
 		OpenCodeMode:        c.OpenCodeMode,
 		PiMode:              c.PiMode,
+		AutoEnterEligible:   isAgyAutoEnterEligible(c),
 	}
 	if c.Presets != nil {
 		out.Presets = append([]Preset(nil), c.Presets...)

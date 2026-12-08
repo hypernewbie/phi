@@ -513,3 +513,29 @@ func TestConfigCacheUnstableReadNotPublished(t *testing.T) {
 		t.Fatalf("read total %d, want 2", n)
 	}
 }
+
+func TestConfigCacheClonesAgyAutoEnterPointer(t *testing.T) {
+	path := withTempConfig(t)
+	resetConfigCache(t)
+	writePrimary(t, path, "agy_auto_enter = true\n")
+	var n int
+	first, err := cachedLoad(&n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.AgyAutoEnter == nil || !*first.AgyAutoEnter {
+		t.Fatalf("expected AgyAutoEnter=true, got %v", first.AgyAutoEnter)
+	}
+	*first.AgyAutoEnter = false
+
+	second, err := cachedLoad(&n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.AgyAutoEnter == nil || !*second.AgyAutoEnter {
+		t.Fatalf("mutating cached AgyAutoEnter leaked into subsequent read: %v", second.AgyAutoEnter)
+	}
+	if n != 1 {
+		t.Fatalf("expected cache hit (1 read), got %d", n)
+	}
+}

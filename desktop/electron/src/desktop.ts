@@ -4096,6 +4096,12 @@ export class DesktopHost {
           : sharedSession;
       if (embeddedSession !== sharedSession) {
         this.installClipboardPermissions(embeddedSession);
+        // Evict any HTTP disk cache left by older phi-client installs in the
+        // persistent embedded partition so rebuilt/reinstalled bundles always
+        // paint fresh assets on first boot (leaves cookies/localStorage intact).
+        if (typeof embeddedSession.clearCache === 'function') {
+          void embeddedSession.clearCache().catch(() => {});
+        }
       }
 
       const transport = new EmbeddedTransport({

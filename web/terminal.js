@@ -12,7 +12,7 @@ import { AttachmentStore, } from './attachment-store.js';
 import { applyBrandCpuTier, applyTerminalActivityIndicator, } from './header-state.js';
 import { formatAttachment, extractImageItems, extractImageFiles, uploadClipboardImage, uploadAttachmentItem, getAttachmentItemStatus, getAttachmentPiContext, sendAttachmentPrompt, getAttachmentSendStatus, browseServerFiles, snapshotServerFile, newAttachmentID, AttachmentRequestError, formatChipName, attachmentRefusalNotice, } from './attachments.js';
 import { mountDirectoryTree, } from './path-picker.js';
-import { executeRecipe, recipeFor, isOpenCodeMini, openCodePaneMode, opencodeMiniRecipe, logoFor, inputMode, hasModelSwitch, getCoder, isShell, } from './coders.js';
+import { executeRecipe, recipeFor, isOpenCodeMini, openCodePaneMode, opencodeMiniRecipe, logoFor, inputMode, hasModelSwitch, getCoder, isShell, isAgyAutoEnterEligible, } from './coders.js';
 import { createSessionSearchBar, } from './session-search.js';
 import { mountRpcChat, rpcChatSend, rpcChatSearch, rpcChatReveal, destroyRpcChat, getPiRpcStatus, getPiRpcControls, rpcChatModels, rpcChatThinkingLevels, rpcChatSetModel, rpcChatSetThinking, rpcChatReset, rpcChatCompact, rpcChatInterrupt, closePiSubagentViewer, rpcChatSetName, subscribePiRpcStatus, syncPiSubagentStrip, } from './chat-pi/controller.js';
 import { formatPiRpcStatus } from './chat-pi/render.js';
@@ -2016,7 +2016,9 @@ export class TabManager {
             }
             else {
                 this.showEmptyState();
+                this.updateAgyAutoEnterUI(null);
             }
+            this.updateAgyAutoEnterUI();
         }
         finally {
             this.restoringTabs = false;
@@ -5192,6 +5194,7 @@ export class TabManager {
         }
         // Keep the same interrupt and search buttons, with their handlers, in
         // the collapsed row; restore them beside Send when staged input returns.
+        // Auto-Enter placement is synchronized right below in updateAgyAutoEnterUI.
         if (this.cancelInputBtn) {
             if (tab.directMode) {
                 toggle.before(this.cancelInputBtn);
@@ -5199,6 +5202,12 @@ export class TabManager {
                     this.cancelInputBtn.before(this.sessionSearchBtn);
             }
             else {
+                if (this.agyAutoEnterBtn &&
+                    this.sendInputBtn &&
+                    this.agyAutoEnterBtn.parentElement !==
+                        this.sendInputBtn.parentElement) {
+                    this.sendInputBtn.before(this.agyAutoEnterBtn);
+                }
                 this.sendInputBtn?.parentElement?.append(this.cancelInputBtn);
                 if (this.sessionSearchBtn)
                     (this.agyAutoEnterBtn ?? this.sendInputBtn)?.before(this.sessionSearchBtn);
@@ -8922,6 +8931,7 @@ export class TabManager {
                 }
             }
             this.renderPiRpcStatusBar();
+            this.updateAgyAutoEnterUI(activeTab);
             return;
         }
         this._resetPiRecall({ flush: true });
@@ -9795,6 +9805,7 @@ export class TabManager {
             this.disposeTabClient(paneId, { preserveStorage: true });
         }
         this.activePaneId = null;
+        this.updateAgyAutoEnterUI(null);
         this.inputBarContainer?.classList?.add('hidden');
         this.presetsContainer?.replaceChildren?.();
         this.presetsContainer?.classList?.add('hidden');
@@ -12745,6 +12756,9 @@ export class TabManager {
             this._resumeFollowOnSubmit(tabInfo);
         return sent;
     }
+    isAgyAutoEnterTab(tab) {
+        return Boolean(tab && isAgyAutoEnterEligible(tab.coder));
+    }
     isAgyAutoEnterConfigEnabled() {
         return this.app?.config?.agy_auto_enter !== false;
     }
@@ -12756,7 +12770,7 @@ export class TabManager {
     }
     toggleTabAutoEnter(tab = this.getActiveTab()) {
         if (!tab ||
-            tab.coder !== 'agy' ||
+            !this.isAgyAutoEnterTab(tab) ||
             !this.isAgyAutoEnterConfigEnabled()) {
             this.updateAgyAutoEnterUI();
             return false;
@@ -12771,7 +12785,7 @@ export class TabManager {
         return true;
     }
     _startTabAutoEnter(tab, { immediate = true } = {}) {
-        if (tab.coder !== 'agy' || !this.isAgyAutoEnterConfigEnabled())
+        if (!this.isAgyAutoEnterTab(tab) || !this.isAgyAutoEnterConfigEnabled())
             return;
         if (tab._autoEnterTimer != null) {
             this._autoEnterClock.clearInterval(tab._autoEnterTimer);
@@ -12801,7 +12815,7 @@ export class TabManager {
     }
     _fireTabAutoEnterTick(tab) {
         if (!tab.autoEnterActive ||
-            tab.coder !== 'agy' ||
+            !this.isAgyAutoEnterTab(tab) ||
             !this.isAgyAutoEnterConfigEnabled() ||
             this.tabs.get(tab.paneId) !== tab) {
             this._stopTabAutoEnter(tab);
@@ -12824,7 +12838,7 @@ export class TabManager {
         const tabEl = tab.tabEl;
         if (!tabEl)
             return;
-        const active = Boolean(tab.autoEnterActive && tab.coder === 'agy');
+        const active = Boolean(tab.autoEnterActive && this.isAgyAutoEnterTab(tab));
         tabEl.classList?.toggle?.('auto-enter-active', active);
         const existing = tabEl.querySelector?.('.tab-auto-enter-badge');
         if (active) {
@@ -12853,7 +12867,7 @@ export class TabManager {
         for (const tab of this.tabs.values()) {
             if (!tab.autoEnterActive)
                 continue;
-            if (!enabled || tab.coder !== 'agy') {
+            if (!enabled || !this.isAgyAutoEnterTab(tab)) {
                 this._stopTabAutoEnter(tab);
             }
             else if (tab._autoEnterIntervalMs !== intervalMs) {
@@ -12871,14 +12885,36 @@ export class TabManager {
             return;
         const target = tab === undefined ? this.getActiveTab() : tab;
         const visible = Boolean(target) &&
-            target?.coder === 'agy' &&
+            this.isAgyAutoEnterTab(target) &&
             this.isAgyAutoEnterConfigEnabled();
         if (!visible || !target) {
+            if (this.sendInputBtn &&
+                btn.parentElement !== this.sendInputBtn.parentElement) {
+                this.sendInputBtn.before(btn);
+            }
             btn.classList.add('hidden');
             btn.hidden = true;
             btn.classList.remove('active');
             btn.setAttribute('aria-pressed', 'false');
             return;
+        }
+        // Keep Auto-Enter reachable in direct-input (collapsed composer) mode
+        // right beside Interrupt/Expand, and restore it beside Send when expanded.
+        if (target.directMode && this.directModeToggle) {
+            const anchor = this.cancelInputBtn &&
+                this.cancelInputBtn.parentElement ===
+                    this.directModeToggle.parentElement
+                ? this.cancelInputBtn
+                : this.directModeToggle;
+            if (btn.parentElement !== anchor.parentElement ||
+                btn.nextElementSibling !== anchor) {
+                anchor.before(btn);
+            }
+        }
+        else if (this.sendInputBtn &&
+            (btn.parentElement !== this.sendInputBtn.parentElement ||
+                btn.nextElementSibling !== this.sendInputBtn)) {
+            this.sendInputBtn.before(btn);
         }
         const seconds = this.getAgyAutoEnterSeconds();
         const active = Boolean(target.autoEnterActive);
