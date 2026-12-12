@@ -129,6 +129,33 @@ func TestClaudeSessionDetection_TitlePriority(t *testing.T) {
 	}
 }
 
+// A single transcript line over bufio.Scanner's 64KB default (one large
+// tool result) used to abort the title scan: every aiTitle/slug line
+// after it was silently dropped and the session fell back to
+// "Claude session <id> <date>". Real fixture: charon's
+// 8216b99c transcript has a 206KB line 24 ahead of its ai-title line 40.
+func TestClaudeLongLineBeforeTitle(t *testing.T) {
+	home := setupMockHome(t)
+	cwd := "/home/me/proj"
+	dir := encodeClaudeProjectDir(cwd)
+
+	big := `{"type":"tool","output":"` + strings.Repeat("x", 200*1024) + `","sessionId":"s1"}`
+	writeClaudeTranscript(t, home, dir, "s1",
+		`{"type":"mode","sessionId":"s1"}`,
+		`{"cwd":"`+cwd+`","sessionId":"s1"}`,
+		big,
+		`{"type":"ai-title","aiTitle":"Real Title","sessionId":"s1"}`,
+	)
+
+	got, err := ListClaudeSessions(cwd)
+	if err != nil {
+		t.Fatalf("ListClaudeSessions failed: %v", err)
+	}
+	if len(got) != 1 || got[0].Title != "Real Title" {
+		t.Fatalf("long line hid the title: got %+v", got)
+	}
+}
+
 // Test D — freebie: CLAUDE_CONFIG_DIR honored.
 func TestClaudeSessionDetection_ConfigDirEnv(t *testing.T) {
 	setupMockHome(t) // sets CLAUDE_CONFIG_DIR="" (fallback under HOME)

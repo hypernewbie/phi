@@ -1,7 +1,6 @@
 package session
 
 import (
-	"bufio"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -108,10 +107,7 @@ func extractClaudeMeta(filePath string) claudeFileMeta {
 	}
 	defer file.Close()
 
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := scanner.Text()
-
+	readLines(file, func(line string) bool {
 		hasSlug := strings.Contains(line, `"slug":`)
 		hasAiTitle := strings.Contains(line, `"aiTitle":`)
 		hasSummary := strings.Contains(line, `"summary":`)
@@ -138,9 +134,10 @@ func extractClaudeMeta(filePath string) claudeFileMeta {
 		// cwd (line ~4) precedes aiTitle (line ~8) in practice; require both so we never
 		// stop before capturing the authoritative cwd.
 		if meta.aiTitle != "" && meta.cwd != "" {
-			break
+			return false
 		}
-	}
+		return true
+	})
 	return meta
 }
 

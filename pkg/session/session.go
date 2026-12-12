@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -25,6 +26,27 @@ type Session struct {
 type Message struct {
 	Role string `json:"role"`
 	Text string `json:"text"`
+}
+
+// readLines calls fn for each newline-terminated line until fn returns
+// false, EOF, or a read error. Unlike bufio.Scanner it imposes no
+// line-length cap: CLI transcripts routinely contain single lines over
+// the 64KB scanner default (one large tool result), and a capped scan
+// aborts there — silently dropping every title/meta line after it, so
+// sessions flip to fallback names depending on their content.
+func readLines(file *os.File, fn func(line string) bool) {
+	r := bufio.NewReader(file)
+	for {
+		line, err := r.ReadString('\n')
+		if line != "" {
+			if !fn(line) {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
 }
 
 // Adapter is the contract every session-history backend implements

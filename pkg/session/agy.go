@@ -207,13 +207,12 @@ func syncSessionCwdMappings(m map[string]SessionMeta) {
 	historyPath := expandHome("~/.gemini/antigravity-cli/history.jsonl")
 	if file, err := os.Open(historyPath); err == nil {
 		defer file.Close()
-		scanner := bufio.NewScanner(file)
-		for scanner.Scan() {
+		readLines(file, func(line string) bool {
 			var entry struct {
 				Workspace      string `json:"workspace"`
 				ConversationId string `json:"conversationId"`
 			}
-			if err := json.Unmarshal(scanner.Bytes(), &entry); err == nil {
+			if err := json.Unmarshal([]byte(line), &entry); err == nil {
 				if entry.ConversationId != "" && entry.Workspace != "" {
 					ws := filepath.ToSlash(entry.Workspace)
 					if meta, exists := m[entry.ConversationId]; exists {
@@ -229,7 +228,8 @@ func syncSessionCwdMappings(m map[string]SessionMeta) {
 					}
 				}
 			}
-		}
+			return true
+		})
 	}
 }
 
