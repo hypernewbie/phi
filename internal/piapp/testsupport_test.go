@@ -24,6 +24,9 @@ func startTestBridge(t *testing.T) *Bridge {
 // startTestBridgeWith starts a bridge on the given hub and stops it at cleanup.
 func startTestBridgeWith(t *testing.T, hub *ws.Hub) *Bridge {
 	t.Helper()
+	// The injected bundle lives under the phi data dir (~/.phi); keep it
+	// inside the test's temp home instead of the real user home.
+	withTempHome(t)
 	bridge := StartBridge(hub, testBundle, "0.0.0-test", testAttachments)
 	if bridge == nil {
 		t.Fatal("bridge did not start")

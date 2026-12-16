@@ -2,6 +2,7 @@ package piapp
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
@@ -38,10 +39,22 @@ const (
 	piBridgeEnvAttachmentRoot = "PHI_PI_ATTACHMENT_ROOT"
 )
 
-// piBridgeArtifactName is the materialized runtime filename inside the
-// bridge endpoint directory. --extension points at it directly; Pi loads
-// the self-contained CJS bundle without a loader shim.
+// piBridgeArtifactName is the stable runtime filename under the phi data
+// dir for manual Pi installs. Injected launches use the content-addressed
+// sibling from piBridgeArtifactPath: --extension has no socket-length
+// bound, and the data dir is never reaped by OS temp cleaners the way
+// $TMPDIR is (macOS dirhelper, systemd-tmpfiles). Pi loads the
+// self-contained CJS bundle without a loader shim.
 const piBridgeArtifactName = "pi-phi-extension.cjs"
+
+// piBridgeArtifactPath returns the durable, content-addressed path for
+// the injected runtime bundle. Content addressing keeps concurrent phi
+// builds on their own extension bytes without clobbering each other.
+func piBridgeArtifactPath(data []byte) string {
+	sum := sha256.Sum256(data)
+	return filepath.Join(system.PhiDataDir(), piBridgeStableDir,
+		fmt.Sprintf("pi-phi-extension-%x.cjs", sum[:8]))
+}
 
 // Bridge states published to the browser. "managed" means provisioned
 // with credentials and extension args; "unavailable" means provisioning
@@ -206,9 +219,11 @@ func StartBridge(hub *ws.Hub, runtime func() ([]byte, error), version string, st
 	return b
 }
 
-// materialize writes the embedded runtime to the owned endpoint
-// directory for Pi --extension loading. The file inherits the
-// directory's private ownership; content is public bundle code.
+// materialize writes the embedded runtime to its durable,
+// content-addressed path under the phi data dir for Pi --extension
+// loading. Content is public bundle code; the file is created 0600. An
+// existing file with the right size is already the exact bundle (the
+// name is its hash), so rewrites only happen when missing or partial.
 func (b *Bridge) materialize() error {
 	if b.runtime == nil {
 		return errNoRuntime
@@ -217,8 +232,15 @@ func (b *Bridge) materialize() error {
 	if err != nil {
 		return err
 	}
-	path, err := b.endpoint.WriteOwnedFile(piBridgeArtifactName, data)
-	if err != nil {
+	path := piBridgeArtifactPath(data)
+	if info, err := os.Stat(path); err == nil && info.Size() == int64(len(data)) {
+		b.artifact = path
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("pi-phi: artifact dir: %w", err)
+	}
+	if err := system.WriteFileAtomic(path, data, 0o600); err != nil {
 		return err
 	}
 	b.artifact = path
@@ -359,9 +381,6 @@ func (b *Bridge) Provision(paneID string, inject bool) (env map[string]string, a
 		b.panes[paneID] = &bridgePane{reason: reason}
 		return nil, nil, false
 	}
-	if b.artifact == "" {
-		return fail(b.reason)
-	}
 	if _, dup := b.panes[paneID]; dup {
 		// Never clobber the live record: the first lease stays
 		// authoritative and keeps its revoke path. The duplicate
@@ -369,6 +388,19 @@ func (b *Bridge) Provision(paneID string, inject bool) (env map[string]string, a
 		// duplicate indicates a caller bug; log it loudly.
 		log.Printf("[pi-bridge] duplicate provision for pane %q, launching unmanaged", paneID)
 		return nil, nil, false
+	}
+	if b.artifact == "" {
+		return fail(b.reason)
+	}
+	if inject {
+		// Defense in depth for a bundle deleted mid-run (OS temp
+		// cleanup, manual rm): re-materialize before handing the path
+		// to Pi rather than passing a nonexistent --extension file.
+		if _, err := os.Stat(b.artifact); err != nil {
+			if merr := b.materialize(); merr != nil {
+				return fail("runtime unavailable")
+			}
+		}
 	}
 	processID, token, err := b.server.RegisterPending(paneID)
 	if err != nil {

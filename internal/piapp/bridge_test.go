@@ -3,6 +3,7 @@ package piapp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/hypernewbie/phi/internal/pibridge"
 	pibridgepb "github.com/hypernewbie/phi/internal/pibridge/pb"
 	"github.com/hypernewbie/phi/pkg/pty"
+	"github.com/hypernewbie/phi/pkg/system"
 	"github.com/hypernewbie/phi/pkg/ws"
 	wspb "github.com/hypernewbie/phi/pkg/ws/pb"
 	"github.com/hypernewbie/phi/pkg/ws/wireproto"
@@ -44,14 +46,122 @@ func TestBridgeStartStopCleansOwnedPaths(t *testing.T) {
 	}
 	socket := strings.TrimPrefix(b.endpoint.Target, "unix:")
 	artifact := b.artifact
+	// The injected bundle lives in the durable phi data dir, never in the
+	// endpoint's temp dir, so OS temp cleanup cannot reap it mid-run.
+	wantDir := filepath.Join(system.PhiDataDir(), piBridgeStableDir)
+	if filepath.Dir(artifact) != wantDir {
+		t.Fatalf("artifact dir %q, want %q", filepath.Dir(artifact), wantDir)
+	}
+	if filepath.Dir(artifact) == filepath.Dir(socket) {
+		t.Fatalf("artifact lives in the temp endpoint dir: %q", artifact)
+	}
 	b.Stop()
 	if _, err := os.Stat(socket); !os.IsNotExist(err) {
 		t.Fatalf("socket survives stop: %v", err)
 	}
-	if _, err := os.Stat(artifact); !os.IsNotExist(err) {
-		t.Fatalf("artifact survives stop: %v", err)
+	// The content-addressed bundle is a cache shared by every phi process
+	// running the same build; Stop must not delete it.
+	if _, err := os.Stat(artifact); err != nil {
+		t.Fatalf("durable artifact did not survive stop: %v", err)
 	}
 	b.Stop() // idempotent
+}
+
+// Regression: macOS dirhelper (and systemd-tmpfiles) can delete temp files
+// mid-run. An existing bridge whose injected bundle disappeared must heal on
+// the next launch instead of handing Pi a nonexistent --extension path.
+func TestBridgeProvisionRematerializesMissingArtifact(t *testing.T) {
+	b := startTestBridge(t)
+	defer b.Stop()
+	artifact := b.artifact
+	if err := os.Remove(artifact); err != nil {
+		t.Fatalf("remove artifact: %v", err)
+	}
+	env, args, managed := b.Provision("pane-1", true)
+	if !managed {
+		t.Fatalf("provision after reap not managed: %+v", b.PaneSnapshot("pane-1"))
+	}
+	if len(env) == 0 {
+		t.Fatal("provision after reap carried no env")
+	}
+	if len(args) != 2 || args[0] != "--extension" || args[1] != artifact {
+		t.Fatalf("extension args %v, want --extension %s", args, artifact)
+	}
+	data, err := os.ReadFile(artifact)
+	if err != nil {
+		t.Fatalf("artifact not rematerialized: %v", err)
+	}
+	want, err := testBundle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != string(want) {
+		t.Fatalf("rematerialized bytes differ from bundle")
+	}
+	info, err := os.Stat(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("rematerialized artifact mode %o, want 0600", info.Mode().Perm())
+	}
+}
+
+// When re-materialization fails after a reap, provision degrades to
+// unmanaged with a safe reason instead of launching Pi with a dead path.
+func TestBridgeProvisionRematerializeFailureUnmanaged(t *testing.T) {
+	b := startTestBridge(t)
+	defer b.Stop()
+	if err := os.Remove(b.artifact); err != nil {
+		t.Fatal(err)
+	}
+	b.runtime = func() ([]byte, error) { return nil, errors.New("bundle gone") }
+	env, args, managed := b.Provision("pane-1", true)
+	if managed || env != nil || args != nil {
+		t.Fatalf("provision without bundle: managed=%v env=%v args=%v", managed, env, args)
+	}
+	if got := b.PaneSnapshot("pane-1"); got.State != piBridgeUnavailable || got.Reason != "runtime unavailable" {
+		t.Fatalf("snapshot %+v, want unavailable/runtime unavailable", got)
+	}
+}
+
+// Content addressing keeps different bundled builds on distinct extension
+// files while identical builds share one cache file.
+func TestBridgeArtifactContentAddressed(t *testing.T) {
+	withTempHome(t)
+	run := func(bundle string) *Bridge {
+		b := StartBridge(ws.NewHub(0), func() ([]byte, error) { return []byte(bundle), nil }, "0.0.0-test", nil)
+		if b == nil {
+			t.Fatal("bridge did not start")
+		}
+		t.Cleanup(b.Stop)
+		return b
+	}
+	a := run("// build one")
+	aTwin := run("// build one")
+	b := run("// build two")
+	if a.artifact != aTwin.artifact {
+		t.Fatalf("identical builds got different paths: %q vs %q", a.artifact, aTwin.artifact)
+	}
+	if a.artifact == b.artifact {
+		t.Fatalf("distinct builds share one path: %q", a.artifact)
+	}
+	a.Stop()
+	if _, err := os.Stat(b.artifact); err != nil {
+		t.Fatalf("stopping one build removed another's artifact: %v", err)
+	}
+	for _, tc := range []struct {
+		path string
+		want string
+	}{{a.artifact, "// build one"}, {b.artifact, "// build two"}} {
+		data, err := os.ReadFile(tc.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != tc.want {
+			t.Fatalf("%s bytes = %q, want %q", tc.path, data, tc.want)
+		}
+	}
 }
 
 func TestBridgeProvisionCompleteRevoke(t *testing.T) {
