@@ -58,6 +58,20 @@ describe('immediate wake reconnect and input toast suppression', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
+    it('a host wake redials immediately while visibility still lags behind', () => {
+        const { manager, tab } = harness({ reconnectAttempts: 10 });
+        Object.defineProperty(document, 'visibilityState', {
+            value: 'hidden',
+            configurable: true,
+        });
+
+        manager._reviveActiveTabIfDead({ woken: true });
+
+        expect(manager.reconnectTab).toHaveBeenCalledWith(tab, { auto: true });
+        expect(tab.reconnectAttempts).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
     it('wake preempts a pending backoff timer', () => {
         const { manager, tab } = harness({ reconnectAttempts: 3 });
         const oldTimerCallback = vi.fn();

@@ -2011,6 +2011,13 @@ export class TabManager {
         };
         for (const event of ['online', 'pageshow', 'focus', 'phi:desktop-wake'])
             window.addEventListener(event, resumeViewport);
+        // Focus and the desktop wake prove the window is in front, while the
+        // renderer's visibility flag can lag the host focus event (a retained
+        // view is shown and woken in the same tick) or trail an occluded
+        // window. These hints redial without waiting for that flag.
+        const wakeViewport = () => this._reviveActiveTabIfDead({ woken: true });
+        window.addEventListener('focus', wakeViewport);
+        window.addEventListener('phi:desktop-wake', wakeViewport);
         document.addEventListener('resume', resumeViewport);
         document.fonts?.ready?.then(() => this._queueActiveRefresh());
         document.fonts?.addEventListener?.('loadingdone', () =>
@@ -18273,9 +18280,16 @@ export class TabManager {
         const deadTabs = [];
         for (const tabInfo of this.tabs.values()) {
             if (tabInfo.isDead && this._canReconnectTab(tabInfo)) {
+                // Anything the reconnect state machine already owns —
+                // pending backoff, an in-flight dial, or the slow probe that
+                // follows an exhausted rapid budget — resolves without a
+                // human, so it never raises the manual reconnect banner.
                 if (
                     autoReconnectActive &&
-                    (tabInfo.autoReconnectPending || tabInfo.reconnectInFlight)
+                    (tabInfo.autoReconnectPending ||
+                        tabInfo.reconnectInFlight ||
+                        tabInfo.autoReconnectTimer ||
+                        tabInfo._slowReconnectTimer)
                 ) {
                     continue;
                 }
@@ -18377,13 +18391,15 @@ export class TabManager {
     }
 
     // Wake hints redial dead tabs immediately without backoff delay.
-    _reviveActiveTabIfDead() {
-        if (
-            this.app?.config?.auto_reconnect !== 'visible' ||
-            (typeof document !== 'undefined' &&
-                document.visibilityState !== 'visible')
-        )
-            return;
+    _reviveActiveTabIfDead({ woken = false }: { woken?: boolean } = {}) {
+        if (this.app?.config?.auto_reconnect !== 'visible') return;
+        // A host focus/wake proves the window is in front even while the
+        // renderer's visibility flag is still catching up.
+        const inFront =
+            woken ||
+            typeof document === 'undefined' ||
+            document.visibilityState === 'visible';
+        if (!inFront) return;
         const candidates: TabInfo[] = [];
         for (const tabInfo of this.tabs.values()) {
             if (tabInfo._protocolBlocked) continue;
@@ -18419,8 +18435,7 @@ export class TabManager {
                 tabInfo.isDead &&
                 !tabInfo.reconnectInFlight &&
                 this.app?.config?.auto_reconnect === 'visible' &&
-                (typeof document === 'undefined' ||
-                    document.visibilityState === 'visible')
+                inFront
             ) {
                 this.reconnectTab(tabInfo, { auto: true });
             } else if (tabInfo.isDead && !tabInfo.finalizing) {

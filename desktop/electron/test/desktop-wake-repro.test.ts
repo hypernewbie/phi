@@ -38,4 +38,19 @@ describe('Desktop host and view wake / reconnect reproduction', () => {
     const focusRegion = desktopSource.slice(focusIdx, focusIdx + 800);
     expect(focusRegion).toContain('WAKE_PAGE_SCRIPT');
   });
+
+  it('wakes the active view on show, restore, foreground and screen unlock', () => {
+    expect(desktopSource).toMatch(
+      /win\.on\('show',\s*\(\)\s*=>\s*\{\s*this\.wakeActiveProfileView\(\);/,
+    );
+    expect(desktopSource).toMatch(
+      /this\.pollCpu\(\);\s*this\.wakeActiveProfileView\(\);/,
+    );
+    expect(desktopSource).toMatch(
+      /this\.wakeActiveProfileView\(\);\s*this\.drainLaunchPayloads\(\);/,
+    );
+    expect(desktopSource).toMatch(
+      /powerMonitor\?\.on\('unlock-screen',\s*\(\)\s*=>\s*\{\s*this\.wakeActiveProfileView\(\);/,
+    );
+  });
 });

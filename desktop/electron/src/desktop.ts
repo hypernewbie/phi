@@ -967,6 +967,10 @@ export class DesktopHost {
       if (win.isMinimized()) win.restore();
       win.show();
       win.focus();
+      // Tray, dock and hotkey foregrounds are focus returns the retained
+      // body may never observe as a native focus event: wake its page so
+      // dead terminals redial immediately instead of asking for a click.
+      this.wakeActiveProfileView();
       this.drainLaunchPayloads();
     });
   }
@@ -3723,6 +3727,12 @@ export class DesktopHost {
       this.pushRailShortcuts(false);
       this.hooks?.trigger('blur', true);
     });
+    // Electron does not guarantee a focus event when a hidden or minimized
+    // window comes back (the window may already be its own focused window),
+    // so showing or restoring it is an explicit wake cue too.
+    win.on('show', () => {
+      this.wakeActiveProfileView();
+    });
     win.on('maximize', () => {
       this.hooks?.trigger('maximize');
     });
@@ -3739,6 +3749,7 @@ export class DesktopHost {
       // instead of letting the taskbar bar and header tier describe the
       // pre-minimize server for up to one full 10s tick.
       this.pollCpu();
+      this.wakeActiveProfileView();
     });
     win.on('enter-full-screen', () => {
       this.notifyFullscreen(true);
@@ -6199,6 +6210,11 @@ export class DesktopHost {
       this.foreground();
     });
     powerMonitor?.on('resume', () => {
+      this.wakeActiveProfileView();
+    });
+    // Unlocking after a screen lock is the same return-to-front moment as
+    // resuming from sleep, and often the first time the network is back.
+    powerMonitor?.on('unlock-screen', () => {
       this.wakeActiveProfileView();
     });
   }

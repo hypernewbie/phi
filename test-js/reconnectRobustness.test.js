@@ -566,7 +566,7 @@ describe('credential gate: every dial waits for a due refresh', () => {
 });
 
 describe('retry budget: the cap schedules a slow probe instead of giving up', () => {
-    it('a capped pane schedules exactly one slow retry and stays visible', () => {
+    it('a capped pane schedules exactly one slow retry and keeps the manual banner hidden', () => {
         const manager = makeManager({
             fetchImpl: async () => ({
                 ok: true,
@@ -578,8 +578,10 @@ describe('retry budget: the cap schedules a slow probe instead of giving up', ()
         expect(manager.maybeAutoReconnect(tab)).toBe(false);
         expect(tab._slowReconnectTimer).toBeTruthy();
         expect(tab.autoReconnectPending).toBe(false);
-        expect(bannerEl().classList.contains('hidden')).toBe(false);
-        expect(bannerEl().textContent).toContain('1 tab disconnected');
+        // The slow probe is automatic recovery, not a human decision: it
+        // must never raise the manual "Reconnect all" banner.
+        expect(bannerEl().classList.contains('hidden')).toBe(true);
+        expect(bannerEl().textContent).not.toContain('disconnected');
         expect(
             tab.termContainer.querySelector('.reconnect-msg').innerText,
         ).toContain('retrying automatically');
@@ -850,7 +852,7 @@ describe('banner truth and recovery without the reconnect state machine', () => 
         expect(bannerEl().classList.contains('hidden')).toBe(true);
     });
 
-    it('counts a slow-waiting pane but not a rapid in-flight one', () => {
+    it('hides the banner for a slow-waiting pane and counts only manual work', () => {
         const manager = makeManager();
         const waiting = makeTab(manager, 'waiting', {
             reconnectAttempts: 10,
@@ -861,23 +863,30 @@ describe('banner truth and recovery without the reconnect state machine', () => 
         });
         manager.maybeAutoReconnect(waiting);
         manager.updateDisconnectBanner();
-        expect(bannerEl().textContent).toContain('1 tab disconnected');
+        expect(waiting._slowReconnectTimer).toBeTruthy();
+        expect(bannerEl().classList.contains('hidden')).toBe(true);
         inFlight.isDead = true;
         manager.updateDisconnectBanner();
-        expect(bannerEl().textContent).toContain('1 tab disconnected');
+        expect(bannerEl().classList.contains('hidden')).toBe(true);
+        // With automatic reconnect turned off the same pane is manual work.
+        manager.app.config.auto_reconnect = 'off';
+        manager.updateDisconnectBanner();
+        expect(bannerEl().classList.contains('hidden')).toBe(false);
+        expect(bannerEl().textContent).toContain('2 tabs disconnected');
     });
 
     it('dismissal re-arms only when the dead count grows', () => {
-        const manager = makeManager();
-        const a = makeTab(manager, 'a', { reconnectAttempts: 10 });
-        manager.maybeAutoReconnect(a);
+        const manager = makeManager({
+            config: { auto_reconnect: 'off' },
+        });
+        const a = makeTab(manager, 'a');
         manager.updateDisconnectBanner();
+        expect(bannerEl().classList.contains('hidden')).toBe(false);
         bannerEl().querySelector('.dismiss-banner-btn').click();
         expect(bannerEl().classList.contains('hidden')).toBe(true);
         manager.updateDisconnectBanner();
         expect(bannerEl().classList.contains('hidden')).toBe(true);
-        const b = makeTab(manager, 'b', { reconnectAttempts: 10 });
-        manager.maybeAutoReconnect(b);
+        const b = makeTab(manager, 'b');
         manager.updateDisconnectBanner();
         expect(bannerEl().classList.contains('hidden')).toBe(false);
         expect(bannerEl().textContent).toContain('2 tabs disconnected');
@@ -1070,13 +1079,14 @@ describe('isolation: state belongs to the tab and pane that owns it', () => {
         );
     });
 
-    it('a live, a slow-waiting, and an expired pane produce the right count', () => {
+    it('a live, an auto-recovering, and an expired pane produce the right count', () => {
         const manager = makeManager();
         makeTab(manager, 'live', { isDead: false });
         const waiting = makeTab(manager, 'waiting', {
             reconnectAttempts: 10,
         });
         makeTab(manager, 'expired', { isDead: true, exitCode: -1 });
+        makeTab(manager, 'manual', { isDead: true, _protocolBlocked: true });
         manager.maybeAutoReconnect(waiting);
         manager.updateDisconnectBanner();
         expect(bannerEl().textContent).toContain('1 tab disconnected');
@@ -1118,7 +1128,10 @@ describe('seeded event fuzz: invariants hold across mixed recoveries', () => {
             (t) =>
                 !(
                     autoActive &&
-                    (t.autoReconnectPending || t.reconnectInFlight)
+                    (t.autoReconnectPending ||
+                        t.reconnectInFlight ||
+                        t.autoReconnectTimer ||
+                        t._slowReconnectTimer)
                 ),
         );
         expect(
