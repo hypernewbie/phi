@@ -36,10 +36,14 @@
  * menu (step 8).
  *
  * Persisted schema (one file): `{ "profiles": [ { "id", "name",
- * "origin", "lastUsed" } ], "closeToTray": true, "syncAlerts": true }` — ids, display
- * names, normalized origins, a last-used stamp, and the non-secret
+ * "origin", "lastUsed", optional "accent", "themeColor", "hostname",
+ * "customName" } ], "closeToTray": true, "syncAlerts": true }` — ids,
+ * display names, normalized origins, a last-used stamp, the observed
+ * server identity (accent, theme color, reported display hostname), an
+ * explicit user-rename marker (customName) and the non-secret
  * close-to-tray (default true) and sync-board-alert (default true)
- * preferences. Profiles never carry
+ * preferences. Everything lives in the one store file (no sidecar).
+ * Profiles never carry
  * passwords, verifiers, cookies or tokens: Phi remains the authority
  * for authentication, and the desktop client never receives the
  * server's secret material (the Wails trust model).
@@ -93,6 +97,8 @@ export interface ProfileMeta {
   accent?: string;
   /** Observed theme color if known. */
   themeColor?: string;
+  /** Observed server display hostname (what the server calls itself). */
+  hostname?: string;
 }
 
 /** The controller's immutable snapshot (`state()` returns a deep copy). */
@@ -244,6 +250,8 @@ interface InternalProfile {
   accent?: string;
   /** Observed theme color if known. */
   themeColor?: string;
+  /** Observed server display hostname (independent of a custom name). */
+  hostname?: string;
 }
 
 /** validHostname: plain hostname, IPv4 literal, or IPv6 literal (zone stripped). */
@@ -436,6 +444,8 @@ interface LoadedStore {
   contentZoomPercent: number;
   petIdleDwellSeconds: number;
   customProfileNames: string[];
+  /** True when legacy custom-name storage (sidecar or top-level list) was read. */
+  legacyCustomNames: boolean;
 }
 
 function isPetIdleDwellSeconds(value: unknown): value is number {
@@ -525,6 +535,7 @@ function readStore(
       contentZoomPercent: CONTENT_ZOOM_DEFAULT_PERCENT,
       petIdleDwellSeconds: PET_IDLE_DWELL_DEFAULT_SECONDS,
       customProfileNames: [],
+      legacyCustomNames: false,
     };
   }
   let parsed: unknown;
@@ -547,6 +558,7 @@ function readStore(
         contentZoomPercent: CONTENT_ZOOM_DEFAULT_PERCENT,
         petIdleDwellSeconds: PET_IDLE_DWELL_DEFAULT_SECONDS,
         customProfileNames: [],
+        legacyCustomNames: false,
       };
     }
     log(
@@ -583,6 +595,7 @@ function readStore(
         contentZoomPercent: CONTENT_ZOOM_DEFAULT_PERCENT,
         petIdleDwellSeconds: PET_IDLE_DWELL_DEFAULT_SECONDS,
         customProfileNames: [],
+        legacyCustomNames: false,
       };
     }
     log(
@@ -616,15 +629,20 @@ function readStore(
     ? obj.petIdleDwellSeconds
     : PET_IDLE_DWELL_DEFAULT_SECONDS;
   const customProfileNames = new Set<string>();
+  let legacyCustomNames = false;
   if (Array.isArray(obj.customProfileNames)) {
     for (const item of obj.customProfileNames) {
       if (typeof item === 'string' && item !== '') {
         customProfileNames.add(item);
+        legacyCustomNames = true;
       }
     }
   }
+  // Legacy custom-names sidecar (older builds): read for migration into the
+  // profile rows; saveStore removes the file once the rows carry the flag.
   const customSidecarPath = `${filePath.replace(/\.bak$/, '')}.custom`;
   if (existsSync(customSidecarPath)) {
+    legacyCustomNames = true;
     try {
       const sidecarRaw = JSON.parse(readFileSync(customSidecarPath, 'utf8'));
       if (Array.isArray(sidecarRaw)) {
@@ -648,6 +666,7 @@ function readStore(
       lastUsed?: unknown;
       accent?: unknown;
       themeColor?: unknown;
+      hostname?: unknown;
       customName?: unknown;
     };
     if (
@@ -674,6 +693,16 @@ function readStore(
       typeof p.themeColor === 'string' && p.themeColor.trim() !== ''
         ? p.themeColor.trim()
         : undefined;
+    let hostname: string | undefined;
+    if (typeof p.hostname === 'string' && p.hostname.trim() !== '') {
+      const candidate = p.hostname.trim();
+      try {
+        validateName(candidate);
+        hostname = candidate;
+      } catch {
+        // Ignore an invalid persisted observed hostname
+      }
+    }
     const isExplicitCustom =
       typeof p.customName === 'boolean' ? p.customName : undefined;
     if (isExplicitCustom) {
@@ -687,6 +716,7 @@ function readStore(
         typeof p.lastUsed === 'string' && p.lastUsed !== '' ? p.lastUsed : null,
       ...(accent ? { accent } : {}),
       ...(themeColor ? { themeColor } : {}),
+      ...(hostname ? { hostname } : {}),
     });
   }
   const hostOwners = new Map<string, InternalProfile>();
@@ -720,6 +750,12 @@ function readStore(
       if (other && other.id !== p.id) {
         p.name = ownHost || ownHostname;
         if (
+          p.hostname &&
+          p.hostname.trim().toLowerCase() === currentNameLower
+        ) {
+          delete p.hostname;
+        }
+        if (
           p.accent &&
           p.accent === other.accent &&
           p.themeColor === other.themeColor
@@ -727,6 +763,41 @@ function readStore(
           delete p.accent;
           delete p.themeColor;
         }
+      }
+    }
+  }
+  // Same cross-profile poisoning rule for the persisted observed hostname:
+  // a server can never claim another saved server's URL hostname as its
+  // reported display name.
+  for (const p of profiles) {
+    if (!p.hostname) continue;
+    let ownHostname = '';
+    let ownHost = '';
+    try {
+      const parsed = parseEndpoint(p.origin);
+      ownHostname = parsed.hostname.toLowerCase();
+      ownHost = parsed.host.toLowerCase();
+    } catch {
+      continue;
+    }
+    const hostLower = p.hostname.trim().toLowerCase();
+    if (
+      !ownHostname ||
+      hostLower === ownHostname ||
+      hostLower === ownHost ||
+      hostLower === p.origin.toLowerCase()
+    )
+      continue;
+    const other = hostOwners.get(hostLower);
+    if (other && other.id !== p.id) {
+      delete p.hostname;
+      if (
+        p.accent &&
+        p.accent === other.accent &&
+        p.themeColor === other.themeColor
+      ) {
+        delete p.accent;
+        delete p.themeColor;
       }
     }
   }
@@ -744,6 +815,7 @@ function readStore(
     contentZoomPercent,
     petIdleDwellSeconds,
     customProfileNames: Array.from(customProfileNames),
+    legacyCustomNames,
   };
 }
 
@@ -795,6 +867,8 @@ function saveStore(
             ...(p.lastUsed === null ? {} : { lastUsed: p.lastUsed }),
             ...(p.accent ? { accent: p.accent } : {}),
             ...(p.themeColor ? { themeColor: p.themeColor } : {}),
+            ...(p.hostname ? { hostname: p.hostname } : {}),
+            ...(customProfileNames.has(p.id) ? { customName: true } : {}),
           })),
           closeToTray,
           syncAlerts,
@@ -839,20 +913,29 @@ function saveStore(
     }
     throw new ControllerError('persist', `controller: rename: ${String(err)}`);
   }
-  const customSidecarPath = `${persistPath}.custom`;
+  // The custom-name flag now lives in each profile row. Drop a legacy
+  // sidecar left by an older build so the store is one file again.
+  const legacySidecarPath = `${persistPath}.custom`;
   try {
-    if (customProfileNames.size > 0) {
-      writeFileSync(
-        customSidecarPath,
-        JSON.stringify(Array.from(customProfileNames)),
-        'utf8',
-      );
-    } else if (existsSync(customSidecarPath)) {
-      rmSync(customSidecarPath, { force: true });
+    if (existsSync(legacySidecarPath)) {
+      rmSync(legacySidecarPath, { force: true });
     }
   } catch {
-    // Best-effort sidecar persistence
+    // Best-effort cleanup of the legacy sidecar
   }
+}
+
+/** Key-order-independent identity of one profile record for reload diffs. */
+function profileFingerprint(p: InternalProfile): string {
+  return JSON.stringify([
+    p.id,
+    p.name,
+    p.origin,
+    p.lastUsed,
+    p.accent ?? null,
+    p.themeColor ?? null,
+    p.hostname ?? null,
+  ]);
 }
 
 /** The id of the most recently used profile ('' when none); ties resolve to the first. */
@@ -873,6 +956,7 @@ function toMeta(p: InternalProfile): ProfileMeta {
     origin: p.origin,
     ...(p.accent ? { accent: p.accent } : {}),
     ...(p.themeColor ? { themeColor: p.themeColor } : {}),
+    ...(p.hostname ? { hostname: p.hostname } : {}),
   };
 }
 
@@ -925,6 +1009,15 @@ export class Controller {
       this.health.set(p.id, 'unknown');
       this.unread.set(p.id, 0);
     }
+    // One-time migration: persist legacy custom-name markers into the profile
+    // rows and remove the old sidecar file.
+    if (store.legacyCustomNames) {
+      try {
+        this.save();
+      } catch (err) {
+        this.log(`controller: custom-name migration: ${String(err)}`);
+      }
+    }
   }
 
   /** Reload shared metadata before a mutation; phic may have saved since launch. */
@@ -946,7 +1039,8 @@ export class Controller {
     }
     const store = readStore(this.persistPath, false, this.log);
     const changed =
-      JSON.stringify(store.profiles) !== JSON.stringify(this.profiles);
+      JSON.stringify(store.profiles.map(profileFingerprint)) !==
+      JSON.stringify(this.profiles.map(profileFingerprint));
     this.profiles = store.profiles;
     this.byID = new Map(this.profiles.map((p) => [p.id, p]));
     this.health = new Map(
@@ -1154,9 +1248,11 @@ export class Controller {
   }
 
   /**
-   * Updates observed server status (hostname -> profile.name, accent, themeColor).
+   * Updates observed server status (reported hostname -> profile.hostname,
+   * and -> profile.name when not custom-named; accent; themeColor).
    * Only writes to disk when values actually change (no write churn).
-   * User-set custom names (via rename) are preserved and never overwritten.
+   * User-set custom names (via rename) are preserved and never overwritten,
+   * while the reported hostname is still persisted separately.
    * Returns true if persisted changes occurred, false if no-op.
    */
   updateServerStatus(
@@ -1183,16 +1279,20 @@ export class Controller {
     if (status.hostname && status.hostname.trim().length > 0) {
       const nextName = status.hostname.trim();
       const isCustom = this.customProfileNames.has(p.id);
-      if (!isCustom && p.name !== nextName) {
-        try {
-          validateName(nextName);
+      try {
+        validateName(nextName);
+        if (p.hostname !== nextName) {
+          p.hostname = nextName;
+          changed = true;
+        }
+        if (!isCustom && p.name !== nextName) {
           p.name = nextName;
           changed = true;
-        } catch (err) {
-          this.log(
-            `controller: skipping invalid observed hostname "${nextName}": ${String(err)}`,
-          );
         }
+      } catch (err) {
+        this.log(
+          `controller: skipping invalid observed hostname "${nextName}": ${String(err)}`,
+        );
       }
     }
 

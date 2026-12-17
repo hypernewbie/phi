@@ -119,11 +119,16 @@ describe('the desktop and phic use the same profiles.json', () => {
       expected.state().profiles,
     );
     expect(loaded).toEqual(
-      data.profiles.map((p: GoProfile) => ({
-        ...p,
-        name: p.name || p.origin,
-        ...(typeof p.lastUsed === 'string' ? {} : { lastUsed: undefined }),
-      })),
+      data.profiles.map((p: GoProfile & { customName?: boolean }) => {
+        // customName is a desktop-only row flag: Go preserves the raw row
+        // (and it stays in the file) but its typed profile omits it.
+        const { customName: _customName, ...core } = p;
+        return {
+          ...core,
+          name: p.name || p.origin,
+          ...(typeof p.lastUsed === 'string' ? {} : { lastUsed: undefined }),
+        };
+      }),
     );
     expect(disk()).toEqual(data); // Reading a valid document does not rewrite it.
   });

@@ -786,6 +786,61 @@ describe('DesktopHost fake-Electron lifecycle', () => {
     expect(profileOnRail.accent).toBe('#e76f51');
   });
 
+  it('seeds a custom local name with its persisted observed hostname separately', async () => {
+    const profilesPath = path.join(temp, 'profiles.json');
+    writeFileSync(
+      profilesPath,
+      JSON.stringify({
+        profiles: [
+          {
+            id: 'apollo-7070',
+            name: 'My Apollo',
+            origin: 'http://apollo.example.test:7070/',
+            accent: '#7c6af7',
+            themeColor: 'indigo',
+            hostname: 'APOLLO',
+            customName: true,
+          },
+          {
+            id: 'plain-7070',
+            name: 'plain.example.test:7070',
+            origin: 'http://plain.example.test:7070/',
+          },
+        ],
+      }),
+    );
+    const host = new DesktopHost();
+    await host.start(primary);
+    // The server's reported hostname seeds the identity, not the custom
+    // label the user typed for the profile.
+    expect(host.observedIdentity.get('apollo-7070')).toEqual({
+      hostname: 'APOLLO',
+      accent: '#7c6af7',
+      themeColor: 'indigo',
+    });
+    // A never-observed profile with only its default host:port name invents
+    // no identity; the live observation fills it in.
+    expect(host.observedIdentity.has('plain-7070')).toBe(false);
+
+    const sent = railSent(host);
+    const railState = sent.find((s) => s[0] === 'phi:rail-state');
+    expect(railState).toBeDefined();
+    const profilesOnRail = (
+      railState![1] as {
+        profiles: Array<{
+          id: string;
+          name: string;
+          hostname: string;
+          accent: string;
+        }>;
+      }
+    ).profiles;
+    const apollo = profilesOnRail.find((p) => p.id === 'apollo-7070');
+    expect(apollo?.name).toBe('My Apollo');
+    expect(apollo?.hostname).toBe('APOLLO');
+    expect(apollo?.accent).toBe('#7c6af7');
+  });
+
   it('catches up live server identity on poll even when seeded from disk at startup', async () => {
     const profilesPath = path.join(temp, 'profiles.json');
     writeFileSync(

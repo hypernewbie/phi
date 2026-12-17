@@ -1920,26 +1920,59 @@ export class DesktopHost {
   }
 
   /**
+   * The server display name a legacy store row implies when it has no
+   * observed `hostname` field: a non-default `name` is the last observed
+   * server name (or a custom label, which is the best name available until
+   * the next live observation). The default host[:port] name returns ''.
+   */
+  private legacyStoredHostname(p: ProfileMeta): string {
+    const name = (p.name ?? '').trim();
+    if (name === '' || name === p.origin) return '';
+    try {
+      const parsed = parseEndpoint(p.origin);
+      const lower = name.toLowerCase();
+      if (
+        lower === parsed.host.toLowerCase() ||
+        lower === parsed.hostname.toLowerCase()
+      )
+        return '';
+    } catch {
+      return '';
+    }
+    return name;
+  }
+
+  /**
    * Seeds in-memory observed identities from stored profiles so the UI
-   * displays known server names and colors immediately on startup across restarts.
+   * displays known server names and colors immediately on startup across
+   * restarts. Live observations always win over stored values; the stored
+   * observed hostname wins over the profile's editable name (which may be
+   * a user custom label).
    */
   seedObservedIdentityFromProfiles(): void {
     const ctrl = this.controller;
     if (!ctrl) return;
     for (const p of ctrl.state().profiles) {
       const existing = this.observedIdentity.get(p.id);
-      if (p.accent || p.themeColor || existing) {
-        const preferLive = this.liveObservedIdentity.has(p.id);
-        this.observedIdentity.set(p.id, {
-          hostname:
-            (preferLive ? existing?.hostname : '') ||
-            p.name ||
-            existing?.hostname ||
-            '',
-          accent: existing?.accent || p.accent || '',
-          themeColor: existing?.themeColor || p.themeColor || '',
-        });
-      }
+      const preferLive = this.liveObservedIdentity.has(p.id);
+      const hostname =
+        (preferLive ? existing?.hostname : '') ||
+        p.hostname ||
+        this.legacyStoredHostname(p) ||
+        existing?.hostname ||
+        '';
+      const accent =
+        (preferLive ? existing?.accent : '') ||
+        p.accent ||
+        existing?.accent ||
+        '';
+      const themeColor =
+        (preferLive ? existing?.themeColor : '') ||
+        p.themeColor ||
+        existing?.themeColor ||
+        '';
+      if (hostname === '' && accent === '' && themeColor === '') continue;
+      this.observedIdentity.set(p.id, { hostname, accent, themeColor });
     }
   }
 
@@ -3302,7 +3335,7 @@ export class DesktopHost {
       id: active.id,
       origin: active.origin,
       accent: identity?.accent || active.accent || '',
-      hostname: identity?.hostname || active.name || '',
+      hostname: identity?.hostname || active.hostname || active.name || '',
       themeColor: identity?.themeColor || active.themeColor || '',
     };
     // The window icon follows the active server's accent (same Φ
@@ -3371,7 +3404,8 @@ export class DesktopHost {
     const profile = ctrl?.state().profiles.find((p) => p.id === activeId);
     const identity = this.observedIdentity.get(activeId);
     const accent = identity?.accent ?? '';
-    const serverName = identity?.hostname || profile?.name || '';
+    const serverName =
+      identity?.hostname || profile?.hostname || profile?.name || '';
     const origin = profile?.origin ?? '';
     const themeColor = identity?.themeColor ?? '';
     const cpu = this.observedCpu.get(activeId) ?? null;
@@ -4085,6 +4119,10 @@ export class DesktopHost {
     // over `win` so defaultBounds() is re-read on every
     // setActive/onWindowResize (the window bounds change during use).
     const buildWindowSession = async (win: BrowserWindow): Promise<void> => {
+      // A re-created window session starts with an empty identity map; seed
+      // from the store again so stored server names and colors survive a
+      // close/reopen (macOS) the same way they survive a cold restart.
+      this.seedObservedIdentityFromProfiles();
       const generation = this.sessionGeneration;
       const isCurrent = (): boolean =>
         this.isCurrentWindowSession(win, generation);

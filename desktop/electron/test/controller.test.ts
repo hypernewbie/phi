@@ -13,6 +13,7 @@
  * deferred to step 8). No Electron runtime is involved.
  */
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -1192,7 +1193,9 @@ describe('Controller: persist observed server name and color in profiles', () =>
     const profile = c.state().profiles[0];
     // User-set custom name is NOT overwritten!
     expect(profile.name).toBe('My Custom Apollo');
-    // But colors are updated.
+    // The reported hostname is persisted separately from the custom label.
+    expect(profile.hostname).toBe('remote-reported-hostname');
+    // And the colors are updated.
     expect(profile.accent).toBe('#22c55e');
     expect(profile.themeColor).toBe('emerald');
 
@@ -1200,17 +1203,71 @@ describe('Controller: persist observed server name and color in profiles', () =>
     const reloaded = new Controller({ persistPath: persistPath() });
     const reloadedProfile = reloaded.state().profiles[0];
     expect(reloadedProfile.name).toBe('My Custom Apollo');
+    expect(reloadedProfile.hostname).toBe('remote-reported-hostname');
     expect(reloadedProfile.accent).toBe('#22c55e');
     expect(reloadedProfile.themeColor).toBe('emerald');
 
-    // Subsequent report with same colors and new hostname does not write to disk.
+    // Repeating the same report does not write to disk.
     const noop = reloaded.updateServerStatus(p.id, {
-      hostname: 'yet-another-hostname',
+      hostname: 'remote-reported-hostname',
       accent: '#22c55e',
       themeColor: 'emerald',
     });
     expect(noop).toBe(false);
+
+    // A changed hostname updates the observed field but never the custom name.
+    expect(
+      reloaded.updateServerStatus(p.id, {
+        hostname: 'yet-another-hostname',
+        accent: '#22c55e',
+        themeColor: 'emerald',
+      }),
+    ).toBe(true);
     expect(reloaded.state().profiles[0].name).toBe('My Custom Apollo');
+    expect(reloaded.state().profiles[0].hostname).toBe('yet-another-hostname');
+  });
+
+  it('stores the custom-name flag in the profile row and creates no sidecar file', () => {
+    const c = makeController();
+    const p = c.add('http://127.0.0.1:7070');
+    c.rename(p.id, 'My Custom Apollo');
+
+    const raw = JSON.parse(readFileSync(persistPath(), 'utf8')) as {
+      profiles: Array<{ id: string; name: string; customName?: boolean }>;
+    };
+    expect(raw.profiles[0].customName).toBe(true);
+    expect(existsSync(`${persistPath()}.custom`)).toBe(false);
+
+    // Another profile without a rename does not carry the flag.
+    const other = c.add('http://127.0.0.1:7071');
+    const rawAgain = JSON.parse(readFileSync(persistPath(), 'utf8')) as {
+      profiles: Array<{ id: string; customName?: boolean }>;
+    };
+    expect(rawAgain.profiles[0].customName).toBe(true);
+    expect(rawAgain.profiles[1].customName).toBeUndefined();
+    expect(other.name).toBe('127.0.0.1:7071');
+  });
+
+  it('migrates a legacy custom-names sidecar into the profile rows and removes it', () => {
+    const c = makeController();
+    const p = c.add('http://127.0.0.1:7070');
+    writeFileSync(`${persistPath()}.custom`, JSON.stringify([p.id]), 'utf8');
+
+    const migrated = new Controller({ persistPath: persistPath() });
+    expect(existsSync(`${persistPath()}.custom`)).toBe(false);
+    const raw = JSON.parse(readFileSync(persistPath(), 'utf8')) as {
+      profiles: Array<{ id: string; name: string; customName?: boolean }>;
+    };
+    expect(raw.profiles[0].customName).toBe(true);
+
+    // The migrated flag still protects the custom name from observations.
+    migrated.rename(p.id, 'Kept Name');
+    migrated.updateServerStatus(p.id, { hostname: 'HAMMOND' });
+    expect(migrated.state().profiles[0].name).toBe('Kept Name');
+    expect(migrated.state().profiles[0].hostname).toBe('HAMMOND');
+    const reloaded = new Controller({ persistPath: persistPath() });
+    expect(reloaded.state().profiles[0].name).toBe('Kept Name');
+    expect(reloaded.state().profiles[0].hostname).toBe('HAMMOND');
   });
 
   it('throws UnknownProfileError when updating an unknown profile', () => {
@@ -1276,6 +1333,7 @@ describe('Controller: persist observed server name and color in profiles', () =>
           origin: 'http://jupiter:7070/',
           accent: '#7c6af7',
           themeColor: 'purple',
+          hostname: 'JUPITER',
         },
         {
           id: 'hammond-7070',
@@ -1283,6 +1341,7 @@ describe('Controller: persist observed server name and color in profiles', () =>
           origin: 'http://hammond:7070/',
           accent: '#7c6af7',
           themeColor: 'purple',
+          hostname: 'JUPITER',
         },
       ],
       closeToTray: true,
@@ -1296,7 +1355,11 @@ describe('Controller: persist observed server name and color in profiles', () =>
     const hammond = profiles.find((p) => p.id === 'hammond-7070');
     expect(hammond).toBeDefined();
     expect(hammond?.name).toBe('hammond:7070');
+    expect(hammond?.hostname).toBeUndefined();
     expect(hammond?.accent).toBeUndefined();
     expect(hammond?.themeColor).toBeUndefined();
+    const jupiter = profiles.find((p) => p.id === 'jupiter-7070');
+    expect(jupiter?.hostname).toBe('JUPITER');
+    expect(jupiter?.accent).toBe('#7c6af7');
   });
 });
