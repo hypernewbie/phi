@@ -31,7 +31,7 @@
 import type { WebContents } from 'electron';
 
 /** The trim height in px (unscaled; content zoom scales it with the UI). */
-export const DOCK_SAFE_AREA_PX = 24;
+export const DOCK_SAFE_AREA_PX = 36;
 
 /** Body views (embedded shell + legacy servers) and the desktop rail. */
 export const DOCK_SAFE_AREA_CSS = [

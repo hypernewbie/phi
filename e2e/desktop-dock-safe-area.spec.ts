@@ -17,7 +17,7 @@ import {
 } from './_server.js';
 
 // macOS Dock safe-area trim (desktop/electron/src/dockSafeArea.ts): a
-// fixed 24px blank strip under the app column so an auto-hiding Dock
+// fixed 36px blank strip under the app column so an auto-hiding Dock
 // cannot steal the pointer from the bottom row. The trim is injected
 // user CSS from the macOS desktop main process only — the shipped web
 // bundle never contains it. This spec pins BOTH sides of that gate on
@@ -29,7 +29,7 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const electronDir = join(here, '..', 'desktop', 'electron');
 const IS_MAC = process.platform === 'darwin';
-const TRIM_PX = 24;
+const TRIM_PX = 36;
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -70,6 +70,44 @@ interface BodyWebContents {
     getZoomFactor?: () => number;
 }
 
+interface BodyApi {
+    webContents: { getAllWebContents: () => BodyWebContents[] };
+}
+
+interface TrimProbe {
+    desktop: boolean;
+    pad: string;
+    fillErr: number;
+    lift: number | null;
+    /** True while the pre-reload document is still the one probed. */
+    stale: boolean;
+}
+
+// The visible bottom row's edge: the composer when a session is open,
+// otherwise the app column's content-box bottom (the trim's own lower
+// edge — the composer starts hidden).
+const PROBE_SOURCE = `(() => {
+    const app = document.querySelector('.app-container');
+    const cs = getComputedStyle(app);
+    const rect = app.getBoundingClientRect();
+    const bar = document.querySelector('.input-bar-container');
+    const contentBottom =
+        rect.bottom -
+        parseFloat(cs.paddingBottom) -
+        parseFloat(cs.borderBottomWidth);
+    const lift =
+        bar && bar.offsetParent !== null
+            ? window.innerHeight - bar.getBoundingClientRect().bottom
+            : window.innerHeight - contentBottom;
+    return {
+        desktop: document.documentElement.hasAttribute('data-phi-desktop'),
+        pad: cs.paddingBottom,
+        fillErr: Math.abs(rect.height - window.innerHeight),
+        lift,
+        stale: !!window.__phiPreReload,
+    };
+})()`;
+
 test('the bottom row keeps a Dock safe-area trim on macOS (and only there)', async () => {
     const testInfo = test.info();
     const paths = ownedPaths();
@@ -78,6 +116,12 @@ test('the bottom row keeps a Dock safe-area trim on macOS (and only there)', asy
         executablePath: electronBinary(),
         args: [
             '.',
+            // Chromium's OSCrypt key lives in the login keychain. A fixture
+            // HOME has no keychain, so without the mock the first
+            // SecItemAdd blocks the main process on a keychain dialog and
+            // the launch never completes. Nothing in this spec reads the
+            // real keychain.
+            '--use-mock-keychain',
             '--server',
             phi.url,
             `--user-data-dir=${join(paths.appData, 'phi-client')}`,
@@ -88,70 +132,33 @@ test('the bottom row keeps a Dock safe-area trim on macOS (and only there)', asy
     });
     try {
         // The active body view is the retained Phi page marked ?desktop=1.
-        const findBody = (): Promise<BodyWebContents | null> =>
-            app.evaluate(
-                (api: {
-                    webContents: {
-                        getAllWebContents: () => BodyWebContents[];
-                    };
-                }) =>
-                    api.webContents
-                        .getAllWebContents()
-                        .find((wc) => wc.getURL().includes('desktop=1')) ??
-                    null,
-            );
-        const refindBody = async (): Promise<BodyWebContents> => {
-            for (let attempt = 0; attempt < 120; attempt += 1) {
-                const found = await findBody();
-                if (found) return found;
-                await new Promise((r) => setTimeout(r, 500));
-            }
-            throw new Error('body view (?desktop=1) never appeared');
-        };
-        const liveBody = await refindBody();
+        // Every body read runs in the main process: app.evaluate returns
+        // serializable data, never a live WebContents handle.
+        const inBody = <T>(code: string): Promise<T | null> =>
+            app.evaluate(async (api: BodyApi, source: string) => {
+                const wc = api.webContents
+                    .getAllWebContents()
+                    .find((w) => w.getURL().includes('desktop=1'));
+                if (!wc) return null;
+                return (await wc.executeJavaScript(source)) as T | null;
+            }, code);
+        const probe = (): Promise<TrimProbe | null> =>
+            inBody<TrimProbe>(PROBE_SOURCE);
 
-        interface TrimProbe {
-            desktop: boolean;
-            pad: string;
-            fillErr: number;
-            lift: number | null;
-            fastModeSafe: string;
-        }
-        const probe = (wc: BodyWebContents): Promise<TrimProbe> =>
-            wc.executeJavaScript(`(() => {
-                const app = document.querySelector('.app-container');
-                const cs = getComputedStyle(app);
-                const rect = app.getBoundingClientRect();
-                const bar = document.querySelector('.input-bar-container');
-                // The visible bottom row's edge: the composer when a session
-                // is open, otherwise the app column's content-box bottom
-                // (the trim's own lower edge — the composer starts hidden).
-                const contentBottom =
-                    rect.bottom -
-                    parseFloat(cs.paddingBottom) -
-                    parseFloat(cs.borderBottomWidth);
-                const lift =
-                    bar && bar.offsetParent !== null
-                        ? window.innerHeight -
-                          bar.getBoundingClientRect().bottom
-                        : window.innerHeight - contentBottom;
-                return {
-                    desktop: document.documentElement.hasAttribute(
-                        'data-phi-desktop',
-                    ),
-                    pad: cs.paddingBottom,
-                    fillErr: Math.abs(rect.height - window.innerHeight),
-                    lift,
-                    fastModeSafe: '',
-                };
-            })()`) as Promise<TrimProbe>;
+        await expect.poll(() => probe(), { timeout: 60_000 }).not.toBeNull();
 
         // Content zoom scales user CSS like page CSS: the expected trim is
         // TRIM_PX * the body view's zoom factor (fresh fixture = default).
-        const zoomFactor = liveBody.getZoomFactor?.() ?? 1;
+        const zoomFactor = await app.evaluate(
+            async (api: BodyApi) =>
+                api.webContents
+                    .getAllWebContents()
+                    .find((w) => w.getURL().includes('desktop=1'))
+                    ?.getZoomFactor?.() ?? null,
+        );
         const expected = TRIM_PX * (zoomFactor || 1);
 
-        const first = await probe(liveBody);
+        const first = (await probe()) as TrimProbe;
         expect(first.desktop, 'desktop-hosted page marker').toBe(true);
 
         if (IS_MAC) {
@@ -163,27 +170,31 @@ test('the bottom row keeps a Dock safe-area trim on macOS (and only there)', asy
 
             // Reloads replace the document (and the injected sheet with
             // it): the installer's did-finish-load re-arm must bring it
-            // back.
-            await liveBody
-                .executeJavaScript('location.reload()')
-                .catch(() => {});
-            await new Promise((r) => setTimeout(r, 2000));
-            const afterReload = await probe(await refindBody());
-            expect(parseFloat(afterReload.pad)).toBeCloseTo(expected, 0);
+            // back. The marker disappears with the old document, and the
+            // re-inserted sheet applies asynchronously after load.
+            await inBody(
+                'window.__phiPreReload = true; location.reload(); true',
+            );
+            await expect
+                .poll(async () => (await probe())?.stale, { timeout: 30_000 })
+                .toBe(false);
+            await expect
+                .poll(async () => parseFloat((await probe())?.pad ?? ''), {
+                    timeout: 10_000,
+                })
+                .toBeCloseTo(expected, 0);
 
             // Low power mode only kills effects and throttles rAF: with
             // the controller's fast-mode class forced on, the static
             // padding must be untouched.
-            const afterFast = await (
-                await refindBody()
-            ).executeJavaScript(`(() => {
+            const afterFast = await inBody<string>(`(() => {
                 document.body.classList.add('fast-mode');
                 document.documentElement.setAttribute(
                     'data-phi-desktop-low-power', 'true');
                 return getComputedStyle(
                     document.querySelector('.app-container')).paddingBottom;
             })()`);
-            expect(parseFloat(afterFast as string)).toBeCloseTo(expected, 0);
+            expect(parseFloat(afterFast ?? '')).toBeCloseTo(expected, 0);
         } else {
             // Everywhere else: no injected sheet, no trim — the composer
             // keeps its authored geometry down to the window bottom.
@@ -192,24 +203,20 @@ test('the bottom row keeps a Dock safe-area trim on macOS (and only there)', asy
 
         // The rail shares the window's bottom edge (its add button):
         // same trim on macOS, none elsewhere.
-        const railPad = await app.evaluate(
-            async (api: {
-                webContents: { getAllWebContents: () => BodyWebContents[] };
-            }) => {
-                const rail = api.webContents
-                    .getAllWebContents()
-                    .find((wc) => wc.getURL().includes('renderer.html'));
-                if (!rail) return null;
-                return (await rail.executeJavaScript(
-                    `(() => {
+        const railPad = await app.evaluate(async (api: BodyApi) => {
+            const rail = api.webContents
+                .getAllWebContents()
+                .find((wc) => wc.getURL().includes('renderer.html'));
+            if (!rail) return null;
+            return (await rail.executeJavaScript(
+                `(() => {
                         const rail = document.querySelector('#rail');
                         return rail
                             ? getComputedStyle(rail).paddingBottom
                             : null;
                     })()`,
-                )) as string | null;
-            },
-        );
+            )) as string | null;
+        });
         if (railPad !== null) {
             expect(parseFloat(railPad)).toBe(IS_MAC ? expected : 0);
         }
@@ -221,7 +228,9 @@ test('the bottom row keeps a Dock safe-area trim on macOS (and only there)', asy
                 BrowserWindow: {
                     getAllWindows: () => {
                         isDestroyed: () => boolean;
-                        capturePage: () => Promise<{ toDataURL: () => string }>;
+                        capturePage: () => Promise<{
+                            toDataURL: () => string;
+                        }>;
                     }[];
                 };
             }) => {
