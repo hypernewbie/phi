@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -38,6 +39,9 @@ type Pty struct {
 	closeOnce sync.Once
 	exitCode  int
 	resizeMu  sync.Mutex
+	// outputSeq counts reads that returned output. A redraw nudge waits
+	// for it to move: that is the application answering with a repaint.
+	outputSeq atomic.Uint64
 
 	// clipFile is the path of this session's clipboard shim file
 	// (e.g. /tmp/phi-shims-XXXX/clipboard.txt). Used by the API handler
@@ -362,6 +366,9 @@ func findKey(index map[string]int, key string, windowsCI bool) (int, bool) {
 
 func (p *Pty) Read(b []byte) (int, error) {
 	n, err := p.pt.Read(b)
+	if n > 0 {
+		p.outputSeq.Add(1)
+	}
 	if err != nil && runtime.GOOS != "windows" {
 		// Natural Unix exit leaves the master open until output is drained.
 		// Kill still closes it immediately to unblock a pending read.
@@ -457,7 +464,21 @@ func (p *Pty) Resize(cols, rows uint16) error {
 // committing it, and returns the commit/abort pair. A staging failure
 // refuses the physical resize. A physical failure abandons the stage.
 // The commit runs only after the physical resize succeeded.
+//
+// An equal-size resize is a redraw request and repaints a diff-rendering
+// foreground application (see resizeAndRefresh).
 func (p *Pty) ResizeRecorded(cols, rows uint16, stage func() (commit func() error, abort func(), err error)) error {
+	return p.resizeRecorded(cols, rows, stage, false)
+}
+
+// ResizeRecordedForRepaint is ResizeRecorded for a refresh-marked resize
+// whose caller dispatches the foreground repaint itself (the Pi bridge).
+// An equal-size request only signals: a nudge would repaint twice more.
+func (p *Pty) ResizeRecordedForRepaint(cols, rows uint16, stage func() (commit func() error, abort func(), err error)) error {
+	return p.resizeRecorded(cols, rows, stage, true)
+}
+
+func (p *Pty) resizeRecorded(cols, rows uint16, stage func() (commit func() error, abort func(), err error), repaintDispatched bool) error {
 	p.resizeMu.Lock()
 	defer p.resizeMu.Unlock()
 	var commit func() error
@@ -469,7 +490,7 @@ func (p *Pty) ResizeRecorded(cols, rows uint16, stage func() (commit func() erro
 			return err
 		}
 	}
-	if err := p.resizeAndRefresh(cols, rows); err != nil {
+	if err := p.resizeAndRefresh(cols, rows, repaintDispatched); err != nil {
 		if abort != nil {
 			abort()
 		}

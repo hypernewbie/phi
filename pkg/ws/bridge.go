@@ -185,8 +185,14 @@ func (c *Client) readPump(ctx context.Context, inst *pty.PTYInstance, manager *p
 				// Stage the resize marker at the pane's current output
 				// head so replay can order it against output. Staged
 				// before the PTY takes the new size, committed only
-				// after: bytes after the marker were produced under it.
-				resizeErr := inst.Pty.ResizeRecorded(uint16(cols), uint16(rows), func() (func() error, func(), error) {
+				// after: bytes after the marker were produced under it. A
+				// refresh-marked resize dispatches its own repaint, so an
+				// equal-size one must not also nudge the grid.
+				resize := inst.Pty.ResizeRecorded
+				if refreshID != "" {
+					resize = inst.Pty.ResizeRecordedForRepaint
+				}
+				resizeErr := resize(uint16(cols), uint16(rows), func() (func() error, func(), error) {
 					return hub.stageResizeForOwner(inst, uint16(cols), uint16(rows))
 				})
 				endResize(resizeErr)
