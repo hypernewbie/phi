@@ -212,13 +212,61 @@ func (t *paneTab) label() string {
 	if title == "" {
 		title = t.view.Title
 	}
+	// Same precedence as the web client: a pane nobody has named is its
+	// coder, not its working directory. A cwd is a location, and on
+	// Windows it is a long C:\... path.
 	if title == "" {
-		title = t.dir
+		title = t.coder
+	}
+	if title == "" {
+		title = t.view.Coder
+	}
+	if title == "" {
+		title = dirLabel(t.dir)
 	}
 	if title == "" {
 		title = t.key.ID
 	}
 	return menuLabel(title)
+}
+
+// dirLabel is the last path element of a directory, the final fallback
+// for a pane no coder names either. Both separators are honoured so a
+// Windows cwd is named, not printed.
+func dirLabel(dir string) string {
+	dir = strings.TrimRight(dir, "/\\")
+	if dir == "" {
+		return ""
+	}
+	if i := strings.LastIndexAny(dir, "/\\"); i >= 0 {
+		return dir[i+1:]
+	}
+	return dir
+}
+
+// metadataTitleIsPath reports whether a pane's OSC title is a location
+// rather than a name: an absolute or home-relative path, a Windows drive
+// or UNC path, a file URL, or a "user@host: ~/dir" prompt title.
+func metadataTitleIsPath(title string) bool {
+	t := strings.TrimSpace(title)
+	if t == "" {
+		return false
+	}
+	if strings.HasPrefix(t, "file://") {
+		return true
+	}
+	if host, rest, ok := strings.Cut(t, ": "); ok && host != "" && metadataTitleIsPath(rest) {
+		return true
+	}
+	if strings.HasPrefix(t, "/") || strings.HasPrefix(t, "~/") || strings.HasPrefix(t, `\`) {
+		return true
+	}
+	if len(t) >= 3 && t[1] == ':' && (t[2] == '\\' || t[2] == '/') {
+		if (t[0] >= 'a' && t[0] <= 'z') || (t[0] >= 'A' && t[0] <= 'Z') {
+			return true
+		}
+	}
+	return false
 }
 
 // serverData is the asynchronously loaded view of one saved server.
@@ -1182,7 +1230,13 @@ func (m *tuiModel) handlePaneEvent(ev paneEvent) tea.Cmd {
 			return tea.Quit
 		}
 	case paneMetadata:
-		if ev.Title != "" {
+		// An OSC title is the window-title convention of whatever runs in
+		// the pane: cmd.exe titles the console with the running command's
+		// C:\... path, and shells elsewhere use the cwd. It is adopted only
+		// for a pane nobody has named, and never when it is a path: the
+		// server's title (spawn name, session title, user rename) stands.
+		if ev.Title != "" && tab.title == "" && tab.view.Title == "" &&
+			!metadataTitleIsPath(ev.Title) {
 			tab.title = sanitizeMetadata(ev.Title)
 		}
 	case paneBridge:

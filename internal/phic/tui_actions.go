@@ -1042,11 +1042,11 @@ func (m *tuiModel) undoLastClose() tea.Cmd {
 }
 
 func (m *tuiModel) railHit(x int) (int, bool) {
-	offset := 3 // " Φ "
-	glyphs := serverGlyphs(m.servers)
-	for i, s := range m.servers {
-		label := " " + glyphs[i] + " " + m.railLabel(s) + " "
-		w := ansi.StringWidth(label)
+	// The brand precedes the chips; its width is measured, not counted by
+	// hand, so a brand change cannot shift the click targets.
+	offset := ansi.StringWidth(railLogoText + railNameText)
+	for i, chip := range m.railChips() {
+		w := ansi.StringWidth(chip)
 		if x >= offset && x < offset+w {
 			return i, true
 		}
@@ -1356,19 +1356,24 @@ func (m *tuiModel) spawnForCoder(coder string, mini bool, sessionID string, psi 
 		cols:      cols,
 		rows:      rows,
 	}
-	if len(titles) > 0 {
-		cap.title = titles[0]
-	} else if sessionID == "" {
-		name := coder
-		if d := m.current(); d != nil {
-			for _, c := range d.coders {
-				if c.ID == coder {
-					name = c.Name
-					break
-				}
+	name := coder
+	if d := m.current(); d != nil {
+		for _, c := range d.coders {
+			if c.ID == coder {
+				name = c.Name
+				break
 			}
 		}
+	}
+	switch {
+	case len(titles) > 0 && strings.TrimSpace(titles[0]) != "":
+		cap.title = titles[0]
+	case sessionID == "":
 		cap.title = "+ " + name
+	default:
+		// A resumed session whose title could not be derived still gets a
+		// name: never its directory, which on Windows is a C:\... path.
+		cap.title = name
 	}
 	m.pendingSpawn[origin] = true
 	return m.spawnCmd(cap)

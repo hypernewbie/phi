@@ -88,15 +88,21 @@ func (m *tuiModel) render() string {
 
 // ---- chrome ----
 
-func (m *tuiModel) renderRail() string {
-	logo, name := m.brandStyles(m.cpuTiers[m.currentOrigin()])
-	var b strings.Builder
-	b.WriteString(logo.Render(" Φ"))
-	b.WriteString(name.Render(" Phi "))
-	accent := m.accentColor()
+// The rail's leading brand, painted in two styles. Hit-testing measures
+// these exact strings, so the first server chip is found where it is
+// painted, never where a stale hand-count puts it.
+const (
+	railLogoText = " Φ"
+	railNameText = " Phi "
+)
+
+// railChips is every server's plain chip text in paint order: the same
+// text the renderer paints and railHit measures, so a click lands on the
+// chip it was aimed at.
+func (m *tuiModel) railChips() []string {
 	glyphs := serverGlyphs(m.servers)
+	chips := make([]string, len(m.servers))
 	for i, s := range m.servers {
-		label := m.railLabel(s)
 		glyph := glyphs[i]
 		if m.prefix && i < 9 {
 			// Prefix mode: show the 1-9 digit that jumps to this server
@@ -104,11 +110,24 @@ func (m *tuiModel) renderRail() string {
 			// server color; servers past 9 keep their Greek glyph.
 			glyph = string(rune('1' + i))
 		}
+		chips[i] = " " + glyph + " " + m.railLabel(s) + " "
+	}
+	return chips
+}
+
+func (m *tuiModel) renderRail() string {
+	logo, name := m.brandStyles(m.cpuTiers[m.currentOrigin()])
+	var b strings.Builder
+	b.WriteString(logo.Render(railLogoText))
+	b.WriteString(name.Render(railNameText))
+	accent := m.accentColor()
+	chips := m.railChips()
+	for i, s := range m.servers {
 		// Each server keeps its own highlight color: the live theme first,
 		// then the last-seen cached theme, otherwise neutral grey. The
 		// active server is a solid slab in its own color, mirroring the
 		// prefix bar; inactive servers show their color as text.
-		chip := " " + glyph + " " + label + " "
+		chip := chips[i]
 		if i == m.active {
 			bg := lg.Color("#888895")
 			if hex, ok := m.serverThemeHex(s); ok {
