@@ -65,17 +65,13 @@ func expandHome(path string) string {
 	return filepath.Join(home, strings.TrimPrefix(path, "~"))
 }
 
-// reportedHostname is the display host: the override when set, else the
-// kernel hostname.
+// ReportedHostname is the display host: the override when set, else the
+// system hostname.
 func ReportedHostname(cfg config.Config) string {
 	if override := strings.TrimSpace(cfg.HostnameOverride); override != "" {
 		return override
 	}
-	name, err := os.Hostname()
-	if err != nil || name == "" {
-		return "localhost"
-	}
-	return name
+	return systemHostname()
 }
 
 // testCustomBackendsDir points customBackendsDir() at a temp dir

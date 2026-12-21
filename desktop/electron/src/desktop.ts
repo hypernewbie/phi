@@ -352,6 +352,15 @@ interface AuthRequired {
   generation: number;
 }
 
+/** Trims trailing mDNS `.local` / `.local.` from an observed server hostname,
+ *  matching web `displayHostname` so config-sync and DOM observation agree and
+ *  do not churn `profiles.json` on macOS servers. */
+function normalizeObservedHostname(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/\.local\.?$/i, '') || trimmed;
+}
+
 export interface RemoteIdentity {
   hostname: string;
   accent: string;
@@ -1898,7 +1907,9 @@ export class DesktopHost {
       if (!observed || generation !== this.sessionGeneration) return null;
       const identity = {
         hostname:
-          typeof observed.hostname === 'string' ? observed.hostname : '',
+          typeof observed.hostname === 'string'
+            ? normalizeObservedHostname(observed.hostname)
+            : '',
         accent: typeof observed.accent === 'string' ? observed.accent : '',
         themeColor:
           typeof (observed as { themeColor?: unknown }).themeColor === 'string'
@@ -5586,7 +5597,9 @@ export class DesktopHost {
         ) => {
           if (!cfg || typeof cfg !== 'object') return;
           const rawHost =
-            typeof cfg.hostname === 'string' ? cfg.hostname.trim() : '';
+            typeof cfg.hostname === 'string'
+              ? normalizeObservedHostname(cfg.hostname)
+              : '';
           if (!rawHost) return;
           const rawTheme =
             typeof cfg.theme_color === 'string' ? cfg.theme_color.trim() : '';

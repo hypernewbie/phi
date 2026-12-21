@@ -1995,6 +1995,51 @@ describe('DesktopHost fake-Electron lifecycle', () => {
     win.finishClose();
   });
 
+  it('strips trailing .local when syncing server hostname from /api/config', async () => {
+    vi.stubGlobal('fetch', async (url: string | URL) => {
+      const u = url.toString();
+      if (u.includes('/api/config')) {
+        return {
+          status: 200,
+          ok: true,
+          text: async () =>
+            JSON.stringify({
+              hostname: 'CALLISTO.LOCAL',
+              workspaces: ['/Users/callisto/code/phi'],
+              active_cwd: '/Users/callisto/code/phi',
+              theme_color: 'indigo',
+            }),
+        } as Response;
+      }
+      return {
+        status: 200,
+        ok: true,
+        json: async () => ({ enabled: false }),
+      } as Response;
+    });
+
+    const host = new DesktopHost();
+    await host.start(primary);
+    const win = fake.FakeBrowserWindow.instances[0];
+    win.webContents.emit('did-finish-load');
+    host.handleLaunch([{ kind: 'server', value: 'http://callisto:7070/' }]);
+    await flush();
+
+    const fetchConfigHandler = fake.ipcHandlers.get('phi:server-config');
+    expect(fetchConfigHandler).toBeDefined();
+    await fetchConfigHandler?.({ sender: win.webContents });
+
+    const profile = host.controller
+      ?.state()
+      .profiles.find((p) => p.origin === 'http://callisto:7070/');
+    expect(profile).toBeDefined();
+    expect(profile?.name).toBe('CALLISTO');
+    expect(profile?.hostname).toBe('CALLISTO');
+    expect(host.observedIdentity.get(profile!.id)?.hostname).toBe('CALLISTO');
+
+    win.finishClose();
+  });
+
   it('silently authenticates and syncs TBAR by recovering credentials from body view localStorage on 401', async () => {
     const salt = Buffer.from('0123456789abcdef0123456789abcdef', 'hex');
     const verifier = Buffer.alloc(32, 0x42);

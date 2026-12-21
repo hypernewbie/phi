@@ -360,21 +360,18 @@ func readFile(path string) ([]byte, error) {
 func TestReportedHostname(t *testing.T) {
 	// Pure function on the Config value — no disk touch, so no
 	// withTempConfig needed.
-	osHost, _ := os.Hostname()
-	if osHost == "" {
-		osHost = "localhost"
-	}
+	defaultHost := systemHostname()
 	cases := []struct {
 		name     string
 		override string
 		want     string
 	}{
-		{"blank falls back to OS hostname", "", osHost},
-		{"override wins over OS hostname", "example.com", "example.com"},
+		{"blank falls back to system hostname", "", defaultHost},
+		{"override wins over system hostname", "example.com", "example.com"},
 		{"label reported verbatim, no port stripping", "example.com:8080", "example.com:8080"},
 		{"free-form label reported verbatim", "dusty_potato", "dusty_potato"},
 		{"codename with colon reported verbatim", "homelab:gw", "homelab:gw"},
-		{"whitespace-only override falls back", "   ", osHost},
+		{"whitespace-only override falls back", "   ", defaultHost},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
