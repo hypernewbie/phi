@@ -28,116 +28,147 @@ type Model struct {
 
 // ErrHaikuNotSupported indicates that Claude Haiku was requested but is not
 // available in the Antigravity (agy) catalog.
-var ErrHaikuNotSupported = errors.New("claude haiku is not supported by antigravity; available Claude models: claude-sonnet-5-5-*, claude-opus-5-5-*")
+var ErrHaikuNotSupported = errors.New("claude haiku is not supported by antigravity; available Claude models: claude-opus-5-5-*, claude-sonnet-5-5-*")
 
 // ErrModelNotFound indicates that the requested model slug is not recognized.
 var ErrModelNotFound = errors.New("model not recognized")
 
-// verifiedCatalog contains the verified Antigravity (agy) models as reported by
-// the live agy CLI and agy_model_support_plan.md.
+// verifiedCatalog contains the verified Antigravity (agy) models in the exact
+// canonical order reported by `agy models`.
 var verifiedCatalog = []Model{
 	{
-		Slug:        "gemini-4-argon-high",
-		DisplayName: "Gemini 4 Argon (High)",
+		Slug:        "gemini-4-neon-high",
+		DisplayName: "Gemini Neon (High)",
 		Vendor:      "Google",
-		Family:      "gemini-4-argon",
+		Family:      "gemini-4-neon",
 		Effort:      EffortHigh,
-		Description: "Gemini 4 Argon with high reasoning effort",
+		Description: "Gemini Neon with high reasoning effort (default)",
 	},
 	{
-		Slug:        "gemini-4-argon-medium",
-		DisplayName: "Gemini 4 Argon (Medium)",
+		Slug:        "gemini-4-neon-xhigh",
+		DisplayName: "Gemini Neon (XHigh)",
 		Vendor:      "Google",
-		Family:      "gemini-4-argon",
+		Family:      "gemini-4-neon",
+		Effort:      EffortXHigh,
+		Description: "Gemini Neon with extra-high reasoning effort",
+	},
+	{
+		Slug:        "gemini-4-neon-medium",
+		DisplayName: "Gemini Neon (Medium)",
+		Vendor:      "Google",
+		Family:      "gemini-4-neon",
 		Effort:      EffortMedium,
-		Description: "Gemini 4 Argon with medium reasoning effort (default)",
+		Description: "Gemini Neon with medium reasoning effort",
 	},
 	{
-		Slug:        "gemini-4-argon-low",
-		DisplayName: "Gemini 4 Argon (Low)",
+		Slug:        "gemini-4-neon-low",
+		DisplayName: "Gemini Neon (Low)",
 		Vendor:      "Google",
-		Family:      "gemini-4-argon",
+		Family:      "gemini-4-neon",
 		Effort:      EffortLow,
-		Description: "Gemini 4 Argon with low reasoning effort",
+		Description: "Gemini Neon with low reasoning effort",
+	},
+	{
+		Slug:        "gemini-4-carbon-medium",
+		DisplayName: "Gemini Carbon (Medium)",
+		Vendor:      "Google",
+		Family:      "gemini-4-carbon",
+		Effort:      EffortMedium,
+		Description: "Gemini Carbon with medium reasoning effort (default)",
+	},
+	{
+		Slug:        "gemini-4-carbon-high",
+		DisplayName: "Gemini Carbon (High)",
+		Vendor:      "Google",
+		Family:      "gemini-4-carbon",
+		Effort:      EffortHigh,
+		Description: "Gemini Carbon with high reasoning effort",
+	},
+	{
+		Slug:        "gemini-4-carbon-low",
+		DisplayName: "Gemini Carbon (Low)",
+		Vendor:      "Google",
+		Family:      "gemini-4-carbon",
+		Effort:      EffortLow,
+		Description: "Gemini Carbon with low reasoning effort",
+	},
+	{
+		Slug:        "gemini-helium-high",
+		DisplayName: "Gemini Helium (High)",
+		Vendor:      "Google",
+		Family:      "gemini-helium",
+		Effort:      EffortHigh,
+		Description: "Gemini Helium with high reasoning effort (default)",
+	},
+	{
+		Slug:        "gemini-helium-xhigh",
+		DisplayName: "Gemini Helium (XHigh)",
+		Vendor:      "Google",
+		Family:      "gemini-helium",
+		Effort:      EffortXHigh,
+		Description: "Gemini Helium with extra-high reasoning effort",
+	},
+	{
+		Slug:        "gemini-helium-medium",
+		DisplayName: "Gemini Helium (Medium)",
+		Vendor:      "Google",
+		Family:      "gemini-helium",
+		Effort:      EffortMedium,
+		Description: "Gemini Helium with medium reasoning effort",
+	},
+	{
+		Slug:        "gemini-helium-low",
+		DisplayName: "Gemini Helium (Low)",
+		Vendor:      "Google",
+		Family:      "gemini-helium",
+		Effort:      EffortLow,
+		Description: "Gemini Helium with low reasoning effort",
 	},
 	{
 		Slug:        "gemini-4-hydrogen-high",
-		DisplayName: "Gemini 4 Hydrogen (High)",
+		DisplayName: "Gemini Hydrogen (High)",
 		Vendor:      "Google",
 		Family:      "gemini-4-hydrogen",
 		Effort:      EffortHigh,
-		Description: "Gemini 4 Hydrogen with high reasoning effort",
+		Description: "Gemini Hydrogen with high reasoning effort (default)",
 	},
 	{
 		Slug:        "gemini-4-hydrogen-xhigh",
-		DisplayName: "Gemini 4 Hydrogen (XHigh)",
+		DisplayName: "Gemini Hydrogen (XHigh)",
 		Vendor:      "Google",
 		Family:      "gemini-4-hydrogen",
 		Effort:      EffortXHigh,
-		Description: "Gemini 4 Hydrogen with extra-high reasoning effort",
+		Description: "Gemini Hydrogen with extra-high reasoning effort",
 	},
 	{
 		Slug:        "gemini-4-hydrogen-medium",
-		DisplayName: "Gemini 4 Hydrogen (Medium)",
+		DisplayName: "Gemini Hydrogen (Medium)",
 		Vendor:      "Google",
 		Family:      "gemini-4-hydrogen",
 		Effort:      EffortMedium,
-		Description: "Gemini 4 Hydrogen with medium reasoning effort (default)",
+		Description: "Gemini Hydrogen with medium reasoning effort",
 	},
 	{
 		Slug:        "gemini-4-hydrogen-low",
-		DisplayName: "Gemini 4 Hydrogen (Low)",
+		DisplayName: "Gemini Hydrogen (Low)",
 		Vendor:      "Google",
 		Family:      "gemini-4-hydrogen",
 		Effort:      EffortLow,
-		Description: "Gemini 4 Hydrogen with low reasoning effort",
+		Description: "Gemini Hydrogen with low reasoning effort",
 	},
 	{
-		Slug:        "gemini-pro-orchestrator-g1-pro",
-		DisplayName: "Orchestrator (Argon)",
+		Slug:        "gemini-pro-orchestrator-neon",
+		DisplayName: "Orchestrator (Neon)",
 		Vendor:      "Google",
 		Family:      "gemini-pro-orchestrator",
-		Description: "Orchestrator model (Argon)",
+		Description: "Orchestrator model (Neon planner)",
 	},
 	{
-		Slug:        "gemini-3.8-flash-high",
-		DisplayName: "Gemini 3.8 Flash (High)",
+		Slug:        "gemini-pro-orchestrator",
+		DisplayName: "Orchestrator (Carbon)",
 		Vendor:      "Google",
-		Family:      "gemini-3.8-flash",
-		Effort:      EffortHigh,
-		Description: "Gemini 3.8 Flash with high reasoning effort",
-	},
-	{
-		Slug:        "gemini-3.8-flash-medium",
-		DisplayName: "Gemini 3.8 Flash (Medium)",
-		Vendor:      "Google",
-		Family:      "gemini-3.8-flash",
-		Effort:      EffortMedium,
-		Description: "Gemini 3.8 Flash with medium reasoning effort (default)",
-	},
-	{
-		Slug:        "gemini-3.8-flash-low",
-		DisplayName: "Gemini 3.8 Flash (Low)",
-		Vendor:      "Google",
-		Family:      "gemini-3.8-flash",
-		Effort:      EffortLow,
-		Description: "Gemini 3.8 Flash with low reasoning effort",
-	},
-	{
-		Slug:        "claude-opus-5-5-high",
-		DisplayName: "Claude Opus 5.5 (High)",
-		Vendor:      "Anthropic",
-		Family:      "claude-5.5-opus",
-		Effort:      EffortHigh,
-		Description: "Claude Opus 5.5 with high reasoning effort",
-	},
-	{
-		Slug:        "claude-opus-5-5-medium",
-		DisplayName: "Claude Opus 5.5 (Medium)",
-		Vendor:      "Anthropic",
-		Family:      "claude-5.5-opus",
-		Effort:      EffortMedium,
-		Description: "Claude Opus 5.5 with medium reasoning effort (default)",
+		Family:      "gemini-pro-orchestrator",
+		Description: "Orchestrator model (Carbon planner)",
 	},
 	{
 		Slug:        "claude-opus-5-5-low",
@@ -148,20 +179,20 @@ var verifiedCatalog = []Model{
 		Description: "Claude Opus 5.5 with low reasoning effort",
 	},
 	{
-		Slug:        "claude-sonnet-5-5-high",
-		DisplayName: "Claude Sonnet 5.5 (High)",
+		Slug:        "claude-opus-5-5-medium",
+		DisplayName: "Claude Opus 5.5 (Medium)",
 		Vendor:      "Anthropic",
-		Family:      "claude-5.5-sonnet",
-		Effort:      EffortHigh,
-		Description: "Claude Sonnet 5.5 with high reasoning effort",
+		Family:      "claude-5.5-opus",
+		Effort:      EffortMedium,
+		Description: "Claude Opus 5.5 with medium reasoning effort (default)",
 	},
 	{
-		Slug:        "claude-sonnet-5-5-medium",
-		DisplayName: "Claude Sonnet 5.5 (Medium)",
+		Slug:        "claude-opus-5-5-high",
+		DisplayName: "Claude Opus 5.5 (High)",
 		Vendor:      "Anthropic",
-		Family:      "claude-5.5-sonnet",
-		Effort:      EffortMedium,
-		Description: "Claude Sonnet 5.5 with medium reasoning effort (default)",
+		Family:      "claude-5.5-opus",
+		Effort:      EffortHigh,
+		Description: "Claude Opus 5.5 with high reasoning effort",
 	},
 	{
 		Slug:        "claude-sonnet-5-5-low",
@@ -172,24 +203,65 @@ var verifiedCatalog = []Model{
 		Description: "Claude Sonnet 5.5 with low reasoning effort",
 	},
 	{
-		Slug:        "gpt-oss-120b-medium",
-		DisplayName: "GPT-OSS 120B (Medium)",
-		Vendor:      "OpenAI",
-		Family:      "gpt-oss-120b",
+		Slug:        "claude-sonnet-5-5-medium",
+		DisplayName: "Claude Sonnet 5.5 (Medium)",
+		Vendor:      "Anthropic",
+		Family:      "claude-5.5-sonnet",
 		Effort:      EffortMedium,
-		Description: "Open-weight 120B model on Antigravity",
+		Description: "Claude Sonnet 5.5 with medium reasoning effort (default)",
+	},
+	{
+		Slug:        "claude-sonnet-5-5-high",
+		DisplayName: "Claude Sonnet 5.5 (High)",
+		Vendor:      "Anthropic",
+		Family:      "claude-5.5-sonnet",
+		Effort:      EffortHigh,
+		Description: "Claude Sonnet 5.5 with high reasoning effort",
 	},
 }
 
 // aliasMap normalizes common variants and base model names to exact verified slugs.
 var aliasMap = map[string]string{
-	// Gemini base models default to medium effort
-	"gemini-4-argon":        "gemini-4-argon-medium",
-	"gemini-4-argon-med":    "gemini-4-argon-medium",
-	"gemini-4-hydrogen":     "gemini-4-hydrogen-medium",
-	"gemini-4-hydrogen-med": "gemini-4-hydrogen-medium",
-	"gemini-3.8-flash":      "gemini-3.8-flash-medium",
-	"gemini-3.8-flash-med":  "gemini-3.8-flash-medium",
+	// Gemini Neon (defaults to high)
+	"gemini-4-neon":       "gemini-4-neon-high",
+	"gemini-4-neon-med":   "gemini-4-neon-medium",
+	"gemini-4-neon-extra": "gemini-4-neon-xhigh",
+	"gemini-neon":         "gemini-4-neon-high",
+	"gemini-neon-high":    "gemini-4-neon-high",
+	"gemini-neon-xhigh":   "gemini-4-neon-xhigh",
+	"gemini-neon-medium":  "gemini-4-neon-medium",
+	"gemini-neon-med":     "gemini-4-neon-medium",
+	"gemini-neon-low":     "gemini-4-neon-low",
+
+	// Gemini Carbon (defaults to medium)
+	"gemini-4-carbon":      "gemini-4-carbon-medium",
+	"gemini-4-carbon-med":  "gemini-4-carbon-medium",
+	"gemini-carbon":        "gemini-4-carbon-medium",
+	"gemini-carbon-medium": "gemini-4-carbon-medium",
+	"gemini-carbon-med":    "gemini-4-carbon-medium",
+	"gemini-carbon-high":   "gemini-4-carbon-high",
+	"gemini-carbon-low":    "gemini-4-carbon-low",
+
+	// Gemini Helium (defaults to high)
+	"gemini-helium":       "gemini-helium-high",
+	"gemini-helium-med":   "gemini-helium-medium",
+	"gemini-helium-extra": "gemini-helium-xhigh",
+
+	// Gemini Hydrogen (defaults to high)
+	"gemini-4-hydrogen":       "gemini-4-hydrogen-high",
+	"gemini-4-hydrogen-med":   "gemini-4-hydrogen-medium",
+	"gemini-4-hydrogen-extra": "gemini-4-hydrogen-xhigh",
+	"gemini-hydrogen":         "gemini-4-hydrogen-high",
+	"gemini-hydrogen-high":    "gemini-4-hydrogen-high",
+	"gemini-hydrogen-xhigh":   "gemini-4-hydrogen-xhigh",
+	"gemini-hydrogen-medium":  "gemini-4-hydrogen-medium",
+	"gemini-hydrogen-med":     "gemini-4-hydrogen-medium",
+	"gemini-hydrogen-low":     "gemini-4-hydrogen-low",
+
+	// Orchestrator variants
+	"orchestrator":        "gemini-pro-orchestrator-neon",
+	"orchestrator-neon":   "gemini-pro-orchestrator-neon",
+	"orchestrator-carbon": "gemini-pro-orchestrator",
 
 	// Claude Sonnet variants
 	"claude-5.5-sonnet":        "claude-sonnet-5-5-medium",
@@ -208,10 +280,6 @@ var aliasMap = map[string]string{
 	"claude-5.5-opus-low":    "claude-opus-5-5-low",
 	"claude-opus-5-5":        "claude-opus-5-5-medium",
 	"claude-opus-5-5-med":    "claude-opus-5-5-medium",
-
-	// GPT-OSS base variant
-	"gpt-oss-120b":     "gpt-oss-120b-medium",
-	"gpt-oss-120b-med": "gpt-oss-120b-medium",
 }
 
 var catalogBySlug map[string]Model

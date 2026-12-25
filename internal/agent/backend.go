@@ -60,7 +60,7 @@ func ExtractModel(args []string) (string, bool) {
 }
 
 // FormatModelCommand formats a canonical /model slash command string without trailing delimiter.
-// Example: "/model gemini-4-argon-high"
+// Example: "/model gemini-4-neon-high"
 func FormatModelCommand(modelSlug string) (string, error) {
 	canonical, err := NormalizeSlug(modelSlug)
 	if err != nil {
@@ -71,7 +71,7 @@ func FormatModelCommand(modelSlug string) (string, error) {
 
 // FormatModelSlashInput formats a canonical /model slash command with a carriage return
 // for terminal injection.
-// Example: "/model gemini-4-argon-high\r"
+// Example: "/model gemini-4-neon-high\r"
 func FormatModelSlashInput(modelSlug string) (string, error) {
 	cmd, err := FormatModelCommand(modelSlug)
 	if err != nil {
@@ -80,7 +80,7 @@ func FormatModelSlashInput(modelSlug string) (string, error) {
 	return cmd + "\r", nil
 }
 
-// ParseModelCommand parses a slash command string (e.g. "/model gemini-4-argon-high\r"),
+// ParseModelCommand parses a slash command string (e.g. "/model gemini-4-neon-high\r"),
 // validates the model argument against the catalog, and returns the canonical model slug.
 func ParseModelCommand(input string) (string, error) {
 	trimmed := strings.TrimRight(input, "\r\n")

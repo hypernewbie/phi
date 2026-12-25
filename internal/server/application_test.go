@@ -194,63 +194,102 @@ func TestHandleModelPresets_AddEditAndDelete(t *testing.T) {
 	}
 }
 
-func TestHandleModelPresets_AgyCatalogValidationAndNormalization(t *testing.T) {
+func TestHandleModelPresets_AgyFixedAndNotCustomizable(t *testing.T) {
 	withTempConfig(t)
 
-	// 1. Alias normalization: adding "gemini-4-argon" normalizes to "gemini-4-argon-medium"
-	body := strings.NewReader(`{"coder":"agy","model":"gemini-4-argon"}`)
-	req := httptest.NewRequest(http.MethodPost, "/api/config/models", body)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	testServer.handleModelPresets(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("POST status: want 200, got %d - %s", w.Code, w.Body.String())
+	// Adding, editing, and deleting agy models must all be rejected because
+	// the agy list is fixed to the verified catalog.
+	for _, tc := range []struct {
+		name   string
+		method string
+		body   string
+	}{
+		{"add valid catalog slug", http.MethodPost, `{"coder":"agy","model":"gemini-4-neon-high"}`},
+		{"add alias", http.MethodPost, `{"coder":"agy","model":"gemini-4-neon"}`},
+		{"add haiku", http.MethodPost, `{"coder":"agy","model":"claude-5.5-haiku"}`},
+		{"add unknown", http.MethodPost, `{"coder":"agy","model":"completely-unknown-model"}`},
+		{"edit catalog slug", http.MethodPost, `{"coder":"agy","old_model":"gemini-4-neon-high","model":"gemini-helium-high"}`},
+		{"delete catalog slug", http.MethodDelete, `{"coder":"agy","model":"gemini-4-neon-high"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "/api/config/models", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			testServer.handleModelPresets(w, req)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("%s: want status 400, got %d (%s)", tc.name, w.Code, w.Body.String())
+			}
+		})
 	}
 
+	// Served agy list always matches the real catalog verbatim.
 	cfg := testServer.loadConfig()
-	if !containsString(cfg.ModelPresets["agy"], "gemini-4-argon-medium") {
-		t.Errorf("normalized model not found in agy presets: %v", cfg.ModelPresets["agy"])
+	if !containsString(cfg.ModelPresets["agy"], "gemini-4-neon-high") || !containsString(cfg.ModelPresets["agy"], "gemini-helium-xhigh") {
+		t.Fatalf("expected updated agy catalog models, got %v", cfg.ModelPresets["agy"])
 	}
-	if containsString(cfg.ModelPresets["agy"], "gemini-4-argon") {
-		t.Error("raw unnormalized alias should not be saved in agy presets")
+	if containsString(cfg.ModelPresets["agy"], "gemini-4-argon-high") || containsString(cfg.ModelPresets["agy"], "gpt-oss-120b-medium") {
+		t.Fatalf("retired agy models must not be served: %v", cfg.ModelPresets["agy"])
+	}
+}
+
+func TestConfigExportImportModels_IgnoresAgy(t *testing.T) {
+	withTempConfig(t)
+
+	// Export omits agy.
+	reqExport := httptest.NewRequest(http.MethodGet, "/api/config/export-models", nil)
+	wExport := httptest.NewRecorder()
+	testServer.handleConfigExportModels(wExport, reqExport)
+	if wExport.Code != http.StatusOK {
+		t.Fatalf("export status %d", wExport.Code)
+	}
+	var exportRes struct {
+		Config string `json:"config"`
+	}
+	if err := json.NewDecoder(wExport.Body).Decode(&exportRes); err != nil {
+		t.Fatalf("decode export: %v", err)
+	}
+	decoded, err := DecodeConfigData(exportRes.Config, "PHIMODELS")
+	if err != nil {
+		t.Fatalf("DecodeConfigData: %v", err)
+	}
+	var payload struct {
+		ModelPresets ModelPresetsMap `json:"model_presets"`
+	}
+	if err := json.Unmarshal(decoded, &payload); err != nil {
+		t.Fatalf("unmarshal decoded export: %v", err)
+	}
+	if _, exists := payload.ModelPresets["agy"]; exists {
+		t.Fatalf("exported model_presets must not include agy, got %v", payload.ModelPresets["agy"])
 	}
 
-	// 2. Reject Claude Haiku
-	body = strings.NewReader(`{"coder":"agy","model":"claude-5.5-haiku"}`)
-	req = httptest.NewRequest(http.MethodPost, "/api/config/models", body)
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	testServer.handleModelPresets(w, req)
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("POST claude haiku status: want 400, got %d", w.Code)
+	// Importing a blob containing custom/stale agy presets must ignore agy
+	// while still importing other coders.
+	encoded, err := EncodeConfigData("PHIMODELS", map[string]any{
+		"model_presets": map[string][]string{
+			"agy": {"stale-custom-model", "gemini-4-argon-high"},
+			"pi":  {"imported-pi-model"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("EncodeConfigData: %v", err)
+	}
+	body, _ := json.Marshal(map[string]string{"config": encoded})
+	reqImport := httptest.NewRequest(http.MethodPost, "/api/config/import-models", strings.NewReader(string(body)))
+	wImport := httptest.NewRecorder()
+	testServer.handleConfigImportModels(wImport, reqImport)
+	if wImport.Code != http.StatusOK {
+		t.Fatalf("import status %d: %s", wImport.Code, wImport.Body.String())
 	}
 
-	// 3. Reject unknown model
-	body = strings.NewReader(`{"coder":"agy","model":"completely-unknown-model"}`)
-	req = httptest.NewRequest(http.MethodPost, "/api/config/models", body)
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	testServer.handleModelPresets(w, req)
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("POST unknown model status: want 400, got %d", w.Code)
+	loaded := testServer.loadConfig()
+	if len(loaded.ModelPresets["pi"]) != 1 || loaded.ModelPresets["pi"][0] != "imported-pi-model" {
+		t.Fatalf("pi models were not imported: %v", loaded.ModelPresets["pi"])
 	}
-
-	// 4. Delete via alias "gemini-4-argon" removes "gemini-4-argon-medium"
-	body = strings.NewReader(`{"coder":"agy","model":"gemini-4-argon"}`)
-	req = httptest.NewRequest(http.MethodDelete, "/api/config/models", body)
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	testServer.handleModelPresets(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("DELETE status: want 200, got %d - %s", w.Code, w.Body.String())
+	if containsString(loaded.ModelPresets["agy"], "stale-custom-model") || containsString(loaded.ModelPresets["agy"], "gemini-4-argon-high") {
+		t.Fatalf("imported agy presets leaked into config: %v", loaded.ModelPresets["agy"])
 	}
-
-	cfg = testServer.loadConfig()
-	// The served agy options always contain the verified catalog (the
-	// dropup offers the allowlist itself), so a deleted catalog slug
-	// reappears via catalog completion — delete only drops stored extras.
-	if !containsString(cfg.ModelPresets["agy"], "gemini-4-argon-medium") {
-		t.Error("catalog slug should be served after delete via catalog completion")
+	if !containsString(loaded.ModelPresets["agy"], "gemini-4-neon-high") {
+		t.Fatalf("expected canonical agy catalog after import, got %v", loaded.ModelPresets["agy"])
 	}
 }
 

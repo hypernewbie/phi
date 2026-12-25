@@ -17880,6 +17880,8 @@ export class TabManager {
         return projectWorktreeLabel(cwd);
     }
     async addModelPreset(backend) {
+        if (backend === 'agy')
+            return;
         const values = await this.app.openConfigEditor({
             title: 'Add Model Preset',
             subtitle: `Saved under ${backend}. Use the exact model identifier your backend expects.`,
@@ -17915,6 +17917,8 @@ export class TabManager {
         }
     }
     async editModelPreset(backend, model) {
+        if (backend === 'agy')
+            return;
         const values = await this.app.openConfigEditor({
             title: 'Edit Model Preset',
             subtitle: `Update the saved model identifier for ${backend}.`,
@@ -18061,12 +18065,16 @@ export class TabManager {
         if (!activeTab)
             return;
         const backend = activeTab.coder;
+        const isFixedModelList = backend === 'agy';
         const allPresets = this.app.modelPresets || {};
-        const modelPresets = [...(allPresets[backend] || [])].sort((a, b) => a.localeCompare(b));
+        const rawPresets = [...(allPresets[backend] || [])];
+        const modelPresets = isFixedModelList
+            ? rawPresets
+            : rawPresets.sort((a, b) => a.localeCompare(b));
         // 1. Header
         const header = document.createElement('div');
         header.className = 'dropup-header';
-        header.innerText = 'Model Presets';
+        header.innerText = isFixedModelList ? 'Models' : 'Model Presets';
         dropup.appendChild(header);
         // 2. Render preset rows
         modelPresets.forEach((model) => {
@@ -18195,54 +18203,58 @@ export class TabManager {
                 dropup.classList.add('hidden');
             });
             row.appendChild(btn);
-            const actionsContainer = document.createElement('div');
-            actionsContainer.className = 'dropup-row-actions';
-            const editBtn = document.createElement('button');
-            editBtn.className = 'dropup-action-btn dropup-edit-btn';
-            editBtn.innerHTML = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 12px; height: 12px;"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`;
-            editBtn.title = `Edit model preset ${model}`;
-            editBtn.addEventListener('click', async (e) => {
-                e.stopPropagation();
-                await this.editModelPreset(backend, model);
-            });
-            actionsContainer.appendChild(editBtn);
-            const delBtn = document.createElement('button');
-            delBtn.className = 'dropup-action-btn dropup-del-btn';
-            delBtn.innerHTML = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 12px; height: 12px;"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>`;
-            delBtn.title = `Delete model preset ${model}`;
-            delBtn.addEventListener('click', async (e) => {
-                e.stopPropagation();
-                if (confirm(`Remove model preset "${model}"?`)) {
-                    try {
-                        await fetch('/api/config/models', {
-                            method: 'DELETE',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ model, coder: backend }),
-                        });
-                        await this.app.sessionsManager.loadConfig();
+            if (!isFixedModelList) {
+                const actionsContainer = document.createElement('div');
+                actionsContainer.className = 'dropup-row-actions';
+                const editBtn = document.createElement('button');
+                editBtn.className = 'dropup-action-btn dropup-edit-btn';
+                editBtn.innerHTML = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 12px; height: 12px;"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`;
+                editBtn.title = `Edit model preset ${model}`;
+                editBtn.addEventListener('click', async (e) => {
+                    e.stopPropagation();
+                    await this.editModelPreset(backend, model);
+                });
+                actionsContainer.appendChild(editBtn);
+                const delBtn = document.createElement('button');
+                delBtn.className = 'dropup-action-btn dropup-del-btn';
+                delBtn.innerHTML = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 12px; height: 12px;"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>`;
+                delBtn.title = `Delete model preset ${model}`;
+                delBtn.addEventListener('click', async (e) => {
+                    e.stopPropagation();
+                    if (confirm(`Remove model preset "${model}"?`)) {
+                        try {
+                            await fetch('/api/config/models', {
+                                method: 'DELETE',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ model, coder: backend }),
+                            });
+                            await this.app.sessionsManager.loadConfig();
+                        }
+                        catch (err) {
+                            console.error('Failed to delete model preset:', err);
+                        }
                     }
-                    catch (err) {
-                        console.error('Failed to delete model preset:', err);
-                    }
-                }
-            });
-            actionsContainer.appendChild(delBtn);
-            row.appendChild(actionsContainer);
+                });
+                actionsContainer.appendChild(delBtn);
+                row.appendChild(actionsContainer);
+            }
             dropup.appendChild(row);
         });
-        // 3. Add Preset Action Row
-        const addRow = document.createElement('div');
-        addRow.className = 'dropup-add-row';
-        const addBtn = document.createElement('button');
-        addBtn.className = 'dropup-add-btn';
-        addBtn.innerText = '+ Add Model Preset...';
-        addBtn.addEventListener('click', async () => {
-            await this.addModelPreset(backend);
-        });
-        addRow.appendChild(addBtn);
-        dropup.appendChild(addRow);
-        // 4. Config Copy/Paste Footer
-        this._appendConfigFooter(dropup, 'models');
+        if (!isFixedModelList) {
+            // 3. Add Preset Action Row
+            const addRow = document.createElement('div');
+            addRow.className = 'dropup-add-row';
+            const addBtn = document.createElement('button');
+            addBtn.className = 'dropup-add-btn';
+            addBtn.innerText = '+ Add Model Preset...';
+            addBtn.addEventListener('click', async () => {
+                await this.addModelPreset(backend);
+            });
+            addRow.appendChild(addBtn);
+            dropup.appendChild(addRow);
+            // 4. Config Copy/Paste Footer
+            this._appendConfigFooter(dropup, 'models');
+        }
     }
     renderQuickCmdsDropup() {
         const dropup = document.getElementById('quick-commands-dropup');

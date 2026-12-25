@@ -464,12 +464,14 @@ describe('opencode/pi preset chip (desktop + mobile renderSlashDropup)', () => {
 });
 
 describe('agy model preset dropup — bounded recipe executor', () => {
-    it('click sends canonical /model <slug> to the pinned pane', async () => {
+    it('renders read-only catalog in server order and sends canonical /model <slug> to the pinned pane', async () => {
         const tm = makeTm();
         tm.app.tabManager = tm;
+        tm.app.openConfigEditor = vi.fn();
         tm.app.modelPresets.agy = [
-            'gemini-4-argon-high',
-            'gemini-3.8-flash-medium',
+            'gemini-4-neon-high',
+            'gemini-helium-xhigh',
+            'claude-opus-5-5-low',
         ];
         const agy = makeTab('agy-1', 'agy');
         agy.term = {};
@@ -479,18 +481,50 @@ describe('agy model preset dropup — bounded recipe executor', () => {
         tm.activePaneId = agy.paneId;
 
         tm.renderModelDropup();
-        // Sorted: 3.8-flash-medium before 4-argon-high.
+        // Preserves canonical catalog order (NOT alphabetically sorted).
         const btns = document.querySelectorAll(
             '#model-presets-dropup .dropup-model-btn',
         );
-        expect(btns.length).toBe(2);
+        expect(Array.from(btns).map((b) => b.innerText)).toEqual([
+            'gemini-4-neon-high',
+            'gemini-helium-xhigh',
+            'claude-opus-5-5-low',
+        ]);
+        // Read-only: no edit, delete, add, or config copy/paste controls.
+        expect(
+            document.querySelectorAll('#model-presets-dropup .dropup-edit-btn')
+                .length,
+        ).toBe(0);
+        expect(
+            document.querySelectorAll('#model-presets-dropup .dropup-del-btn')
+                .length,
+        ).toBe(0);
+        expect(
+            document.querySelectorAll('#model-presets-dropup .dropup-add-btn')
+                .length,
+        ).toBe(0);
+        expect(
+            document.querySelectorAll(
+                '#model-presets-dropup .dropup-config-footer',
+            ).length,
+        ).toBe(0);
+        expect(
+            document.querySelector('#model-presets-dropup .dropup-header')
+                ?.innerText,
+        ).toBe('Models');
+
+        // Programmatic add/edit calls are no-ops for agy.
+        await tm.addModelPreset('agy');
+        await tm.editModelPreset('agy', 'gemini-4-neon-high');
+        expect(tm.app.openConfigEditor).not.toHaveBeenCalled();
+
         btns[0].click();
 
         // Switch tabs mid-flight: the recipe must stay pinned.
         tm.activePaneId = other.paneId;
         await vi.advanceTimersByTimeAsync(1000);
         expect(agy.ws.sendInput.mock.calls).toEqual([
-            ['/model gemini-3.8-flash-medium\r'],
+            ['/model gemini-4-neon-high\r'],
         ]);
         expect(other.ws.sendInput).not.toHaveBeenCalled();
     });

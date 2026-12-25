@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -177,7 +178,66 @@ func AfterSpawn(c coders.Coder, sessionID, cwd string) {
 	}
 }
 
+type agyConversationMetadataFile struct {
+	Conversations map[string]agyConversationMetadataEntry `json:"conversations"`
+}
+
+type agyConversationMetadataEntry struct {
+	Summary *struct {
+		Title         string   `json:"Title"`
+		Preview       string   `json:"Preview"`
+		WorkspaceURIs []string `json:"WorkspaceURIs"`
+		Internal      bool     `json:"Internal"`
+	} `json:"summary"`
+	IsInternal bool `json:"is_internal"`
+}
+
+func loadAgyConversationMetadata() map[string]agyConversationMetadataEntry {
+	metaPath := expandHome("~/.gemini/antigravity-cli/cache/conversation_metadata.json")
+	b, err := os.ReadFile(metaPath)
+	if err != nil || len(b) == 0 {
+		return nil
+	}
+	var parsed agyConversationMetadataFile
+	if err := json.Unmarshal(b, &parsed); err != nil {
+		return nil
+	}
+	return parsed.Conversations
+}
+
+func agyFileURIToPath(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "file" {
+		return ""
+	}
+	p := u.Path
+	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+		p = "//" + u.Host + p
+	}
+	// file:///C:/foo -> /C:/foo -> C:/foo
+	if len(p) >= 3 && p[0] == '/' && ((p[1] >= 'A' && p[1] <= 'Z') || (p[1] >= 'a' && p[1] <= 'z')) && p[2] == ':' {
+		p = p[1:]
+	}
+	p = filepath.ToSlash(p)
+	if len(p) > 1 {
+		p = strings.TrimRight(p, "/")
+	}
+	return p
+}
+
+func isDefaultAgyPlaceholderTitle(title, uuid string) bool {
+	shortUUID := uuid
+	if len(shortUUID) > 8 {
+		shortUUID = shortUUID[:8]
+	}
+	return strings.HasPrefix(title, "Gemini session "+shortUUID+" ")
+}
+
 func syncSessionCwdMappings(m map[string]SessionMeta) {
+	syncSessionCwdMappingsWithMeta(m, loadAgyConversationMetadata())
+}
+
+func syncSessionCwdMappingsWithMeta(m map[string]SessionMeta, convMeta map[string]agyConversationMetadataEntry) {
 	// 1. Sync from last_conversations.json
 	cachePath := expandHome("~/.gemini/antigravity-cli/cache/last_conversations.json")
 	if b, err := os.ReadFile(cachePath); err == nil {
@@ -231,6 +291,34 @@ func syncSessionCwdMappings(m map[string]SessionMeta) {
 			return true
 		})
 	}
+
+	// 3. Sync from cache/conversation_metadata.json (agy 1.5+ authoritative workspace URIs)
+	for uuid, cm := range convMeta {
+		if uuid == "" || cm.IsInternal || cm.Summary == nil || cm.Summary.Internal {
+			continue
+		}
+		var ws string
+		for _, uri := range cm.Summary.WorkspaceURIs {
+			if p := agyFileURIToPath(uri); p != "" {
+				ws = p
+				break
+			}
+		}
+		if ws == "" {
+			continue
+		}
+		if meta, exists := m[uuid]; exists {
+			if meta.Cwd == "" {
+				meta.Cwd = ws
+				m[uuid] = meta
+			}
+		} else {
+			m[uuid] = SessionMeta{
+				Cwd:    ws,
+				SeenAt: time.Now().Format(time.RFC3339),
+			}
+		}
+	}
 }
 
 func ListAgySessions(cwd string) ([]Session, error) {
@@ -253,8 +341,10 @@ func ListAgySessions(cwd string) ([]Session, error) {
 		m = make(map[string]SessionMeta)
 	}
 
+	convMeta := loadAgyConversationMetadata()
+
 	// Sync latest workspace directory mappings
-	syncSessionCwdMappings(m)
+	syncSessionCwdMappingsWithMeta(m, convMeta)
 
 	sessions := []Session{}
 	activeUUIDs := make(map[string]bool)
@@ -273,6 +363,12 @@ func ListAgySessions(cwd string) ([]Session, error) {
 		}
 
 		activeUUIDs[uuid] = true
+
+		// Skip internal subagent / swarm worker conversations recorded by agy.
+		cm, hasCM := convMeta[uuid]
+		if hasCM && (cm.IsInternal || (cm.Summary != nil && cm.Summary.Internal)) {
+			continue
+		}
 
 		info, err := f.Info()
 		if err != nil {
@@ -315,8 +411,22 @@ func ListAgySessions(cwd string) ([]Session, error) {
 			}
 		}
 
+		var nativeTitle string
+		if hasCM && cm.Summary != nil {
+			if t := strings.TrimSpace(cm.Summary.Title); t != "" {
+				nativeTitle = t
+			} else if p := strings.TrimSpace(cm.Summary.Preview); p != "" {
+				nativeTitle = p
+			}
+		}
+
 		title := meta.Name
-		if !exists || title == "" {
+		if nativeTitle != "" && (!exists || title == "" || isDefaultAgyPlaceholderTitle(title, uuid)) {
+			title = nativeTitle
+			meta.Name = title
+			meta.SeenAt = info.ModTime().Format(time.RFC3339)
+			m[uuid] = meta
+		} else if !exists || title == "" {
 			shortUUID := uuid
 			if len(shortUUID) > 8 {
 				shortUUID = shortUUID[:8]

@@ -18,7 +18,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/hypernewbie/phi/internal/agent"
 	"github.com/hypernewbie/phi/internal/config"
 )
 
@@ -229,23 +228,8 @@ func (app *Server) handleModelPresets(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if coder == "agy" {
-		if r.Method == http.MethodPost {
-			canonical, err := agent.NormalizeSlug(model)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			model = canonical
-			if oldModel != "" {
-				if oldNorm, err := agent.NormalizeSlug(oldModel); err == nil {
-					oldModel = oldNorm
-				}
-			}
-		} else if r.Method == http.MethodDelete {
-			if canonical, err := agent.NormalizeSlug(model); err == nil {
-				model = canonical
-			}
-		}
+		http.Error(w, "agy model list is fixed and cannot be customized", http.StatusBadRequest)
+		return
 	}
 
 	cfg := app.loadConfig()
@@ -1177,6 +1161,22 @@ func DecodeConfigData(raw string, expectedPrefix string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(b64Payload)
 }
 
+// exportableModelPresets returns a copy of presets without coders whose model
+// list is fixed (agy), so exported blobs never snapshot non-customizable lists.
+func exportableModelPresets(in config.ModelPresetsMap) config.ModelPresetsMap {
+	if in == nil {
+		return nil
+	}
+	out := make(config.ModelPresetsMap, len(in))
+	for coder, list := range in {
+		if coder == "agy" {
+			continue
+		}
+		out[coder] = slices.Clone(list)
+	}
+	return out
+}
+
 func (app *Server) handleConfigExport(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -1189,7 +1189,7 @@ func (app *Server) handleConfigExport(w http.ResponseWriter, r *http.Request) {
 		QuickCommands    []config.QuickCommand  `json:"quick_commands"`
 		TerminalCommands []config.QuickCommand  `json:"terminal_commands"`
 	}{
-		ModelPresets:     cfg.ModelPresets,
+		ModelPresets:     exportableModelPresets(cfg.ModelPresets),
 		QuickCommands:    cfg.QuickCommands,
 		TerminalCommands: cfg.TerminalCommands,
 	}
@@ -1239,6 +1239,7 @@ func (app *Server) handleConfigImport(w http.ResponseWriter, r *http.Request) {
 
 	cfg := app.loadConfig()
 	if importedData.ModelPresets != nil {
+		delete(importedData.ModelPresets, "agy")
 		cfg.ModelPresets = importedData.ModelPresets
 	}
 	if len(importedData.QuickCommands) > 0 {
@@ -1262,7 +1263,7 @@ func (app *Server) handleConfigExportModels(w http.ResponseWriter, r *http.Reque
 	exportData := struct {
 		ModelPresets config.ModelPresetsMap `json:"model_presets"`
 	}{
-		ModelPresets: cfg.ModelPresets,
+		ModelPresets: exportableModelPresets(cfg.ModelPresets),
 	}
 
 	formatted, err := EncodeConfigData("PHIMODELS", exportData)
@@ -1308,6 +1309,7 @@ func (app *Server) handleConfigImportModels(w http.ResponseWriter, r *http.Reque
 
 	cfg := app.loadConfig()
 	if importedData.ModelPresets != nil {
+		delete(importedData.ModelPresets, "agy")
 		cfg.ModelPresets = importedData.ModelPresets
 	}
 

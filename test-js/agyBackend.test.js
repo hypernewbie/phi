@@ -70,14 +70,14 @@ describe('Antigravity (agy) model support', () => {
         await executeRecipe({
             paneId: 'pane-agy-1',
             recipe: agyRecipe(),
-            model: 'gemini-4-argon-high',
+            model: 'gemini-4-neon-high',
             sendFn,
             isAliveFn,
         });
 
         expect(sendFn).toHaveBeenCalledTimes(1);
         expect(sent).toEqual([
-            { paneId: 'pane-agy-1', payload: '/model gemini-4-argon-high\r' },
+            { paneId: 'pane-agy-1', payload: '/model gemini-4-neon-high\r' },
         ]);
     });
 });

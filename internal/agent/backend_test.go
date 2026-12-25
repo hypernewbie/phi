@@ -18,14 +18,14 @@ func TestBuildAgyArgs(t *testing.T) {
 		{
 			name:     "empty base args",
 			baseArgs: []string{},
-			model:    "gemini-4-argon-high",
-			wantArgs: []string{"--model", "gemini-4-argon-high"},
+			model:    "gemini-4-neon-high",
+			wantArgs: []string{"--model", "gemini-4-neon-high"},
 		},
 		{
 			name:     "existing non-model args",
 			baseArgs: []string{"--foo", "bar"},
-			model:    "gemini-3.8-flash-medium",
-			wantArgs: []string{"--foo", "bar", "--model", "gemini-3.8-flash-medium"},
+			model:    "gemini-helium-medium",
+			wantArgs: []string{"--foo", "bar", "--model", "gemini-helium-medium"},
 		},
 		{
 			name:     "replace existing spaced --model",
@@ -84,7 +84,7 @@ func TestExtractModel(t *testing.T) {
 		wantModel string
 		wantFound bool
 	}{
-		{[]string{"--foo", "--model", "gemini-4-argon-high", "--bar"}, "gemini-4-argon-high", true},
+		{[]string{"--foo", "--model", "gemini-4-neon-high", "--bar"}, "gemini-4-neon-high", true},
 		{[]string{"--model=claude-opus-5-5-medium"}, "claude-opus-5-5-medium", true},
 		{[]string{"--foo", "bar"}, "", false},
 		{[]string{"--model"}, "", false},
@@ -99,12 +99,12 @@ func TestExtractModel(t *testing.T) {
 }
 
 func TestFormatModelCommandAndSlashInput(t *testing.T) {
-	cmd, err := FormatModelCommand("gemini-4-argon-high")
+	cmd, err := FormatModelCommand("gemini-4-neon-high")
 	if err != nil {
 		t.Fatalf("FormatModelCommand failed: %v", err)
 	}
-	if cmd != "/model gemini-4-argon-high" {
-		t.Errorf("FormatModelCommand = %q, want %q", cmd, "/model gemini-4-argon-high")
+	if cmd != "/model gemini-4-neon-high" {
+		t.Errorf("FormatModelCommand = %q, want %q", cmd, "/model gemini-4-neon-high")
 	}
 
 	// Alias resolution
@@ -116,12 +116,12 @@ func TestFormatModelCommandAndSlashInput(t *testing.T) {
 		t.Errorf("FormatModelCommand alias = %q, want %q", cmd, "/model claude-sonnet-5-5-medium")
 	}
 
-	input, err := FormatModelSlashInput("gemini-4-argon-high")
+	input, err := FormatModelSlashInput("gemini-4-neon-high")
 	if err != nil {
 		t.Fatalf("FormatModelSlashInput failed: %v", err)
 	}
-	if input != "/model gemini-4-argon-high\r" {
-		t.Errorf("FormatModelSlashInput = %q, want %q", input, "/model gemini-4-argon-high\r")
+	if input != "/model gemini-4-neon-high\r" {
+		t.Errorf("FormatModelSlashInput = %q, want %q", input, "/model gemini-4-neon-high\r")
 	}
 
 	// Invalid
@@ -142,18 +142,18 @@ func TestParseModelCommand(t *testing.T) {
 	}{
 		{
 			name:     "clean command",
-			input:    "/model gemini-4-argon-high",
-			wantSlug: "gemini-4-argon-high",
+			input:    "/model gemini-4-neon-high",
+			wantSlug: "gemini-4-neon-high",
 		},
 		{
 			name:     "carriage return suffix",
-			input:    "/model gemini-3.8-flash-medium\r",
-			wantSlug: "gemini-3.8-flash-medium",
+			input:    "/model gemini-helium-xhigh\r",
+			wantSlug: "gemini-helium-xhigh",
 		},
 		{
 			name:     "newline and carriage return suffix",
-			input:    "/model gpt-oss-120b-medium\r\n",
-			wantSlug: "gpt-oss-120b-medium",
+			input:    "/model gemini-pro-orchestrator-neon\r\n",
+			wantSlug: "gemini-pro-orchestrator-neon",
 		},
 		{
 			name:     "extra whitespace and alias",
@@ -258,7 +258,7 @@ func TestSessionState(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_ = state.SetModel("gemini-4-argon-high")
+			_ = state.SetModel("gemini-4-neon-high")
 		}()
 		go func() {
 			defer wg.Done()

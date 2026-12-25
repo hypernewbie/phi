@@ -595,51 +595,14 @@ func ClampAgyAutoEnterSeconds(sec int) int {
 	return sec
 }
 
-var legacyAgyDefaults = []string{
-	"gemini-3.5-flash",
-	"gemini-3.1-pro",
-	"gemini-1.5-pro",
-	"gemini-1.5-flash",
-}
-
-func unionCatalogFirst(catalog, stored []string) []string {
-	seen := make(map[string]bool, len(catalog)+len(stored))
-	out := make([]string, 0, len(catalog)+len(stored))
-	for _, s := range catalog {
-		if !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
-	for _, s := range stored {
-		if !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 func ensureModelPresetDefaults(m ModelPresetsMap) ModelPresetsMap {
 	if m == nil {
 		m = make(ModelPresetsMap)
 	}
-	// Legacy migration: if an existing configuration still contains the exact
-	// legacy 4-element slice, upgrade it to the verified agy catalog so
-	// installs get the current model slugs without overwriting customized lists.
-	if slices.Equal(m["agy"], legacyAgyDefaults) {
-		m["agy"] = agent.Slugs()
-	}
-
-	// Agy's options ARE the verified catalog: the server rejects anything
-	// outside it, so a stored agy list can only ever be a (possibly stale
-	// or empty) subset. Union the catalog in — catalog order first,
-	// stored extras appended — so the dropup always offers the full
-	// allowlist instead of forcing blind free-text entry. An explicit
-	// empty agy list is not a user choice here (it would guarantee
-	// whitelist rejections); other coders accept arbitrary identifiers,
-	// so their explicit-empty lists are still honored below.
-	m["agy"] = unionCatalogFirst(agent.Slugs(), m["agy"])
+	// Agy's model list is fixed to the verified catalog — never user-customizable.
+	// Ignore any stored agy entries in config.toml, config.json, or imports so
+	// retired or arbitrary slugs can never appear.
+	m["agy"] = agent.Slugs()
 
 	// Pi's model list comes from the live RPC, so no preset default is set
 	// here — shipping a stale hardcoded list (as we did previously) made the
@@ -861,6 +824,17 @@ func (s *Store) writeContentsLocked(cfg Config) error {
 	s.cache = nil
 	cfg.Workspaces = filterOutTestPaths(cfg.Workspaces)
 	cfg.WorkspaceRoots = filterOutTestPaths(cfg.WorkspaceRoots)
+	// Agy's model list is fixed to the compiled catalog, never stored on disk.
+	if _, hasAgy := cfg.ModelPresets["agy"]; hasAgy {
+		cleaned := make(ModelPresetsMap, len(cfg.ModelPresets)-1)
+		for k, v := range cfg.ModelPresets {
+			if k == "agy" {
+				continue
+			}
+			cleaned[k] = v
+		}
+		cfg.ModelPresets = cleaned
+	}
 	// The launch default is always explicit on disk; never write an empty
 	// value that readers would have to interpret.
 	if cfg.PiDefaultMode == "" {

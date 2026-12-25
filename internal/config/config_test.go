@@ -667,19 +667,18 @@ func TestModelPresetDefaultsMerge(t *testing.T) {
 		t.Errorf("explicit empty agy list must complete to the catalog, got %v", got["agy"])
 	}
 
-	// Legacy 4-element agy presets slice upgrades cleanly to current verified catalog
+	// Legacy 4-element agy presets slice is ignored in favor of the fixed catalog.
 	legacyAgy := ModelPresetsMap{"agy": {"gemini-3.5-flash", "gemini-3.1-pro", "gemini-1.5-pro", "gemini-1.5-flash"}}
 	upgraded := ensureModelPresetDefaults(legacyAgy)
 	if !reflect.DeepEqual(upgraded["agy"], agent.Slugs()) {
 		t.Errorf("legacy agy defaults upgrade = %v, want %v", upgraded["agy"], agent.Slugs())
 	}
 
-	// Stored agy entries are completed with the catalog, catalog order
-	// first; anything outside the catalog is kept, appended, never dropped.
-	customAgy := ModelPresetsMap{"agy": {"custom-gemini-preview", "gemini-4-argon-high"}}
-	kept := ensureModelPresetDefaults(customAgy)
-	wantKept := append(agent.Slugs(), "custom-gemini-preview")
-	if !reflect.DeepEqual(kept["agy"], wantKept) {
-		t.Errorf("agy union = %v, want %v", kept["agy"], wantKept)
+	// Any stored or custom agy entries (retired slugs, custom names, etc.) are
+	// completely ignored — agy is never customizable and always serves the real catalog.
+	customAgy := ModelPresetsMap{"agy": {"custom-gemini-preview", "gemini-4-argon-high", "gpt-oss-120b-medium"}}
+	locked := ensureModelPresetDefaults(customAgy)
+	if !reflect.DeepEqual(locked["agy"], agent.Slugs()) {
+		t.Errorf("agy presets must ignore stored entries: got %v, want %v", locked["agy"], agent.Slugs())
 	}
 }

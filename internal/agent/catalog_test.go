@@ -8,29 +8,34 @@ import (
 
 func TestCatalogModelsCountAndProperties(t *testing.T) {
 	cat := Catalog()
-	if len(cat) != 18 {
-		t.Fatalf("expected 18 models in verified catalog, got %d", len(cat))
+	if len(cat) != 23 {
+		t.Fatalf("expected 23 models in verified catalog, got %d", len(cat))
 	}
 
 	expectedSlugs := []string{
-		"gemini-4-argon-high",
-		"gemini-4-argon-medium",
-		"gemini-4-argon-low",
+		"gemini-4-neon-high",
+		"gemini-4-neon-xhigh",
+		"gemini-4-neon-medium",
+		"gemini-4-neon-low",
+		"gemini-4-carbon-medium",
+		"gemini-4-carbon-high",
+		"gemini-4-carbon-low",
+		"gemini-helium-high",
+		"gemini-helium-xhigh",
+		"gemini-helium-medium",
+		"gemini-helium-low",
 		"gemini-4-hydrogen-high",
 		"gemini-4-hydrogen-xhigh",
 		"gemini-4-hydrogen-medium",
 		"gemini-4-hydrogen-low",
-		"gemini-pro-orchestrator-g1-pro",
-		"gemini-3.8-flash-high",
-		"gemini-3.8-flash-medium",
-		"gemini-3.8-flash-low",
-		"claude-opus-5-5-high",
-		"claude-opus-5-5-medium",
+		"gemini-pro-orchestrator-neon",
+		"gemini-pro-orchestrator",
 		"claude-opus-5-5-low",
-		"claude-sonnet-5-5-high",
-		"claude-sonnet-5-5-medium",
+		"claude-opus-5-5-medium",
+		"claude-opus-5-5-high",
 		"claude-sonnet-5-5-low",
-		"gpt-oss-120b-medium",
+		"claude-sonnet-5-5-medium",
+		"claude-sonnet-5-5-high",
 	}
 
 	slugs := Slugs()
@@ -59,24 +64,29 @@ func TestDisplayNamesMatchVerified(t *testing.T) {
 		slug            string
 		wantDisplayName string
 	}{
-		{"gemini-4-argon-high", "Gemini 4 Argon (High)"},
-		{"gemini-4-argon-medium", "Gemini 4 Argon (Medium)"},
-		{"gemini-4-argon-low", "Gemini 4 Argon (Low)"},
-		{"gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"},
-		{"gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"},
-		{"gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"},
-		{"gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"},
-		{"gemini-pro-orchestrator-g1-pro", "Orchestrator (Argon)"},
-		{"gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"},
-		{"gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"},
-		{"gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"},
-		{"claude-opus-5-5-high", "Claude Opus 5.5 (High)"},
-		{"claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"},
+		{"gemini-4-neon-high", "Gemini Neon (High)"},
+		{"gemini-4-neon-xhigh", "Gemini Neon (XHigh)"},
+		{"gemini-4-neon-medium", "Gemini Neon (Medium)"},
+		{"gemini-4-neon-low", "Gemini Neon (Low)"},
+		{"gemini-4-carbon-medium", "Gemini Carbon (Medium)"},
+		{"gemini-4-carbon-high", "Gemini Carbon (High)"},
+		{"gemini-4-carbon-low", "Gemini Carbon (Low)"},
+		{"gemini-helium-high", "Gemini Helium (High)"},
+		{"gemini-helium-xhigh", "Gemini Helium (XHigh)"},
+		{"gemini-helium-medium", "Gemini Helium (Medium)"},
+		{"gemini-helium-low", "Gemini Helium (Low)"},
+		{"gemini-4-hydrogen-high", "Gemini Hydrogen (High)"},
+		{"gemini-4-hydrogen-xhigh", "Gemini Hydrogen (XHigh)"},
+		{"gemini-4-hydrogen-medium", "Gemini Hydrogen (Medium)"},
+		{"gemini-4-hydrogen-low", "Gemini Hydrogen (Low)"},
+		{"gemini-pro-orchestrator-neon", "Orchestrator (Neon)"},
+		{"gemini-pro-orchestrator", "Orchestrator (Carbon)"},
 		{"claude-opus-5-5-low", "Claude Opus 5.5 (Low)"},
-		{"claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"},
-		{"claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"},
+		{"claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"},
+		{"claude-opus-5-5-high", "Claude Opus 5.5 (High)"},
 		{"claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)"},
-		{"gpt-oss-120b-medium", "GPT-OSS 120B (Medium)"},
+		{"claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"},
+		{"claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"},
 	}
 
 	for _, tc := range tests {
@@ -116,13 +126,26 @@ func TestAliasNormalization(t *testing.T) {
 		input          string
 		wantNormalized string
 	}{
-		// Gemini base names map to default medium effort
-		{"gemini-4-argon", "gemini-4-argon-medium"},
-		{"gemini-4-argon-med", "gemini-4-argon-medium"},
-		{"gemini-4-hydrogen", "gemini-4-hydrogen-medium"},
+		// Gemini base names map to each model family's default effort
+		{"gemini-4-neon", "gemini-4-neon-high"},
+		{"gemini-4-neon-med", "gemini-4-neon-medium"},
+		{"gemini-4-neon-extra", "gemini-4-neon-xhigh"},
+		{"gemini-neon", "gemini-4-neon-high"},
+		{"gemini-4-carbon", "gemini-4-carbon-medium"},
+		{"gemini-4-carbon-med", "gemini-4-carbon-medium"},
+		{"gemini-carbon-high", "gemini-4-carbon-high"},
+		{"gemini-helium", "gemini-helium-high"},
+		{"gemini-helium-med", "gemini-helium-medium"},
+		{"gemini-helium-extra", "gemini-helium-xhigh"},
+		{"gemini-4-hydrogen", "gemini-4-hydrogen-high"},
 		{"gemini-4-hydrogen-med", "gemini-4-hydrogen-medium"},
-		{"gemini-3.8-flash", "gemini-3.8-flash-medium"},
-		{"gemini-3.8-flash-med", "gemini-3.8-flash-medium"},
+		{"gemini-4-hydrogen-extra", "gemini-4-hydrogen-xhigh"},
+		{"gemini-hydrogen-low", "gemini-4-hydrogen-low"},
+
+		// Orchestrator variants
+		{"orchestrator", "gemini-pro-orchestrator-neon"},
+		{"orchestrator-neon", "gemini-pro-orchestrator-neon"},
+		{"orchestrator-carbon", "gemini-pro-orchestrator"},
 
 		// Claude Sonnet variants
 		{"claude-5.5-sonnet", "claude-sonnet-5-5-medium"},
@@ -138,12 +161,8 @@ func TestAliasNormalization(t *testing.T) {
 		{"claude-5.5-opus-low", "claude-opus-5-5-low"},
 		{"claude-opus-5-5", "claude-opus-5-5-medium"},
 
-		// GPT-OSS
-		{"gpt-oss-120b", "gpt-oss-120b-medium"},
-		{"gpt-oss-120b-med", "gpt-oss-120b-medium"},
-
 		// Case & whitespace
-		{"  GEMINI-4-ARGON-HIGH  ", "gemini-4-argon-high"},
+		{"  GEMINI-4-NEON-HIGH  ", "gemini-4-neon-high"},
 		{"Claude-5.5-Sonnet", "claude-sonnet-5-5-medium"},
 	}
 
@@ -204,12 +223,16 @@ func TestClaudeHaikuExplicitlyRejected(t *testing.T) {
 	}
 }
 
-func TestInvalidAndEmptySlugs(t *testing.T) {
+func TestInvalidAndRetiredSlugs(t *testing.T) {
 	invalidInputs := []string{
 		"",
 		"   ",
 		"non-existent-slug",
-		"gemini-1.5-pro", // deprecated legacy slug
+		"gemini-1.5-pro",
+		"gemini-4-argon-high",
+		"gemini-3.8-flash-medium",
+		"gemini-pro-orchestrator-g1-pro",
+		"gpt-oss-120b-medium",
 		"gpt-4o",
 	}
 
@@ -223,7 +246,6 @@ func TestInvalidAndEmptySlugs(t *testing.T) {
 				t.Errorf("NormalizeSlug(%q) err = %v, want ErrModelNotFound", input, err)
 			}
 			if input != "" && input != "   " {
-				// Error message should list available models
 				if !strings.Contains(err.Error(), "available models:") {
 					t.Errorf("NormalizeSlug(%q) error should list available models, got %q", input, err.Error())
 				}

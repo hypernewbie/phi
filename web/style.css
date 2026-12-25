@@ -3788,6 +3788,26 @@ body.has-terminal-bg
 }
 
 /* Custom Model Presets Drop-up Floating Menu */
+#model-presets-dropup {
+    max-width: min(320px, calc(100vw - 16px));
+    max-height: 52vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+#model-presets-dropup .dropup-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    flex-shrink: 0;
+}
+
+#model-presets-dropup .dropup-row,
+#model-presets-dropup .dropup-add-row,
+#model-presets-dropup .dropup-config-footer {
+    flex-shrink: 0;
+}
+
 #pi-rpc-model-dropup {
     width: 420px;
     max-width: min(420px, calc(100vw - 16px));

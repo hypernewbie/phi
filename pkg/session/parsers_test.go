@@ -133,6 +133,120 @@ func TestListAgySessions_AuthoritativeParsing(t *testing.T) {
 	}
 }
 
+func TestListAgySessions_ConversationMetadataFilteringTitlesAndWorkspaces(t *testing.T) {
+	mockHome := setupMockHome(t)
+	conversationsDir := filepath.Join(mockHome, ".gemini", "antigravity-cli", "conversations")
+	cacheDir := filepath.Join(mockHome, ".gemini", "antigravity-cli", "cache")
+	if err := os.MkdirAll(conversationsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{
+		"internal-subagent-1.db",
+		"user-session-11111111.db",
+		"renamed-session-22222222.db",
+		"windows-session-33333333.db",
+	} {
+		if err := os.WriteFile(filepath.Join(conversationsDir, name), []byte(""), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Pre-populate sessions.json with an auto-generated placeholder for
+	// user-session-11111111 (which should upgrade to metadata Preview) and
+	// an explicit user rename for renamed-session-22222222 (which must stay).
+	if err := SaveSessionMetaMap(map[string]SessionMeta{
+		"user-session-11111111": {
+			Name: "Gemini session user-ses 01 Dec 2026",
+		},
+		"renamed-session-22222222": {
+			Name: "My Custom Session Name",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	metaJSON := `{
+  "conversations": {
+    "internal-subagent-1": {
+      "is_internal": true
+    },
+    "user-session-11111111": {
+      "summary": {
+        "Title": "",
+        "Preview": "Desktop Phi State Persistence Plan",
+        "WorkspaceURIs": ["file:///mock/my%20repo"]
+      },
+      "is_internal": false
+    },
+    "renamed-session-22222222": {
+      "summary": {
+        "Title": "Agy Generated Title",
+        "Preview": "Some Preview",
+        "WorkspaceURIs": ["file:///mock/my%20repo"]
+      },
+      "is_internal": false
+    },
+    "windows-session-33333333": {
+      "summary": {
+        "Title": "Windows Fix",
+        "Preview": "Fallback",
+        "WorkspaceURIs": ["file:///C:/code/phi"]
+      },
+      "is_internal": false
+    }
+  }
+}`
+	if err := os.WriteFile(filepath.Join(cacheDir, "conversation_metadata.json"), []byte(metaJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// All sessions (cwd=""): internal subagent must be excluded.
+	all, err := ListAgySessions("")
+	if err != nil {
+		t.Fatalf("ListAgySessions all: %v", err)
+	}
+	if len(all) != 3 {
+		t.Fatalf("expected 3 non-internal sessions, got %d: %+v", len(all), all)
+	}
+	for _, s := range all {
+		if s.ID == "internal-subagent-1" {
+			t.Fatalf("internal subagent session leaked into ListAgySessions: %+v", s)
+		}
+	}
+
+	// Workspace URI decoding (with %20 space) + title upgrade + custom rename preservation.
+	repoSessions, err := ListAgySessions("/mock/my repo")
+	if err != nil {
+		t.Fatalf("ListAgySessions repo: %v", err)
+	}
+	if len(repoSessions) != 2 {
+		t.Fatalf("expected 2 sessions for /mock/my repo, got %+v", repoSessions)
+	}
+	byID := map[string]Session{}
+	for _, s := range repoSessions {
+		byID[s.ID] = s
+	}
+	if got := byID["user-session-11111111"].Title; got != "Desktop Phi State Persistence Plan" {
+		t.Errorf("placeholder title should upgrade to Preview, got %q", got)
+	}
+	if got := byID["renamed-session-22222222"].Title; got != "My Custom Session Name" {
+		t.Errorf("custom rename must be preserved, got %q", got)
+	}
+
+	// Windows file:///C:/... WorkspaceURI decoding + Title precedence over Preview.
+	winSessions, err := ListAgySessions("C:/code/phi")
+	if err != nil {
+		t.Fatalf("ListAgySessions windows: %v", err)
+	}
+	if len(winSessions) != 1 || winSessions[0].ID != "windows-session-33333333" || winSessions[0].Title != "Windows Fix" {
+		t.Errorf("unexpected windows session result: %+v", winSessions)
+	}
+}
+
 func TestListPiSessions_TitleParsing(t *testing.T) {
 	cwd, sessionsDir := setupPiTestSessions(t)
 

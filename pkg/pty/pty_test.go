@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -247,15 +248,79 @@ func TestResolveCommand_Passthrough(t *testing.T) {
 	}
 }
 
-func TestResolveCommand_AgyFallsBack(t *testing.T) {
-	// When agy isn't in the special candidate paths, it should fall back to the
-	// plain "agy" string (PATH lookup happens later in exec.LookPath).
-	home, _ := os.UserHomeDir()
-	// Remove the well-known path temporarily by using a name that won't exist.
-	_ = home
-	// We can't easily remove the binary, so just assert the result is a string.
-	result := ResolveCommand("agy")
-	if result == "" {
-		t.Error("ResolveCommand('agy') should not return empty string")
+func TestResolveCommand_AgyInstallLocations(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if runtime.GOOS == "windows" {
+		localAppData := filepath.Join(home, "AppData", "Local")
+		t.Setenv("LOCALAPPDATA", localAppData)
+
+		// No candidate present -> falls back to plain "agy"
+		if got := ResolveCommand("agy"); got != "agy" {
+			t.Fatalf("expected fallback to 'agy', got %q", got)
+		}
+
+		// Legacy path resolved when official path absent
+		legacy := filepath.Join(home, ".gemini", "antigravity-cli", "bin", "agy.exe")
+		if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(legacy, []byte("legacy"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := ResolveCommand("agy"); got != legacy {
+			t.Fatalf("expected legacy path %q, got %q", legacy, got)
+		}
+
+		// Current official Windows install path wins over legacy
+		official := filepath.Join(localAppData, "agy", "bin", "agy.exe")
+		if err := os.MkdirAll(filepath.Dir(official), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(official, []byte("official"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := ResolveCommand("agy"); got != official {
+			t.Fatalf("expected official path %q, got %q", official, got)
+		}
+		return
+	}
+
+	// No candidate present -> falls back to plain "agy"
+	if got := ResolveCommand("agy"); got != "agy" {
+		t.Fatalf("expected fallback to 'agy', got %q", got)
+	}
+
+	// Directory at candidate path is ignored
+	localBin := filepath.Join(home, ".local", "bin", "agy")
+	if err := os.MkdirAll(localBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveCommand("agy"); got != "agy" {
+		t.Fatalf("directory at ~/.local/bin/agy must be skipped, got %q", got)
+	}
+	if err := os.Remove(localBin); err != nil {
+		t.Fatal(err)
+	}
+
+	// Legacy path resolved when ~/.local/bin/agy is absent
+	legacy := filepath.Join(home, ".gemini", "antigravity-cli", "bin", "agy")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("legacy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveCommand("agy"); got != legacy {
+		t.Fatalf("expected legacy path %q, got %q", legacy, got)
+	}
+
+	// Current official Unix install path (~/.local/bin/agy) wins over legacy
+	if err := os.WriteFile(localBin, []byte("official"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveCommand("agy"); got != localBin {
+		t.Fatalf("expected official path %q, got %q", localBin, got)
 	}
 }

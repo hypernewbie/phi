@@ -76,15 +76,31 @@ func (p *Pty) closePTY() {
 }
 
 // ResolveCommand checks if a specific binary exists, particularly for agy.
-// It tries common install locations across platforms before falling back to PATH lookup.
+// It tries current and legacy official install locations across platforms
+// before falling back to PATH lookup.
 func ResolveCommand(command string) string {
 	if command == "agy" {
 		home, _ := os.UserHomeDir()
-		candidates := []string{
-			filepath.Join(home, ".gemini", "antigravity-cli", "bin", "agy"),
+		var candidates []string
+		if runtime.GOOS == "windows" {
+			if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+				candidates = append(candidates, filepath.Join(localAppData, "agy", "bin", "agy.exe"))
+			}
+			if home != "" {
+				candidates = append(candidates,
+					filepath.Join(home, "AppData", "Local", "agy", "bin", "agy.exe"),
+					filepath.Join(home, ".local", "bin", "agy.exe"),
+					filepath.Join(home, ".gemini", "antigravity-cli", "bin", "agy.exe"),
+				)
+			}
+		} else if home != "" {
+			candidates = []string{
+				filepath.Join(home, ".local", "bin", "agy"),
+				filepath.Join(home, ".gemini", "antigravity-cli", "bin", "agy"),
+			}
 		}
 		for _, p := range candidates {
-			if _, err := os.Stat(p); err == nil {
+			if info, err := os.Stat(p); err == nil && !info.IsDir() {
 				return p
 			}
 		}
