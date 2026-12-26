@@ -21,7 +21,9 @@
 // kebab-case; justifications are permanent congressional record.
 // Key -> justification. Deliberately empty at ratification: every
 // future toast starts its campaign here.
-export const TOAST_REGISTRY = {};
+export const TOAST_REGISTRY = {
+    'psi-fast-mode-downgraded': 'Provider served a Fast-mode reply at the standard tier; surface this billing and latency fallback once.',
+};
 export function isRegisteredToastKey(key) {
     return (typeof key === 'string' &&
         key !== '' &&

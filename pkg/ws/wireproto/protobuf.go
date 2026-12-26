@@ -290,6 +290,22 @@ func EncodeSettlementFrame(paneID string, generation, run uint64, outcome string
 	})
 }
 
+// EncodeFastModeDowngradedFrame marshals one psi Fast-mode standard-tier
+// downgrade warning. sequence is monotonic per runtime generation so browsers
+// display each warning once.
+func EncodeFastModeDowngradedFrame(paneID string, generation, seq, runID uint64) ([]byte, error) {
+	return proto.Marshal(&wspb.TerminalServerFrame{
+		Payload: &wspb.TerminalServerFrame_FastModeDowngraded{
+			FastModeDowngraded: &wspb.TerminalFastModeDowngraded{
+				PaneId:     proto.String(paneID),
+				Generation: proto.Uint64(generation),
+				Sequence:   proto.Uint64(seq),
+				RunId:      proto.Uint64(runID),
+			},
+		},
+	})
+}
+
 // EncodeNotification marshals one bare notification for the listen-only
 // events endpoint.
 func EncodeNotification(n *wspb.Notification) ([]byte, error) {

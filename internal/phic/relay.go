@@ -373,6 +373,7 @@ func (r *Relay) live(ctx context.Context, pane string) error {
 		case *wspb.TerminalServerFrame_Title,
 			*wspb.TerminalServerFrame_BridgeState,
 			*wspb.TerminalServerFrame_Settlement,
+			*wspb.TerminalServerFrame_FastModeDowngraded,
 			*wspb.TerminalServerFrame_Notification,
 			*wspb.TerminalServerFrame_RefreshResult:
 			// Browser UI hints; no terminal output, no sequence impact. A

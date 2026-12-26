@@ -59,6 +59,7 @@ export interface TerminalServerFrame {
     | { $case: "notification"; value: Notification }
     | { $case: "geometry"; value: TerminalGeometry }
     | { $case: "refreshResult"; value: TerminalRefreshResult }
+    | { $case: "fastModeDowngraded"; value: TerminalFastModeDowngraded }
     | undefined;
 }
 
@@ -187,6 +188,8 @@ export interface TerminalBridgeState {
   reloadCompactPending?: boolean | undefined;
   reloadPending?: boolean | undefined;
   reloadHighWater?: bigint | undefined;
+  serviceTier?: string | undefined;
+  serviceTierApplies?: boolean | undefined;
 }
 
 /** TerminalSettlement reports one observed Pi run outcome. */
@@ -195,6 +198,18 @@ export interface TerminalSettlement {
   run?: bigint | undefined;
   outcome?: string | undefined;
   paneId?: string | undefined;
+}
+
+/**
+ * TerminalFastModeDowngraded reports that a Fast-mode reply was served at the
+ * standard tier. sequence is positive and monotonic per runtime generation so
+ * browsers show each warning once.
+ */
+export interface TerminalFastModeDowngraded {
+  paneId?: string | undefined;
+  generation?: bigint | undefined;
+  sequence?: bigint | undefined;
+  runId?: bigint | undefined;
 }
 
 function createBaseTerminalClientFrame(): TerminalClientFrame {
@@ -457,6 +472,9 @@ export const TerminalServerFrame: MessageFns<TerminalServerFrame> = {
       case "refreshResult":
         TerminalRefreshResult.encode(message.payload.value, writer.uint32(210).fork()).join();
         break;
+      case "fastModeDowngraded":
+        TerminalFastModeDowngraded.encode(message.payload.value, writer.uint32(218).fork()).join();
+        break;
     }
     return writer;
   },
@@ -562,6 +580,17 @@ export const TerminalServerFrame: MessageFns<TerminalServerFrame> = {
             message.payload = { $case: "refreshResult", value: TerminalRefreshResult.decode(reader, reader.uint32()) };
             continue;
           }
+          case 27: {
+            if (tag !== 218) {
+              break;
+            }
+
+            message.payload = {
+              $case: "fastModeDowngraded",
+              value: TerminalFastModeDowngraded.decode(reader, reader.uint32()),
+            };
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -643,6 +672,15 @@ export const TerminalServerFrame: MessageFns<TerminalServerFrame> = {
       case "refreshResult": {
         if (object.payload?.value !== undefined && object.payload?.value !== null) {
           message.payload = { $case: "refreshResult", value: TerminalRefreshResult.fromPartial(object.payload.value) };
+        }
+        break;
+      }
+      case "fastModeDowngraded": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = {
+            $case: "fastModeDowngraded",
+            value: TerminalFastModeDowngraded.fromPartial(object.payload.value),
+          };
         }
         break;
       }
@@ -1554,6 +1592,8 @@ function createBaseTerminalBridgeState(): TerminalBridgeState {
     reloadCompactPending: undefined,
     reloadPending: undefined,
     reloadHighWater: undefined,
+    serviceTier: undefined,
+    serviceTierApplies: undefined,
   };
 }
 
@@ -1660,6 +1700,12 @@ export const TerminalBridgeState: MessageFns<TerminalBridgeState> = {
         throw new globalThis.Error("value provided for field message.reloadHighWater of type uint64 too large");
       }
       writer.uint32(224).uint64(message.reloadHighWater);
+    }
+    if (message.serviceTier !== undefined) {
+      writer.uint32(234).string(message.serviceTier);
+    }
+    if (message.serviceTierApplies !== undefined) {
+      writer.uint32(240).bool(message.serviceTierApplies);
     }
     return writer;
   },
@@ -1901,6 +1947,22 @@ export const TerminalBridgeState: MessageFns<TerminalBridgeState> = {
             message.reloadHighWater = reader.uint64() as bigint;
             continue;
           }
+          case 29: {
+            if (tag !== 234) {
+              break;
+            }
+
+            message.serviceTier = reader.string();
+            continue;
+          }
+          case 30: {
+            if (tag !== 240) {
+              break;
+            }
+
+            message.serviceTierApplies = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1954,6 +2016,8 @@ export const TerminalBridgeState: MessageFns<TerminalBridgeState> = {
     message.reloadHighWater = (object.reloadHighWater !== undefined && object.reloadHighWater !== null)
       ? BigInt(object.reloadHighWater)
       : undefined;
+    message.serviceTier = object.serviceTier ?? undefined;
+    message.serviceTierApplies = object.serviceTierApplies ?? undefined;
     return message;
   },
 };
@@ -2053,6 +2117,110 @@ export const TerminalSettlement: MessageFns<TerminalSettlement> = {
     message.run = (object.run !== undefined && object.run !== null) ? BigInt(object.run) : undefined;
     message.outcome = object.outcome ?? undefined;
     message.paneId = object.paneId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseTerminalFastModeDowngraded(): TerminalFastModeDowngraded {
+  return { paneId: undefined, generation: undefined, sequence: undefined, runId: undefined };
+}
+
+export const TerminalFastModeDowngraded: MessageFns<TerminalFastModeDowngraded> = {
+  encode(message: TerminalFastModeDowngraded, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.paneId !== undefined) {
+      writer.uint32(10).string(message.paneId);
+    }
+    if (message.generation !== undefined) {
+      if (BigInt.asUintN(64, message.generation) !== message.generation) {
+        throw new globalThis.Error("value provided for field message.generation of type uint64 too large");
+      }
+      writer.uint32(16).uint64(message.generation);
+    }
+    if (message.sequence !== undefined) {
+      if (BigInt.asUintN(64, message.sequence) !== message.sequence) {
+        throw new globalThis.Error("value provided for field message.sequence of type uint64 too large");
+      }
+      writer.uint32(24).uint64(message.sequence);
+    }
+    if (message.runId !== undefined) {
+      if (BigInt.asUintN(64, message.runId) !== message.runId) {
+        throw new globalThis.Error("value provided for field message.runId of type uint64 too large");
+      }
+      writer.uint32(32).uint64(message.runId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TerminalFastModeDowngraded {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTerminalFastModeDowngraded();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.paneId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.generation = reader.uint64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.sequence = reader.uint64() as bigint;
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.runId = reader.uint64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TerminalFastModeDowngraded>, I>>(base?: I): TerminalFastModeDowngraded {
+    return TerminalFastModeDowngraded.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TerminalFastModeDowngraded>, I>>(object: I): TerminalFastModeDowngraded {
+    const message = createBaseTerminalFastModeDowngraded();
+    message.paneId = object.paneId ?? undefined;
+    message.generation = (object.generation !== undefined && object.generation !== null)
+      ? BigInt(object.generation)
+      : undefined;
+    message.sequence = (object.sequence !== undefined && object.sequence !== null)
+      ? BigInt(object.sequence)
+      : undefined;
+    message.runId = (object.runId !== undefined && object.runId !== null) ? BigInt(object.runId) : undefined;
     return message;
   },
 };

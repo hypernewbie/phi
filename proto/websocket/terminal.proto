@@ -37,6 +37,7 @@ message TerminalServerFrame {
     phi.websocket.events.v1.Notification notification = 24;
     TerminalGeometry geometry = 25;
     TerminalRefreshResult refresh_result = 26;
+    TerminalFastModeDowngraded fast_mode_downgraded = 27;
   }
 }
 
@@ -156,6 +157,8 @@ message TerminalBridgeState {
   optional bool reload_compact_pending = 26;
   optional bool reload_pending = 27;
   optional uint64 reload_high_water = 28;
+  optional string service_tier = 29;
+  optional bool service_tier_applies = 30;
 }
 
 // TerminalSettlement reports one observed Pi run outcome.
@@ -164,4 +167,14 @@ message TerminalSettlement {
   optional uint64 run = 2;
   optional string outcome = 3;
   optional string pane_id = 4;
+}
+
+// TerminalFastModeDowngraded reports that a Fast-mode reply was served at the
+// standard tier. sequence is positive and monotonic per runtime generation so
+// browsers show each warning once.
+message TerminalFastModeDowngraded {
+  optional string pane_id = 1;
+  optional uint64 generation = 2;
+  optional uint64 sequence = 3;
+  optional uint64 run_id = 4;
 }

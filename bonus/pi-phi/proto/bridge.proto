@@ -56,6 +56,8 @@ message PiToPhi {
     SyncboardPushAck syncboard_push_ack = 29;
     TerminalRefreshAck terminal_refresh_ack = 30;
     CommandsResponse commands_response = 31;
+    SetFastModeAck set_fast_mode_ack = 32;
+    FastModeDowngraded fast_mode_downgraded = 33;
   }
 }
 
@@ -88,6 +90,7 @@ message PhiToPi {
     SyncboardNotification syncboard_notification = 27;
     TerminalRefreshRequest terminal_refresh_request = 28;
     CommandsRequest commands_request = 29;
+    SetFastModeRequest set_fast_mode_request = 30;
   }
 }
 
@@ -200,6 +203,15 @@ message StateSnapshot {
   // Correlates a live refresh requested with pi.state.v2. Empty on
   // unsolicited lifecycle/telemetry snapshots and Hello baselines.
   string request_id = 13;
+  // Session-local OpenAI Fast mode tier ("fast" when enabled, "" when off
+  // or capability absent). Carries the stored session setting so the toggle
+  // remains accurate across /model switches; see service_tier_applies for
+  // whether the active model takes the tier.
+  string service_tier = 15;
+  // Whether service_tier applies to the active model (GPT models on OpenAI
+  // Responses and Codex). Absent when psi.fast-mode.v1 is not advertised or
+  // the peer does not report applicability.
+  optional bool service_tier_applies = 16;
 }
 
 // Read-only live refresh. The runtime samples identities and readiness,
@@ -367,6 +379,40 @@ message SetThinkingAck {
   string request_id = 1;
   bool ok = 2;
   string reason = 3;
+}
+
+// ---------------------------------------------------------------------------
+// OpenAI Fast mode (psi.fast-mode.v1, psi-only optional capability)
+// ---------------------------------------------------------------------------
+
+// SetFastModeRequest toggles session-local OpenAI Fast mode. It is not a
+// session mutation and requires no run boundary or model identity: the setting
+// outlives /model switches and takes effect on the next provider request,
+// including a queued turn during an active run.
+message SetFastModeRequest {
+  string request_id = 1;
+  bool on = 2;
+}
+
+// SetFastModeAck reports the effective Fast mode state for request_id.
+// ok is false only for a refused request (shutdown, protocol misuse).
+// enabled is the stored session setting; applies is false when the active
+// model takes no service tier (the setting is still kept for a later model
+// switch).
+message SetFastModeAck {
+  string request_id = 1;
+  bool ok = 2;
+  bool enabled = 3;
+  bool applies = 4;
+}
+
+// FastModeDowngraded reports that a reply requested with Fast mode was served
+// at the standard tier (e.g. under OpenAI's ramp-rate limit). sequence is
+// positive and strictly monotonic per runtime generation so duplicates never
+// surface twice; run_id identifies the logical run that observed it.
+message FastModeDowngraded {
+  uint64 sequence = 1;
+  uint64 run_id = 2;
 }
 
 // ---------------------------------------------------------------------------

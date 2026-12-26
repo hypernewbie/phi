@@ -286,6 +286,7 @@ type TerminalServerFrame struct {
 	//	*TerminalServerFrame_Notification
 	//	*TerminalServerFrame_Geometry
 	//	*TerminalServerFrame_RefreshResult
+	//	*TerminalServerFrame_FastModeDowngraded
 	Payload       isTerminalServerFrame_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -427,6 +428,15 @@ func (x *TerminalServerFrame) GetRefreshResult() *TerminalRefreshResult {
 	return nil
 }
 
+func (x *TerminalServerFrame) GetFastModeDowngraded() *TerminalFastModeDowngraded {
+	if x != nil {
+		if x, ok := x.Payload.(*TerminalServerFrame_FastModeDowngraded); ok {
+			return x.FastModeDowngraded
+		}
+	}
+	return nil
+}
+
 type isTerminalServerFrame_Payload interface {
 	isTerminalServerFrame_Payload()
 }
@@ -475,6 +485,10 @@ type TerminalServerFrame_RefreshResult struct {
 	RefreshResult *TerminalRefreshResult `protobuf:"bytes,26,opt,name=refresh_result,json=refreshResult,proto3,oneof"`
 }
 
+type TerminalServerFrame_FastModeDowngraded struct {
+	FastModeDowngraded *TerminalFastModeDowngraded `protobuf:"bytes,27,opt,name=fast_mode_downgraded,json=fastModeDowngraded,proto3,oneof"`
+}
+
 func (*TerminalServerFrame_Attach) isTerminalServerFrame_Payload() {}
 
 func (*TerminalServerFrame_Output) isTerminalServerFrame_Payload() {}
@@ -496,6 +510,8 @@ func (*TerminalServerFrame_Notification) isTerminalServerFrame_Payload() {}
 func (*TerminalServerFrame_Geometry) isTerminalServerFrame_Payload() {}
 
 func (*TerminalServerFrame_RefreshResult) isTerminalServerFrame_Payload() {}
+
+func (*TerminalServerFrame_FastModeDowngraded) isTerminalServerFrame_Payload() {}
 
 type TerminalAttach struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
@@ -1156,6 +1172,8 @@ type TerminalBridgeState struct {
 	ReloadCompactPending *bool                  `protobuf:"varint,26,opt,name=reload_compact_pending,json=reloadCompactPending,proto3,oneof" json:"reload_compact_pending,omitempty"`
 	ReloadPending        *bool                  `protobuf:"varint,27,opt,name=reload_pending,json=reloadPending,proto3,oneof" json:"reload_pending,omitempty"`
 	ReloadHighWater      *uint64                `protobuf:"varint,28,opt,name=reload_high_water,json=reloadHighWater,proto3,oneof" json:"reload_high_water,omitempty"`
+	ServiceTier          *string                `protobuf:"bytes,29,opt,name=service_tier,json=serviceTier,proto3,oneof" json:"service_tier,omitempty"`
+	ServiceTierApplies   *bool                  `protobuf:"varint,30,opt,name=service_tier_applies,json=serviceTierApplies,proto3,oneof" json:"service_tier_applies,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -1386,6 +1404,20 @@ func (x *TerminalBridgeState) GetReloadHighWater() uint64 {
 	return 0
 }
 
+func (x *TerminalBridgeState) GetServiceTier() string {
+	if x != nil && x.ServiceTier != nil {
+		return *x.ServiceTier
+	}
+	return ""
+}
+
+func (x *TerminalBridgeState) GetServiceTierApplies() bool {
+	if x != nil && x.ServiceTierApplies != nil {
+		return *x.ServiceTierApplies
+	}
+	return false
+}
+
 // TerminalSettlement reports one observed Pi run outcome.
 type TerminalSettlement struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1455,6 +1487,77 @@ func (x *TerminalSettlement) GetPaneId() string {
 	return ""
 }
 
+// TerminalFastModeDowngraded reports that a Fast-mode reply was served at the
+// standard tier. sequence is positive and monotonic per runtime generation so
+// browsers show each warning once.
+type TerminalFastModeDowngraded struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PaneId        *string                `protobuf:"bytes,1,opt,name=pane_id,json=paneId,proto3,oneof" json:"pane_id,omitempty"`
+	Generation    *uint64                `protobuf:"varint,2,opt,name=generation,proto3,oneof" json:"generation,omitempty"`
+	Sequence      *uint64                `protobuf:"varint,3,opt,name=sequence,proto3,oneof" json:"sequence,omitempty"`
+	RunId         *uint64                `protobuf:"varint,4,opt,name=run_id,json=runId,proto3,oneof" json:"run_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminalFastModeDowngraded) Reset() {
+	*x = TerminalFastModeDowngraded{}
+	mi := &file_terminal_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminalFastModeDowngraded) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminalFastModeDowngraded) ProtoMessage() {}
+
+func (x *TerminalFastModeDowngraded) ProtoReflect() protoreflect.Message {
+	mi := &file_terminal_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminalFastModeDowngraded.ProtoReflect.Descriptor instead.
+func (*TerminalFastModeDowngraded) Descriptor() ([]byte, []int) {
+	return file_terminal_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *TerminalFastModeDowngraded) GetPaneId() string {
+	if x != nil && x.PaneId != nil {
+		return *x.PaneId
+	}
+	return ""
+}
+
+func (x *TerminalFastModeDowngraded) GetGeneration() uint64 {
+	if x != nil && x.Generation != nil {
+		return *x.Generation
+	}
+	return 0
+}
+
+func (x *TerminalFastModeDowngraded) GetSequence() uint64 {
+	if x != nil && x.Sequence != nil {
+		return *x.Sequence
+	}
+	return 0
+}
+
+func (x *TerminalFastModeDowngraded) GetRunId() uint64 {
+	if x != nil && x.RunId != nil {
+		return *x.RunId
+	}
+	return 0
+}
+
 var File_terminal_proto protoreflect.FileDescriptor
 
 const file_terminal_proto_rawDesc = "" +
@@ -1472,7 +1575,7 @@ const file_terminal_proto_rawDesc = "" +
 	"\x05_colsB\a\n" +
 	"\x05_rowsB\x15\n" +
 	"\x13_refresh_request_id\"\x0e\n" +
-	"\fTerminalPing\"\xd5\x06\n" +
+	"\fTerminalPing\"\xc0\a\n" +
 	"\x13TerminalServerFrame\x12C\n" +
 	"\x06attach\x18\x10 \x01(\v2).phi.websocket.terminal.v1.TerminalAttachH\x00R\x06attach\x12C\n" +
 	"\x06output\x18\x11 \x01(\v2).phi.websocket.terminal.v1.TerminalOutputH\x00R\x06output\x12=\n" +
@@ -1487,7 +1590,8 @@ const file_terminal_proto_rawDesc = "" +
 	"settlement\x12K\n" +
 	"\fnotification\x18\x18 \x01(\v2%.phi.websocket.events.v1.NotificationH\x00R\fnotification\x12I\n" +
 	"\bgeometry\x18\x19 \x01(\v2+.phi.websocket.terminal.v1.TerminalGeometryH\x00R\bgeometry\x12Y\n" +
-	"\x0erefresh_result\x18\x1a \x01(\v20.phi.websocket.terminal.v1.TerminalRefreshResultH\x00R\rrefreshResultB\t\n" +
+	"\x0erefresh_result\x18\x1a \x01(\v20.phi.websocket.terminal.v1.TerminalRefreshResultH\x00R\rrefreshResult\x12i\n" +
+	"\x14fast_mode_downgraded\x18\x1b \x01(\v25.phi.websocket.terminal.v1.TerminalFastModeDowngradedH\x00R\x12fastModeDowngradedB\t\n" +
 	"\apayload\"\x9d\a\n" +
 	"\x0eTerminalAttach\x12\x19\n" +
 	"\x05epoch\x18\x01 \x01(\x04H\x00R\x05epoch\x88\x01\x01\x12\x1b\n" +
@@ -1581,7 +1685,7 @@ const file_terminal_proto_rawDesc = "" +
 	"\b_pane_idB\r\n" +
 	"\v_session_idB\b\n" +
 	"\x06_titleB\v\n" +
-	"\t_revision\"\xb7\f\n" +
+	"\t_revision\"\xc0\r\n" +
 	"\x13TerminalBridgeState\x12\x19\n" +
 	"\x05state\x18\x01 \x01(\tH\x00R\x05state\x88\x01\x01\x12\x1b\n" +
 	"\x06reason\x18\x02 \x01(\tH\x01R\x06reason\x88\x01\x01\x12#\n" +
@@ -1616,7 +1720,9 @@ const file_terminal_proto_rawDesc = "" +
 	"\rreload_active\x18\x19 \x01(\bH\x17R\freloadActive\x88\x01\x01\x129\n" +
 	"\x16reload_compact_pending\x18\x1a \x01(\bH\x18R\x14reloadCompactPending\x88\x01\x01\x12*\n" +
 	"\x0ereload_pending\x18\x1b \x01(\bH\x19R\rreloadPending\x88\x01\x01\x12/\n" +
-	"\x11reload_high_water\x18\x1c \x01(\x04H\x1aR\x0freloadHighWater\x88\x01\x01B\b\n" +
+	"\x11reload_high_water\x18\x1c \x01(\x04H\x1aR\x0freloadHighWater\x88\x01\x01\x12&\n" +
+	"\fservice_tier\x18\x1d \x01(\tH\x1bR\vserviceTier\x88\x01\x01\x125\n" +
+	"\x14service_tier_applies\x18\x1e \x01(\bH\x1cR\x12serviceTierApplies\x88\x01\x01B\b\n" +
 	"\x06_stateB\t\n" +
 	"\a_reasonB\r\n" +
 	"\v_generationB\x15\n" +
@@ -1646,7 +1752,9 @@ const file_terminal_proto_rawDesc = "" +
 	"\x0e_reload_activeB\x19\n" +
 	"\x17_reload_compact_pendingB\x11\n" +
 	"\x0f_reload_pendingB\x14\n" +
-	"\x12_reload_high_water\"\xbc\x01\n" +
+	"\x12_reload_high_waterB\x0f\n" +
+	"\r_service_tierB\x17\n" +
+	"\x15_service_tier_applies\"\xbc\x01\n" +
 	"\x12TerminalSettlement\x12#\n" +
 	"\n" +
 	"generation\x18\x01 \x01(\x04H\x00R\n" +
@@ -1659,7 +1767,19 @@ const file_terminal_proto_rawDesc = "" +
 	"\n" +
 	"\b_outcomeB\n" +
 	"\n" +
-	"\b_pane_id*\xb8\x01\n" +
+	"\b_pane_id\"\xcf\x01\n" +
+	"\x1aTerminalFastModeDowngraded\x12\x1c\n" +
+	"\apane_id\x18\x01 \x01(\tH\x00R\x06paneId\x88\x01\x01\x12#\n" +
+	"\n" +
+	"generation\x18\x02 \x01(\x04H\x01R\n" +
+	"generation\x88\x01\x01\x12\x1f\n" +
+	"\bsequence\x18\x03 \x01(\x04H\x02R\bsequence\x88\x01\x01\x12\x1a\n" +
+	"\x06run_id\x18\x04 \x01(\x04H\x03R\x05runId\x88\x01\x01B\n" +
+	"\n" +
+	"\b_pane_idB\r\n" +
+	"\v_generationB\v\n" +
+	"\t_sequenceB\t\n" +
+	"\a_run_id*\xb8\x01\n" +
 	"\x16TerminalRefreshOutcome\x12(\n" +
 	"$TERMINAL_REFRESH_OUTCOME_UNSPECIFIED\x10\x00\x12'\n" +
 	"#TERMINAL_REFRESH_OUTCOME_DISPATCHED\x10\x01\x12%\n" +
@@ -1679,25 +1799,26 @@ func file_terminal_proto_rawDescGZIP() []byte {
 }
 
 var file_terminal_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_terminal_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_terminal_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_terminal_proto_goTypes = []any{
-	(TerminalRefreshOutcome)(0),   // 0: phi.websocket.terminal.v1.TerminalRefreshOutcome
-	(*TerminalClientFrame)(nil),   // 1: phi.websocket.terminal.v1.TerminalClientFrame
-	(*TerminalResize)(nil),        // 2: phi.websocket.terminal.v1.TerminalResize
-	(*TerminalPing)(nil),          // 3: phi.websocket.terminal.v1.TerminalPing
-	(*TerminalServerFrame)(nil),   // 4: phi.websocket.terminal.v1.TerminalServerFrame
-	(*TerminalAttach)(nil),        // 5: phi.websocket.terminal.v1.TerminalAttach
-	(*TerminalCheckpoint)(nil),    // 6: phi.websocket.terminal.v1.TerminalCheckpoint
-	(*TerminalOutput)(nil),        // 7: phi.websocket.terminal.v1.TerminalOutput
-	(*TerminalGeometry)(nil),      // 8: phi.websocket.terminal.v1.TerminalGeometry
-	(*TerminalPong)(nil),          // 9: phi.websocket.terminal.v1.TerminalPong
-	(*TerminalRefreshResult)(nil), // 10: phi.websocket.terminal.v1.TerminalRefreshResult
-	(*TerminalExit)(nil),          // 11: phi.websocket.terminal.v1.TerminalExit
-	(*TerminalDropNotice)(nil),    // 12: phi.websocket.terminal.v1.TerminalDropNotice
-	(*TerminalTitle)(nil),         // 13: phi.websocket.terminal.v1.TerminalTitle
-	(*TerminalBridgeState)(nil),   // 14: phi.websocket.terminal.v1.TerminalBridgeState
-	(*TerminalSettlement)(nil),    // 15: phi.websocket.terminal.v1.TerminalSettlement
-	(*Notification)(nil),          // 16: phi.websocket.events.v1.Notification
+	(TerminalRefreshOutcome)(0),        // 0: phi.websocket.terminal.v1.TerminalRefreshOutcome
+	(*TerminalClientFrame)(nil),        // 1: phi.websocket.terminal.v1.TerminalClientFrame
+	(*TerminalResize)(nil),             // 2: phi.websocket.terminal.v1.TerminalResize
+	(*TerminalPing)(nil),               // 3: phi.websocket.terminal.v1.TerminalPing
+	(*TerminalServerFrame)(nil),        // 4: phi.websocket.terminal.v1.TerminalServerFrame
+	(*TerminalAttach)(nil),             // 5: phi.websocket.terminal.v1.TerminalAttach
+	(*TerminalCheckpoint)(nil),         // 6: phi.websocket.terminal.v1.TerminalCheckpoint
+	(*TerminalOutput)(nil),             // 7: phi.websocket.terminal.v1.TerminalOutput
+	(*TerminalGeometry)(nil),           // 8: phi.websocket.terminal.v1.TerminalGeometry
+	(*TerminalPong)(nil),               // 9: phi.websocket.terminal.v1.TerminalPong
+	(*TerminalRefreshResult)(nil),      // 10: phi.websocket.terminal.v1.TerminalRefreshResult
+	(*TerminalExit)(nil),               // 11: phi.websocket.terminal.v1.TerminalExit
+	(*TerminalDropNotice)(nil),         // 12: phi.websocket.terminal.v1.TerminalDropNotice
+	(*TerminalTitle)(nil),              // 13: phi.websocket.terminal.v1.TerminalTitle
+	(*TerminalBridgeState)(nil),        // 14: phi.websocket.terminal.v1.TerminalBridgeState
+	(*TerminalSettlement)(nil),         // 15: phi.websocket.terminal.v1.TerminalSettlement
+	(*TerminalFastModeDowngraded)(nil), // 16: phi.websocket.terminal.v1.TerminalFastModeDowngraded
+	(*Notification)(nil),               // 17: phi.websocket.events.v1.Notification
 }
 var file_terminal_proto_depIdxs = []int32{
 	2,  // 0: phi.websocket.terminal.v1.TerminalClientFrame.resize:type_name -> phi.websocket.terminal.v1.TerminalResize
@@ -1710,16 +1831,17 @@ var file_terminal_proto_depIdxs = []int32{
 	13, // 7: phi.websocket.terminal.v1.TerminalServerFrame.title:type_name -> phi.websocket.terminal.v1.TerminalTitle
 	14, // 8: phi.websocket.terminal.v1.TerminalServerFrame.bridge_state:type_name -> phi.websocket.terminal.v1.TerminalBridgeState
 	15, // 9: phi.websocket.terminal.v1.TerminalServerFrame.settlement:type_name -> phi.websocket.terminal.v1.TerminalSettlement
-	16, // 10: phi.websocket.terminal.v1.TerminalServerFrame.notification:type_name -> phi.websocket.events.v1.Notification
+	17, // 10: phi.websocket.terminal.v1.TerminalServerFrame.notification:type_name -> phi.websocket.events.v1.Notification
 	8,  // 11: phi.websocket.terminal.v1.TerminalServerFrame.geometry:type_name -> phi.websocket.terminal.v1.TerminalGeometry
 	10, // 12: phi.websocket.terminal.v1.TerminalServerFrame.refresh_result:type_name -> phi.websocket.terminal.v1.TerminalRefreshResult
-	6,  // 13: phi.websocket.terminal.v1.TerminalAttach.checkpoint:type_name -> phi.websocket.terminal.v1.TerminalCheckpoint
-	0,  // 14: phi.websocket.terminal.v1.TerminalRefreshResult.outcome:type_name -> phi.websocket.terminal.v1.TerminalRefreshOutcome
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	16, // 13: phi.websocket.terminal.v1.TerminalServerFrame.fast_mode_downgraded:type_name -> phi.websocket.terminal.v1.TerminalFastModeDowngraded
+	6,  // 14: phi.websocket.terminal.v1.TerminalAttach.checkpoint:type_name -> phi.websocket.terminal.v1.TerminalCheckpoint
+	0,  // 15: phi.websocket.terminal.v1.TerminalRefreshResult.outcome:type_name -> phi.websocket.terminal.v1.TerminalRefreshOutcome
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_terminal_proto_init() }
@@ -1746,6 +1868,7 @@ func file_terminal_proto_init() {
 		(*TerminalServerFrame_Notification)(nil),
 		(*TerminalServerFrame_Geometry)(nil),
 		(*TerminalServerFrame_RefreshResult)(nil),
+		(*TerminalServerFrame_FastModeDowngraded)(nil),
 	}
 	file_terminal_proto_msgTypes[4].OneofWrappers = []any{}
 	file_terminal_proto_msgTypes[5].OneofWrappers = []any{}
@@ -1756,13 +1879,14 @@ func file_terminal_proto_init() {
 	file_terminal_proto_msgTypes[12].OneofWrappers = []any{}
 	file_terminal_proto_msgTypes[13].OneofWrappers = []any{}
 	file_terminal_proto_msgTypes[14].OneofWrappers = []any{}
+	file_terminal_proto_msgTypes[15].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_terminal_proto_rawDesc), len(file_terminal_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   15,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -1114,7 +1114,7 @@ func TestReloadReadinessCopies(t *testing.T) {
 	s, sock, cleanup := testServer(t)
 	defer cleanup()
 	gotCh := make(chan *ReloadReadiness, 1)
-	s.SetOnState(func(_, _ string, _, _ uint64, _, _ bool, _, _ string, _ []string, _ *ContextUsage, _ *Readiness, reload *ReloadReadiness) {
+	s.SetOnState(func(_, _ string, _, _ uint64, _, _ bool, _, _ string, _ []string, _ *ContextUsage, _ *Readiness, reload *ReloadReadiness, _ *FastModeState) {
 		if reload == nil {
 			return
 		}

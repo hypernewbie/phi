@@ -171,6 +171,8 @@ export interface PiToPhi {
     | { $case: "syncboardPushAck"; value: SyncboardPushAck }
     | { $case: "terminalRefreshAck"; value: TerminalRefreshAck }
     | { $case: "commandsResponse"; value: CommandsResponse }
+    | { $case: "setFastModeAck"; value: SetFastModeAck }
+    | { $case: "fastModeDowngraded"; value: FastModeDowngraded }
     | undefined;
 }
 
@@ -203,6 +205,7 @@ export interface PhiToPi {
     | { $case: "syncboardNotification"; value: SyncboardNotification }
     | { $case: "terminalRefreshRequest"; value: TerminalRefreshRequest }
     | { $case: "commandsRequest"; value: CommandsRequest }
+    | { $case: "setFastModeRequest"; value: SetFastModeRequest }
     | undefined;
 }
 
@@ -314,6 +317,19 @@ export interface StateSnapshot {
    * unsolicited lifecycle/telemetry snapshots and Hello baselines.
    */
   requestId: string;
+  /**
+   * Session-local OpenAI Fast mode tier ("fast" when enabled, "" when off
+   * or capability absent). Carries the stored session setting so the toggle
+   * remains accurate across /model switches; see service_tier_applies for
+   * whether the active model takes the tier.
+   */
+  serviceTier: string;
+  /**
+   * Whether service_tier applies to the active model (GPT models on OpenAI
+   * Responses and Codex). Absent when psi.fast-mode.v1 is not advertised or
+   * the peer does not report applicability.
+   */
+  serviceTierApplies?: boolean | undefined;
 }
 
 /**
@@ -500,6 +516,42 @@ export interface SetThinkingAck {
   requestId: string;
   ok: boolean;
   reason: string;
+}
+
+/**
+ * SetFastModeRequest toggles session-local OpenAI Fast mode. It is not a
+ * session mutation and requires no run boundary or model identity: the setting
+ * outlives /model switches and takes effect on the next provider request,
+ * including a queued turn during an active run.
+ */
+export interface SetFastModeRequest {
+  requestId: string;
+  on: boolean;
+}
+
+/**
+ * SetFastModeAck reports the effective Fast mode state for request_id.
+ * ok is false only for a refused request (shutdown, protocol misuse).
+ * enabled is the stored session setting; applies is false when the active
+ * model takes no service tier (the setting is still kept for a later model
+ * switch).
+ */
+export interface SetFastModeAck {
+  requestId: string;
+  ok: boolean;
+  enabled: boolean;
+  applies: boolean;
+}
+
+/**
+ * FastModeDowngraded reports that a reply requested with Fast mode was served
+ * at the standard tier (e.g. under OpenAI's ramp-rate limit). sequence is
+ * positive and strictly monotonic per runtime generation so duplicates never
+ * surface twice; run_id identifies the logical run that observed it.
+ */
+export interface FastModeDowngraded {
+  sequence: bigint;
+  runId: bigint;
 }
 
 /**
@@ -941,6 +993,12 @@ export const PiToPhi: MessageFns<PiToPhi> = {
       case "commandsResponse":
         CommandsResponse.encode(message.payload.value, writer.uint32(250).fork()).join();
         break;
+      case "setFastModeAck":
+        SetFastModeAck.encode(message.payload.value, writer.uint32(258).fork()).join();
+        break;
+      case "fastModeDowngraded":
+        FastModeDowngraded.encode(message.payload.value, writer.uint32(266).fork()).join();
+        break;
     }
     return writer;
   },
@@ -1154,6 +1212,25 @@ export const PiToPhi: MessageFns<PiToPhi> = {
             message.payload = { $case: "commandsResponse", value: CommandsResponse.decode(reader, reader.uint32()) };
             continue;
           }
+          case 32: {
+            if (tag !== 258) {
+              break;
+            }
+
+            message.payload = { $case: "setFastModeAck", value: SetFastModeAck.decode(reader, reader.uint32()) };
+            continue;
+          }
+          case 33: {
+            if (tag !== 266) {
+              break;
+            }
+
+            message.payload = {
+              $case: "fastModeDowngraded",
+              value: FastModeDowngraded.decode(reader, reader.uint32()),
+            };
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1304,6 +1381,21 @@ export const PiToPhi: MessageFns<PiToPhi> = {
         }
         break;
       }
+      case "setFastModeAck": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = { $case: "setFastModeAck", value: SetFastModeAck.fromPartial(object.payload.value) };
+        }
+        break;
+      }
+      case "fastModeDowngraded": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = {
+            $case: "fastModeDowngraded",
+            value: FastModeDowngraded.fromPartial(object.payload.value),
+          };
+        }
+        break;
+      }
     }
     return message;
   },
@@ -1384,6 +1476,9 @@ export const PhiToPi: MessageFns<PhiToPi> = {
         break;
       case "commandsRequest":
         CommandsRequest.encode(message.payload.value, writer.uint32(234).fork()).join();
+        break;
+      case "setFastModeRequest":
+        SetFastModeRequest.encode(message.payload.value, writer.uint32(242).fork()).join();
         break;
     }
     return writer;
@@ -1599,6 +1694,17 @@ export const PhiToPi: MessageFns<PhiToPi> = {
             message.payload = { $case: "commandsRequest", value: CommandsRequest.decode(reader, reader.uint32()) };
             continue;
           }
+          case 30: {
+            if (tag !== 242) {
+              break;
+            }
+
+            message.payload = {
+              $case: "setFastModeRequest",
+              value: SetFastModeRequest.decode(reader, reader.uint32()),
+            };
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1749,6 +1855,15 @@ export const PhiToPi: MessageFns<PhiToPi> = {
       case "commandsRequest": {
         if (object.payload?.value !== undefined && object.payload?.value !== null) {
           message.payload = { $case: "commandsRequest", value: CommandsRequest.fromPartial(object.payload.value) };
+        }
+        break;
+      }
+      case "setFastModeRequest": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = {
+            $case: "setFastModeRequest",
+            value: SetFastModeRequest.fromPartial(object.payload.value),
+          };
         }
         break;
       }
@@ -2343,6 +2458,8 @@ function createBaseStateSnapshot(): StateSnapshot {
     reloadReadiness: undefined,
     attachmentReadiness: undefined,
     requestId: "",
+    serviceTier: "",
+    serviceTierApplies: undefined,
   };
 }
 
@@ -2389,6 +2506,12 @@ export const StateSnapshot: MessageFns<StateSnapshot> = {
     }
     if (message.requestId !== "") {
       writer.uint32(106).string(message.requestId);
+    }
+    if (message.serviceTier !== "") {
+      writer.uint32(122).string(message.serviceTier);
+    }
+    if (message.serviceTierApplies !== undefined) {
+      writer.uint32(128).bool(message.serviceTierApplies);
     }
     return writer;
   },
@@ -2510,6 +2633,22 @@ export const StateSnapshot: MessageFns<StateSnapshot> = {
             message.requestId = reader.string();
             continue;
           }
+          case 15: {
+            if (tag !== 122) {
+              break;
+            }
+
+            message.serviceTier = reader.string();
+            continue;
+          }
+          case 16: {
+            if (tag !== 128) {
+              break;
+            }
+
+            message.serviceTierApplies = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2552,6 +2691,8 @@ export const StateSnapshot: MessageFns<StateSnapshot> = {
       ? AttachmentReadiness.fromPartial(object.attachmentReadiness)
       : undefined;
     message.requestId = object.requestId ?? "";
+    message.serviceTier = object.serviceTier ?? "";
+    message.serviceTierApplies = object.serviceTierApplies ?? undefined;
     return message;
   },
 };
@@ -3744,6 +3885,237 @@ export const SetThinkingAck: MessageFns<SetThinkingAck> = {
     message.requestId = object.requestId ?? "";
     message.ok = object.ok ?? false;
     message.reason = object.reason ?? "";
+    return message;
+  },
+};
+
+function createBaseSetFastModeRequest(): SetFastModeRequest {
+  return { requestId: "", on: false };
+}
+
+export const SetFastModeRequest: MessageFns<SetFastModeRequest> = {
+  encode(message: SetFastModeRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.on !== false) {
+      writer.uint32(16).bool(message.on);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetFastModeRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSetFastModeRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.on = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SetFastModeRequest>, I>>(base?: I): SetFastModeRequest {
+    return SetFastModeRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetFastModeRequest>, I>>(object: I): SetFastModeRequest {
+    const message = createBaseSetFastModeRequest();
+    message.requestId = object.requestId ?? "";
+    message.on = object.on ?? false;
+    return message;
+  },
+};
+
+function createBaseSetFastModeAck(): SetFastModeAck {
+  return { requestId: "", ok: false, enabled: false, applies: false };
+}
+
+export const SetFastModeAck: MessageFns<SetFastModeAck> = {
+  encode(message: SetFastModeAck, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.ok !== false) {
+      writer.uint32(16).bool(message.ok);
+    }
+    if (message.enabled !== false) {
+      writer.uint32(24).bool(message.enabled);
+    }
+    if (message.applies !== false) {
+      writer.uint32(32).bool(message.applies);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetFastModeAck {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSetFastModeAck();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.ok = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.enabled = reader.bool();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.applies = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SetFastModeAck>, I>>(base?: I): SetFastModeAck {
+    return SetFastModeAck.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetFastModeAck>, I>>(object: I): SetFastModeAck {
+    const message = createBaseSetFastModeAck();
+    message.requestId = object.requestId ?? "";
+    message.ok = object.ok ?? false;
+    message.enabled = object.enabled ?? false;
+    message.applies = object.applies ?? false;
+    return message;
+  },
+};
+
+function createBaseFastModeDowngraded(): FastModeDowngraded {
+  return { sequence: 0n, runId: 0n };
+}
+
+export const FastModeDowngraded: MessageFns<FastModeDowngraded> = {
+  encode(message: FastModeDowngraded, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.sequence !== 0n) {
+      if (BigInt.asUintN(64, message.sequence) !== message.sequence) {
+        throw new globalThis.Error("value provided for field message.sequence of type uint64 too large");
+      }
+      writer.uint32(8).uint64(message.sequence);
+    }
+    if (message.runId !== 0n) {
+      if (BigInt.asUintN(64, message.runId) !== message.runId) {
+        throw new globalThis.Error("value provided for field message.runId of type uint64 too large");
+      }
+      writer.uint32(16).uint64(message.runId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): FastModeDowngraded {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseFastModeDowngraded();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.sequence = reader.uint64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.runId = reader.uint64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<FastModeDowngraded>, I>>(base?: I): FastModeDowngraded {
+    return FastModeDowngraded.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<FastModeDowngraded>, I>>(object: I): FastModeDowngraded {
+    const message = createBaseFastModeDowngraded();
+    message.sequence = (object.sequence !== undefined && object.sequence !== null) ? BigInt(object.sequence) : 0n;
+    message.runId = (object.runId !== undefined && object.runId !== null) ? BigInt(object.runId) : 0n;
     return message;
   },
 };

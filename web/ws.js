@@ -200,6 +200,9 @@ export class PTYWebSocket {
                 case 'settlement':
                     this._handleSettlement(payload.value);
                     break;
+                case 'fastModeDowngraded':
+                    this._handleFastModeDowngraded(payload.value);
+                    break;
                 case 'notification':
                     this._handleNotification(payload.value);
                     break;
@@ -334,8 +337,29 @@ export class PTYWebSocket {
         const reloadHighWater = toUintString(state.reloadHighWater);
         if (reloadHighWater !== undefined)
             msg.reload_high_water = reloadHighWater;
+        if (state.serviceTier !== undefined)
+            msg.service_tier = state.serviceTier;
+        if (state.serviceTierApplies !== undefined)
+            msg.service_tier_applies = state.serviceTierApplies;
         if (state.capabilities.length > 0)
             msg.capabilities = [...state.capabilities];
+        this.onControl(msg);
+    }
+    _handleFastModeDowngraded(ev) {
+        if (!this.onControl)
+            return;
+        const msg = { type: 'pi-bridge-fast-downgraded' };
+        if (ev.paneId !== undefined)
+            msg.pane_id = ev.paneId;
+        const generation = toUintString(ev.generation);
+        if (generation !== undefined)
+            msg.generation = generation;
+        const sequence = toUintString(ev.sequence);
+        if (sequence !== undefined)
+            msg.sequence = sequence;
+        const runId = toUintString(ev.runId);
+        if (runId !== undefined)
+            msg.run_id = runId;
         this.onControl(msg);
     }
     _handleSettlement(settlement) {

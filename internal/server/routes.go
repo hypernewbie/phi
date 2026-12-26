@@ -120,6 +120,7 @@ func (app *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/pi-bridge/model", app.pi.HandlePiBridgeSetModel)
 	mux.HandleFunc("/api/pi-bridge/thinking-levels", app.pi.HandlePiBridgeThinkingLevels)
 	mux.HandleFunc("/api/pi-bridge/thinking", app.pi.HandlePiBridgeSetThinking)
+	mux.HandleFunc("/api/pi-bridge/fast-mode", app.pi.HandlePiBridgeSetFastMode)
 	mux.HandleFunc("/api/pi-bridge/compact", app.pi.HandlePiBridgeCompact)
 	mux.HandleFunc("/api/pi-bridge/reload", app.pi.HandlePiBridgeReload)
 	mux.HandleFunc("/api/pi-bridge/skills", app.pi.HandlePiBridgeSkills)

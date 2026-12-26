@@ -195,4 +195,44 @@ func TestTabBridgeLabelAndFooterSegment(t *testing.T) {
 	if label := tab.bridgeLabel(); !strings.Contains(label, "pi bridge: reconnecting") {
 		t.Fatalf("disconnected label = %q", label)
 	}
+
+	// Fast mode appends "fast" after the model only when applicable, and
+	// FastModeDowngraded frames are accepted without protocol error.
+	fastOn := bridgeStateFrame(t, func(bs *wspb.TerminalBridgeState) {
+		bs.TelemetryRevision = proto.Uint64(13)
+		bs.Model = proto.String("openai/gpt-5")
+		bs.ServiceTier = proto.String("fast")
+		bs.ServiceTierApplies = proto.Bool(true)
+	})
+	if err := p.handleFrame(fastOn); err != nil {
+		t.Fatal(err)
+	}
+	ev = waitPaneEvent(t, events, paneBridge)
+	m.handlePaneEvent(ev)
+	if label := tab.bridgeLabel(); !strings.Contains(label, "openai/gpt-5 fast") {
+		t.Fatalf("fast-active label = %q, want 'openai/gpt-5 fast'", label)
+	}
+
+	fastNonGPT := bridgeStateFrame(t, func(bs *wspb.TerminalBridgeState) {
+		bs.TelemetryRevision = proto.Uint64(14)
+		bs.Model = proto.String("anthropic/claude-sonnet-4-5")
+		bs.ServiceTier = proto.String("fast")
+		bs.ServiceTierApplies = proto.Bool(false)
+	})
+	if err := p.handleFrame(fastNonGPT); err != nil {
+		t.Fatal(err)
+	}
+	ev = waitPaneEvent(t, events, paneBridge)
+	m.handlePaneEvent(ev)
+	if label := tab.bridgeLabel(); strings.Contains(label, "fast") {
+		t.Fatalf("non-applicable fast label = %q, must not show fast", label)
+	}
+
+	downgraded, err := wireproto.EncodeFastModeDowngradedFrame("p", 5, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.handleFrame(downgraded); err != nil {
+		t.Fatalf("FastModeDowngraded rejected by phic: %v", err)
+	}
 }

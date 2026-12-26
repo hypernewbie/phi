@@ -43,6 +43,9 @@ const (
 	CapabilityModels = "pi.models.v1"
 	// CapabilityThinking is the native thinking read/set capability name.
 	CapabilityThinking = "pi.thinking.v1"
+	// CapabilityFastMode is psi's optional OpenAI Fast mode capability name.
+	// Real Pi never advertises it; its absence hides the Fast mode control.
+	CapabilityFastMode = "psi.fast-mode.v1"
 	// CapabilityContext is the context-telemetry capability name.
 	CapabilityContext = "pi.context.v1"
 	// CapabilityCompact is the native-compaction capability name.
@@ -100,6 +103,8 @@ const (
 	maxThinkingLevels  = 7
 	maxThinkingField   = 256
 	maxThinkingLevel   = 16
+	maxFastModePending = 4
+	maxServiceTier     = 16
 
 	// maxSkillsPending bounds skill list and invocation requests per
 	// peer, each, independently. Excess callers fail fast; the maps

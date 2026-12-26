@@ -197,6 +197,9 @@ func (t *paneTab) bridgeLabel() string {
 	label := "pi"
 	if b.model != "" {
 		label += " " + b.model
+		if b.serviceTier == "fast" && (!b.hasServiceTierApplies || b.serviceTierApplies) {
+			label += " fast"
+		}
 	}
 	if b.thinkingLevel != "" {
 		label += " · " + b.thinkingLevel

@@ -21,7 +21,7 @@ import { isRegisteredToastKey, TOAST_REGISTRY } from '../web/toast-registry.js';
 
 // THE VOTE. Bump this if and only if you registered keys for the new
 // call site(s) in web-src/toast-registry.ts. The diff reviewer is congress.
-const EXPECTED_TOAST_CALL_SITES = 162;
+const EXPECTED_TOAST_CALL_SITES = 163;
 
 const CONGRESS_MESSAGE = [
     'Toast call-site count changed.',

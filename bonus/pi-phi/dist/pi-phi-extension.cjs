@@ -26069,6 +26069,12 @@ var PiToPhi = {
       case "commandsResponse":
         CommandsResponse.encode(message.payload.value, writer.uint32(250).fork()).join();
         break;
+      case "setFastModeAck":
+        SetFastModeAck.encode(message.payload.value, writer.uint32(258).fork()).join();
+        break;
+      case "fastModeDowngraded":
+        FastModeDowngraded.encode(message.payload.value, writer.uint32(266).fork()).join();
+        break;
     }
     return writer;
   },
@@ -26258,6 +26264,23 @@ var PiToPhi = {
             message.payload = { $case: "commandsResponse", value: CommandsResponse.decode(reader, reader.uint32()) };
             continue;
           }
+          case 32: {
+            if (tag !== 258) {
+              break;
+            }
+            message.payload = { $case: "setFastModeAck", value: SetFastModeAck.decode(reader, reader.uint32()) };
+            continue;
+          }
+          case 33: {
+            if (tag !== 266) {
+              break;
+            }
+            message.payload = {
+              $case: "fastModeDowngraded",
+              value: FastModeDowngraded.decode(reader, reader.uint32())
+            };
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -26405,6 +26428,21 @@ var PiToPhi = {
         }
         break;
       }
+      case "setFastModeAck": {
+        if (object.payload?.value !== void 0 && object.payload?.value !== null) {
+          message.payload = { $case: "setFastModeAck", value: SetFastModeAck.fromPartial(object.payload.value) };
+        }
+        break;
+      }
+      case "fastModeDowngraded": {
+        if (object.payload?.value !== void 0 && object.payload?.value !== null) {
+          message.payload = {
+            $case: "fastModeDowngraded",
+            value: FastModeDowngraded.fromPartial(object.payload.value)
+          };
+        }
+        break;
+      }
     }
     return message;
   }
@@ -26483,6 +26521,9 @@ var PhiToPi = {
         break;
       case "commandsRequest":
         CommandsRequest.encode(message.payload.value, writer.uint32(234).fork()).join();
+        break;
+      case "setFastModeRequest":
+        SetFastModeRequest.encode(message.payload.value, writer.uint32(242).fork()).join();
         break;
     }
     return writer;
@@ -26675,6 +26716,16 @@ var PhiToPi = {
             message.payload = { $case: "commandsRequest", value: CommandsRequest.decode(reader, reader.uint32()) };
             continue;
           }
+          case 30: {
+            if (tag !== 242) {
+              break;
+            }
+            message.payload = {
+              $case: "setFastModeRequest",
+              value: SetFastModeRequest.decode(reader, reader.uint32())
+            };
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -26822,6 +26873,15 @@ var PhiToPi = {
       case "commandsRequest": {
         if (object.payload?.value !== void 0 && object.payload?.value !== null) {
           message.payload = { $case: "commandsRequest", value: CommandsRequest.fromPartial(object.payload.value) };
+        }
+        break;
+      }
+      case "setFastModeRequest": {
+        if (object.payload?.value !== void 0 && object.payload?.value !== null) {
+          message.payload = {
+            $case: "setFastModeRequest",
+            value: SetFastModeRequest.fromPartial(object.payload.value)
+          };
         }
         break;
       }
@@ -27354,7 +27414,9 @@ function createBaseStateSnapshot() {
     compactReadiness: void 0,
     reloadReadiness: void 0,
     attachmentReadiness: void 0,
-    requestId: ""
+    requestId: "",
+    serviceTier: "",
+    serviceTierApplies: void 0
   };
 }
 var StateSnapshot = {
@@ -27400,6 +27462,12 @@ var StateSnapshot = {
     }
     if (message.requestId !== "") {
       writer.uint32(106).string(message.requestId);
+    }
+    if (message.serviceTier !== "") {
+      writer.uint32(122).string(message.serviceTier);
+    }
+    if (message.serviceTierApplies !== void 0) {
+      writer.uint32(128).bool(message.serviceTierApplies);
     }
     return writer;
   },
@@ -27507,6 +27575,20 @@ var StateSnapshot = {
             message.requestId = reader.string();
             continue;
           }
+          case 15: {
+            if (tag !== 122) {
+              break;
+            }
+            message.serviceTier = reader.string();
+            continue;
+          }
+          case 16: {
+            if (tag !== 128) {
+              break;
+            }
+            message.serviceTierApplies = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -27536,6 +27618,8 @@ var StateSnapshot = {
     message.reloadReadiness = object.reloadReadiness !== void 0 && object.reloadReadiness !== null ? ReloadReadiness.fromPartial(object.reloadReadiness) : void 0;
     message.attachmentReadiness = object.attachmentReadiness !== void 0 && object.attachmentReadiness !== null ? AttachmentReadiness.fromPartial(object.attachmentReadiness) : void 0;
     message.requestId = object.requestId ?? "";
+    message.serviceTier = object.serviceTier ?? "";
+    message.serviceTierApplies = object.serviceTierApplies ?? void 0;
     return message;
   }
 };
@@ -28622,6 +28706,217 @@ var SetThinkingAck = {
     message.requestId = object.requestId ?? "";
     message.ok = object.ok ?? false;
     message.reason = object.reason ?? "";
+    return message;
+  }
+};
+function createBaseSetFastModeRequest() {
+  return { requestId: "", on: false };
+}
+var SetFastModeRequest = {
+  encode(message, writer = new BinaryWriter()) {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.on !== false) {
+      writer.uint32(16).bool(message.on);
+    }
+    return writer;
+  },
+  decode(input, length) {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = reader.__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    reader.__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === void 0 ? reader.len : reader.pos + length;
+      const message = createBaseSetFastModeRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+            message.on = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      reader.__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+  create(base) {
+    return SetFastModeRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object) {
+    const message = createBaseSetFastModeRequest();
+    message.requestId = object.requestId ?? "";
+    message.on = object.on ?? false;
+    return message;
+  }
+};
+function createBaseSetFastModeAck() {
+  return { requestId: "", ok: false, enabled: false, applies: false };
+}
+var SetFastModeAck = {
+  encode(message, writer = new BinaryWriter()) {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.ok !== false) {
+      writer.uint32(16).bool(message.ok);
+    }
+    if (message.enabled !== false) {
+      writer.uint32(24).bool(message.enabled);
+    }
+    if (message.applies !== false) {
+      writer.uint32(32).bool(message.applies);
+    }
+    return writer;
+  },
+  decode(input, length) {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = reader.__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    reader.__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === void 0 ? reader.len : reader.pos + length;
+      const message = createBaseSetFastModeAck();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+            message.ok = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+            message.enabled = reader.bool();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+            message.applies = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      reader.__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+  create(base) {
+    return SetFastModeAck.fromPartial(base ?? {});
+  },
+  fromPartial(object) {
+    const message = createBaseSetFastModeAck();
+    message.requestId = object.requestId ?? "";
+    message.ok = object.ok ?? false;
+    message.enabled = object.enabled ?? false;
+    message.applies = object.applies ?? false;
+    return message;
+  }
+};
+function createBaseFastModeDowngraded() {
+  return { sequence: 0n, runId: 0n };
+}
+var FastModeDowngraded = {
+  encode(message, writer = new BinaryWriter()) {
+    if (message.sequence !== 0n) {
+      if (BigInt.asUintN(64, message.sequence) !== message.sequence) {
+        throw new globalThis.Error("value provided for field message.sequence of type uint64 too large");
+      }
+      writer.uint32(8).uint64(message.sequence);
+    }
+    if (message.runId !== 0n) {
+      if (BigInt.asUintN(64, message.runId) !== message.runId) {
+        throw new globalThis.Error("value provided for field message.runId of type uint64 too large");
+      }
+      writer.uint32(16).uint64(message.runId);
+    }
+    return writer;
+  },
+  decode(input, length) {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = reader.__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    reader.__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === void 0 ? reader.len : reader.pos + length;
+      const message = createBaseFastModeDowngraded();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+            message.sequence = reader.uint64();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+            message.runId = reader.uint64();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      reader.__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+  create(base) {
+    return FastModeDowngraded.fromPartial(base ?? {});
+  },
+  fromPartial(object) {
+    const message = createBaseFastModeDowngraded();
+    message.sequence = object.sequence !== void 0 && object.sequence !== null ? BigInt(object.sequence) : 0n;
+    message.runId = object.runId !== void 0 && object.runId !== null ? BigInt(object.runId) : 0n;
     return message;
   }
 };

@@ -149,7 +149,8 @@ func (p *paneActor) holdFrame(msg []byte) error {
 		p.noteExit(code)
 		return nil
 	case *wspb.TerminalServerFrame_Pong, *wspb.TerminalServerFrame_Title,
-		*wspb.TerminalServerFrame_BridgeState, *wspb.TerminalServerFrame_Settlement:
+		*wspb.TerminalServerFrame_BridgeState, *wspb.TerminalServerFrame_Settlement,
+		*wspb.TerminalServerFrame_FastModeDowngraded:
 		return nil
 	}
 	if p.heldBytes+len(msg) > paneHeldBytes || len(p.held) >= paneHeldSpans {

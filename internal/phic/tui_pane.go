@@ -58,9 +58,12 @@ type bridgeSnapshot struct {
 	runID             uint64
 	contextRevision   uint64
 	processID         string
-	model             string
-	thinkingLevel     string
-	contextPercent    float64
+	model                 string
+	thinkingLevel         string
+	serviceTier           string
+	serviceTierApplies    bool
+	hasServiceTierApplies bool
+	contextPercent        float64
 	connected         bool
 	compactQueued     bool
 	compactActive     bool
@@ -71,7 +74,7 @@ type bridgeSnapshot struct {
 
 // stampKey identifies one snapshot revision for change detection.
 func (b bridgeSnapshot) stampKey() string {
-	return fmt.Sprintf("%s|%d|%d|%d|%d|%s|%s|%v", b.state, b.generation, b.telemetryRevision, b.runID, b.contextRevision, b.model, b.thinkingLevel, b.connected)
+	return fmt.Sprintf("%s|%d|%d|%d|%d|%s|%s|%s|%v|%v|%v", b.state, b.generation, b.telemetryRevision, b.runID, b.contextRevision, b.model, b.thinkingLevel, b.serviceTier, b.hasServiceTierApplies, b.serviceTierApplies, b.connected)
 }
 
 // hasOrigin reports whether the snapshot carries the stamps a compact or
@@ -215,9 +218,12 @@ func (p *paneActor) observeBridgeState(bs *wspb.TerminalBridgeState) error {
 		runID:             bs.GetRunId(),
 		contextRevision:   bs.GetContextRevision(),
 		processID:         bs.GetProcessId(),
-		model:             bs.GetModel(),
-		thinkingLevel:     bs.GetThinkingLevel(),
-		contextPercent:    bs.GetContextPercent(),
+		model:                 bs.GetModel(),
+		thinkingLevel:         bs.GetThinkingLevel(),
+		serviceTier:           bs.GetServiceTier(),
+		hasServiceTierApplies: bs.ServiceTierApplies != nil,
+		serviceTierApplies:    bs.GetServiceTierApplies(),
+		contextPercent:        bs.GetContextPercent(),
 		connected:         bs.GetConnected(),
 		compactQueued:     bs.GetCompactQueued(),
 		compactActive:     bs.GetCompactActive(),
@@ -1059,6 +1065,9 @@ func (p *paneActor) handleFrame(msg []byte) error {
 		return p.observeBridgeState(payload.BridgeState)
 	case *wspb.TerminalServerFrame_Settlement:
 		return p.observeSettlement(payload.Settlement)
+	case *wspb.TerminalServerFrame_FastModeDowngraded:
+		// Browser UI warning; psi already prints the notice inside the TUI.
+		return nil
 	default:
 		return fmt.Errorf("%w: unexpected terminal payload", errProtocol)
 	}

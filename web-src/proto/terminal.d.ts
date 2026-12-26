@@ -70,6 +70,9 @@ export interface TerminalServerFrame {
     } | {
         $case: "refreshResult";
         value: TerminalRefreshResult;
+    } | {
+        $case: "fastModeDowngraded";
+        value: TerminalFastModeDowngraded;
     } | undefined;
 }
 export interface TerminalAttach {
@@ -184,6 +187,8 @@ export interface TerminalBridgeState {
     reloadCompactPending?: boolean | undefined;
     reloadPending?: boolean | undefined;
     reloadHighWater?: bigint | undefined;
+    serviceTier?: string | undefined;
+    serviceTierApplies?: boolean | undefined;
 }
 /** TerminalSettlement reports one observed Pi run outcome. */
 export interface TerminalSettlement {
@@ -191,6 +196,17 @@ export interface TerminalSettlement {
     run?: bigint | undefined;
     outcome?: string | undefined;
     paneId?: string | undefined;
+}
+/**
+ * TerminalFastModeDowngraded reports that a Fast-mode reply was served at the
+ * standard tier. sequence is positive and monotonic per runtime generation so
+ * browsers show each warning once.
+ */
+export interface TerminalFastModeDowngraded {
+    paneId?: string | undefined;
+    generation?: bigint | undefined;
+    sequence?: bigint | undefined;
+    runId?: bigint | undefined;
 }
 export declare const TerminalClientFrame: MessageFns<TerminalClientFrame>;
 export declare const TerminalResize: MessageFns<TerminalResize>;
@@ -207,6 +223,7 @@ export declare const TerminalDropNotice: MessageFns<TerminalDropNotice>;
 export declare const TerminalTitle: MessageFns<TerminalTitle>;
 export declare const TerminalBridgeState: MessageFns<TerminalBridgeState>;
 export declare const TerminalSettlement: MessageFns<TerminalSettlement>;
+export declare const TerminalFastModeDowngraded: MessageFns<TerminalFastModeDowngraded>;
 type Builtin = Date | Function | Uint8Array | string | number | boolean | bigint | undefined;
 export type DeepPartial<T> = T extends bigint ? string | number | bigint : T extends Builtin ? T : T extends globalThis.Array<infer U> ? globalThis.Array<DeepPartial<U>> : T extends ReadonlyArray<infer U> ? ReadonlyArray<DeepPartial<U>> : T extends {
     $case: string;

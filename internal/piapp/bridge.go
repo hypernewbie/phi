@@ -144,10 +144,12 @@ type bridgePane struct {
 	lastRun           uint64
 	hasRun            bool
 	lastOutcome       string
-	lastRunning       *bool
-	lastModel         string
-	lastThinkingLevel string
-	lastCaps          []string
+	lastRunning            *bool
+	lastModel              string
+	lastThinkingLevel      string
+	lastServiceTier        string
+	lastServiceTierApplies *bool
+	lastCaps               []string
 	// lastUsage and lastReadiness are the retained telemetry
 	// copies from the latest accepted snapshot, nil when it
 	// carried none. Unknown usage is distinct from zero and
@@ -203,7 +205,8 @@ func StartBridge(hub *ws.Hub, runtime func() ([]byte, error), version string, st
 		log.Printf("[pi-bridge] stable copy unavailable: %v", err)
 	}
 	b.server.SetOnSettled(b.onSettled)
-	b.server.SetOnState(b.onState)
+	b.server.SetOnState(b.onStateUpdate)
+	b.server.SetOnFastModeDowngraded(b.onFastModeDowngraded)
 	b.server.SetOnPeerDown(b.onPeerDown)
 	b.server.SetSyncboardHandler(b.handleSyncboard)
 	// Push delivery is opt-in per server; a runtime that never advertises
@@ -734,6 +737,23 @@ func (b *Bridge) RequestPaneSetThinking(ctx context.Context, paneID, processID s
 	return b.server.RequestSetThinking(ctx, processID, generation, level, provider, model)
 }
 
+// RequestPaneSetFastMode toggles psi's session-local OpenAI Fast mode on the
+// pane's live process and generation. Unlike model or thinking changes, it has
+// no model identity check or idle-boundary requirement.
+func (b *Bridge) RequestPaneSetFastMode(ctx context.Context, paneID, processID string, generation uint64, on bool) (pibridge.SetFastModeResult, error) {
+	if b == nil {
+		return pibridge.SetFastModeResult{}, fmt.Errorf("pi-bridge: disabled")
+	}
+	b.mu.Lock()
+	p, ok := b.panes[paneID]
+	sameProcess := ok && p.managed && p.processID == processID
+	b.mu.Unlock()
+	if !sameProcess {
+		return pibridge.SetFastModeResult{}, fmt.Errorf("pi-bridge: pane process changed")
+	}
+	return b.server.RequestSetFastMode(ctx, processID, generation, on)
+}
+
 // RequestPaneSetModel resolves a pane to its bridge process and asks
 // the live Pi session to switch models. Unknown, unmanaged, and
 // peerless panes fail; the caller owns the deadline like history
@@ -902,9 +922,11 @@ type BridgePaneState struct {
 	Generation        string   `json:"generation,omitempty"`
 	LastRun           string   `json:"last_run,omitempty"`
 	LastOutcome       string   `json:"last_outcome,omitempty"`
-	Model             string   `json:"model,omitempty"`
-	ThinkingLevel     string   `json:"thinking_level"`
-	Capabilities      []string `json:"capabilities,omitempty"`
+	Model              string   `json:"model,omitempty"`
+	ThinkingLevel      string   `json:"thinking_level"`
+	ServiceTier        string   `json:"service_tier,omitempty"`
+	ServiceTierApplies *bool    `json:"service_tier_applies,omitempty"`
+	Capabilities       []string `json:"capabilities,omitempty"`
 	Connected         *bool    `json:"connected,omitempty"`
 	// Context telemetry, omitted when unknown. Explicit zero is a
 	// present zero, never unknown. Same names as the WS frame.
@@ -983,6 +1005,13 @@ func (b *Bridge) PaneSnapshot(paneID string) BridgePaneState {
 		st.Model = view.model
 	}
 	st.ThinkingLevel = view.thinkingLevel
+	if view.serviceTier != "" {
+		st.ServiceTier = view.serviceTier
+	}
+	if view.serviceTierApplies != nil {
+		applies := *view.serviceTierApplies
+		st.ServiceTierApplies = &applies
+	}
 	st.Capabilities = append(st.Capabilities, view.caps...)
 	if u := view.usage; u != nil {
 		if u.HasTokens {
@@ -1030,6 +1059,10 @@ func (b *Bridge) PaneSnapshot(paneID string) BridgePaneState {
 // on Hello and a pane launched without a forced --session-id adopts it
 // here.
 func (b *Bridge) onState(paneID, processID string, generation, pubRev uint64, running, hasState bool, model, thinkingLevel string, caps []string, usage *pibridge.ContextUsage, readiness *pibridge.Readiness, reload *pibridge.ReloadReadiness) {
+	b.onStateUpdate(paneID, processID, generation, pubRev, running, hasState, model, thinkingLevel, caps, usage, readiness, reload, nil)
+}
+
+func (b *Bridge) onStateUpdate(paneID, processID string, generation, pubRev uint64, running, hasState bool, model, thinkingLevel string, caps []string, usage *pibridge.ContextUsage, readiness *pibridge.Readiness, reload *pibridge.ReloadReadiness, fastMode *pibridge.FastModeState) {
 	// The runtime states its own session identity on Hello, so a pane launched
 	// without a forced --session-id learns it here. Read outside b.mu: the
 	// lease lock is a separate domain.
@@ -1060,6 +1093,8 @@ func (b *Bridge) onState(paneID, processID string, generation, pubRev uint64, ru
 				p.lastRunning = nil
 				p.lastModel = ""
 				p.lastThinkingLevel = ""
+				p.lastServiceTier = ""
+				p.lastServiceTierApplies = nil
 				p.lastCaps = nil
 				// A new generation clears old context and
 				// request-specific results with the old state.
@@ -1077,6 +1112,13 @@ func (b *Bridge) onState(paneID, processID string, generation, pubRev uint64, ru
 				p.lastRunning = &r
 				p.lastModel = model
 				p.lastThinkingLevel = thinkingLevel
+				if fastMode != nil {
+					p.lastServiceTier = fastMode.ServiceTier
+					p.lastServiceTierApplies = copyBoolPtr(fastMode.Applies)
+				} else {
+					p.lastServiceTier = ""
+					p.lastServiceTierApplies = nil
+				}
 				// The accepted snapshot is authoritative: absent
 				// telemetry clears to unknown, never inherits.
 				p.lastUsage = copyUsage(usage)
@@ -1171,23 +1213,33 @@ func copyReloadReadiness(r *pibridge.ReloadReadiness) *pibridge.ReloadReadiness 
 	return &c
 }
 
+func copyBoolPtr(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
 // bridgeStateView is a lock-free copy of one pane's retained view.
 type bridgeStateView struct {
-	pubRev        uint64
-	hasGen        bool
-	gen           uint64
-	hasRun        bool
-	lastRun       uint64
-	lastOutcome   string
-	running       *bool
-	model         string
-	thinkingLevel string
-	caps          []string
-	connected     *bool
-	usage         *pibridge.ContextUsage
-	readiness     *pibridge.Readiness
-	reload        *pibridge.ReloadReadiness
-	processID     string
+	pubRev             uint64
+	hasGen             bool
+	gen                uint64
+	hasRun             bool
+	lastRun            uint64
+	lastOutcome        string
+	running            *bool
+	model              string
+	thinkingLevel      string
+	serviceTier        string
+	serviceTierApplies *bool
+	caps               []string
+	connected          *bool
+	usage              *pibridge.ContextUsage
+	readiness          *pibridge.Readiness
+	reload             *pibridge.ReloadReadiness
+	processID          string
 }
 
 // snapshot copies the retained view. The caller must hold b.mu. The
@@ -1205,21 +1257,23 @@ func (p *bridgePane) snapshot() bridgeStateView {
 		connected = &c
 	}
 	return bridgeStateView{
-		pubRev:        p.pubRev,
-		hasGen:        p.hasGen,
-		gen:           p.gen,
-		hasRun:        p.hasRun,
-		lastRun:       p.lastRun,
-		lastOutcome:   p.lastOutcome,
-		running:       running,
-		model:         p.lastModel,
-		thinkingLevel: p.lastThinkingLevel,
-		caps:          append([]string(nil), p.lastCaps...),
-		connected:     connected,
-		usage:         copyUsage(p.lastUsage),
-		readiness:     copyReadiness(p.lastReadiness),
-		reload:        copyReloadReadiness(p.lastReload),
-		processID:     p.processID,
+		pubRev:             p.pubRev,
+		hasGen:             p.hasGen,
+		gen:                p.gen,
+		hasRun:             p.hasRun,
+		lastRun:            p.lastRun,
+		lastOutcome:        p.lastOutcome,
+		running:            running,
+		model:              p.lastModel,
+		thinkingLevel:      p.lastThinkingLevel,
+		serviceTier:        p.lastServiceTier,
+		serviceTierApplies: copyBoolPtr(p.lastServiceTierApplies),
+		caps:               append([]string(nil), p.lastCaps...),
+		connected:          connected,
+		usage:              copyUsage(p.lastUsage),
+		readiness:          copyReadiness(p.lastReadiness),
+		reload:             copyReloadReadiness(p.lastReload),
+		processID:          p.processID,
 	}
 }
 
@@ -1248,6 +1302,12 @@ func encodeBridgeState(paneID string, view bridgeStateView) *wspb.TerminalBridge
 	}
 	if view.model != "" {
 		state.Model = proto.String(view.model)
+	}
+	if view.serviceTier != "" {
+		state.ServiceTier = proto.String(view.serviceTier)
+	}
+	if view.serviceTierApplies != nil {
+		state.ServiceTierApplies = proto.Bool(*view.serviceTierApplies)
 	}
 	if len(view.caps) > 0 {
 		state.Capabilities = append([]string(nil), view.caps...)
@@ -1318,6 +1378,23 @@ func (b *Bridge) onSettled(paneID, processID string, generation, runID uint64, o
 		return
 	}
 	if frame, err := wireproto.EncodeSettlementFrame(paneID, generation, runID, outcomeName(outcome)); err == nil {
+		b.hub.BroadcastBridgeFrame(paneID, frame)
+	}
+}
+
+// onFastModeDowngraded forwards a fresh psi Fast-mode standard-tier downgrade
+// notice to attached browsers. Generation-fenced like onSettled.
+func (b *Bridge) onFastModeDowngraded(paneID, processID string, generation, seq, runID uint64) {
+	b.mu.Lock()
+	p, ok := b.panes[paneID]
+	if !ok || !p.managed || p.processID != processID || (p.hasGen && generation < p.gen) {
+		ok = false
+	}
+	b.mu.Unlock()
+	if !ok {
+		return
+	}
+	if frame, err := wireproto.EncodeFastModeDowngradedFrame(paneID, generation, seq, runID); err == nil {
 		b.hub.BroadcastBridgeFrame(paneID, frame)
 	}
 }

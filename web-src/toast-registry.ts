@@ -22,7 +22,10 @@
 
 // Key -> justification. Deliberately empty at ratification: every
 // future toast starts its campaign here.
-export const TOAST_REGISTRY: Record<string, string> = {};
+export const TOAST_REGISTRY: Record<string, string> = {
+    'psi-fast-mode-downgraded':
+        'Provider served a Fast-mode reply at the standard tier; surface this billing and latency fallback once.',
+};
 
 export function isRegisteredToastKey(key: unknown): key is string {
     return (

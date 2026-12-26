@@ -369,6 +369,9 @@ function piBridgeEqualRevAgrees(current, view) {
     return (text(current, 'generation') === text(view, 'generation') &&
         text(current, 'model') === text(view, 'model') &&
         text(current, 'thinking_level') === text(view, 'thinking_level') &&
+        text(current, 'service_tier') === text(view, 'service_tier') &&
+        flag(current, 'service_tier_applies') ===
+            flag(view, 'service_tier_applies') &&
         caps(current) === caps(view) &&
         count(current, 'context_tokens') === count(view, 'context_tokens') &&
         count(current, 'context_window') === count(view, 'context_window') &&
@@ -809,6 +812,7 @@ export class TabManager {
     _piBridgeSkillsRequest;
     _piBridgeSkillsContext;
     _piBridgeSkillPending;
+    _piBridgeFastModePending;
     _piBridgeModelsTruncated;
     _piBridgeModelsUnavailable;
     /** The Pi RPC skills search box's current filter (lowercased). */
@@ -938,6 +942,7 @@ export class TabManager {
         // Pending invocations are per pane: one pane's dispatch never
         // hides another pane's outcome.
         this._piBridgeSkillPending = new Map();
+        this._piBridgeFastModePending = new Set();
         this._piRpcFavorites = new Set();
         this._piRpcFavoritesLoaded = false;
         this._piRpcModelAutoOpened = false;
@@ -6668,15 +6673,171 @@ export class TabManager {
         for (const button of dropup.querySelectorAll('button'))
             button.disabled = disabled;
     }
-    _piModelPickerHeader(header, model) {
+    _piModelPickerHeader(header, model, fastActive = false) {
+        const makeBadge = () => {
+            const badge = document.createElement('span');
+            badge.className = 'pi-fast-badge';
+            badge.textContent = 'fast';
+            return badge;
+        };
         const full = document.createElement('span');
         full.className = 'pi-model-name-full';
-        full.textContent = `Model · ${model || '—'}`;
+        if (fastActive && model) {
+            full.replaceChildren(document.createTextNode(`Model · ${model} `), makeBadge());
+        }
+        else {
+            full.textContent = `Model · ${model || '—'}`;
+        }
         const compact = document.createElement('span');
         compact.className = 'pi-model-name-compact';
-        compact.textContent = `Model · ${model?.split('/').pop() || '—'}`;
-        header.title = model || '';
+        const shortName = model?.split('/').pop() || '—';
+        if (fastActive && model) {
+            compact.replaceChildren(document.createTextNode(`Model · ${shortName} `), makeBadge());
+        }
+        else {
+            compact.textContent = `Model · ${shortName}`;
+        }
+        header.title = fastActive && model ? `${model} fast` : model || '';
         header.replaceChildren(full, compact);
+    }
+    // _syncPiFastModeBar renders or updates psi's optional Fast mode switch
+    // inside the Model picker sticky header. Absent for real Pi and any peer
+    // without psi.fast-mode.v1; patches in place so keyboard focus survives
+    // live snapshot updates.
+    _syncPiFastModeBar(sticky, tab) {
+        const existing = sticky.querySelector('.pi-fast-mode-bar');
+        if (tab.coder !== 'pi' || !this._piBridgeFastModeEligible(tab)) {
+            existing?.remove();
+            return;
+        }
+        const fast = this._piBridgeFastModeState(tab);
+        const pending = this._piBridgeFastModePending?.has(tab.paneId) === true;
+        const bar = existing ?? document.createElement('div');
+        bar.className = 'pi-fast-mode-bar';
+        bar.classList.toggle('is-on', fast.enabled);
+        bar.classList.toggle('is-active', fast.active);
+        bar.classList.toggle('is-non-applicable', !fast.applies);
+        let info = bar.querySelector('.pi-fast-mode-info');
+        let titleEl = bar.querySelector('.pi-fast-mode-label');
+        let metaEl = bar.querySelector('.pi-fast-mode-meta');
+        let switchBtn = bar.querySelector('.pi-fast-mode-switch');
+        if (!info || !titleEl || !metaEl || !switchBtn) {
+            info = document.createElement('div');
+            info.className = 'pi-fast-mode-info';
+            titleEl = document.createElement('span');
+            titleEl.className = 'pi-fast-mode-label';
+            titleEl.textContent = 'Fast mode';
+            metaEl = document.createElement('span');
+            metaEl.className = 'pi-fast-mode-meta';
+            info.append(titleEl, metaEl);
+            switchBtn = document.createElement('button');
+            switchBtn.type = 'button';
+            switchBtn.className = 'pi-fast-mode-switch';
+            switchBtn.setAttribute('role', 'switch');
+            const dot = document.createElement('span');
+            dot.className = 'pi-fast-mode-switch-dot';
+            dot.setAttribute('aria-hidden', 'true');
+            const stateText = document.createElement('span');
+            stateText.className = 'pi-fast-mode-switch-text';
+            switchBtn.append(dot, stateText);
+            switchBtn.addEventListener('click', (event) => {
+                event.stopPropagation();
+                const current = this.getActiveTab();
+                if (!current || current.coder !== 'pi')
+                    return;
+                void this._togglePiBridgeFastMode(current);
+            });
+            bar.replaceChildren(info, switchBtn);
+        }
+        if (fast.active) {
+            metaEl.textContent = '2× cost · priority tier';
+        }
+        else if (fast.enabled && !fast.applies) {
+            metaEl.textContent = 'Saved · GPT models only';
+        }
+        else if (!fast.applies) {
+            metaEl.textContent = 'GPT models only';
+        }
+        else {
+            metaEl.textContent = 'Priority tier (2× cost)';
+        }
+        switchBtn.setAttribute('aria-checked', String(fast.enabled));
+        switchBtn.setAttribute('aria-label', `Fast mode${fast.enabled ? ' on' : ' off'}${!fast.applies ? ' (GPT models only)' : ''}`);
+        switchBtn.classList.toggle('is-on', fast.enabled);
+        switchBtn.classList.toggle('is-active', fast.active);
+        switchBtn.disabled = pending;
+        const textEl = switchBtn.querySelector('.pi-fast-mode-switch-text');
+        if (textEl) {
+            textEl.textContent = pending ? '…' : fast.enabled ? 'On' : 'Off';
+        }
+        if (!existing) {
+            const search = sticky.querySelector('.pi-rpc-model-search');
+            if (search)
+                sticky.insertBefore(bar, search);
+            else
+                sticky.appendChild(bar);
+        }
+    }
+    async _togglePiBridgeFastMode(tab) {
+        if (!this._piBridgeFastModeEligible(tab))
+            return;
+        const paneId = tab.paneId;
+        if (this._piBridgeFastModePending.has(paneId))
+            return;
+        const bridge = tab.piBridge;
+        const processId = bridge?.process_id;
+        const generation = bridge?.generation;
+        if (!processId || !generation)
+            return;
+        const nextOn = !this._piBridgeFastModeState(tab).enabled;
+        const socket = tab.ws;
+        this._piBridgeFastModePending.add(paneId);
+        const refreshBar = () => {
+            if (this.getActiveTab() !== tab)
+                return;
+            const sticky = document.querySelector('#pi-rpc-model-dropup .pi-rpc-model-sticky');
+            if (sticky)
+                this._syncPiFastModeBar(sticky, tab);
+        };
+        refreshBar();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 2500);
+        try {
+            const response = await fetch('/api/pi-bridge/fast-mode', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    pane: paneId,
+                    on: nextOn,
+                    process_id: processId,
+                    generation,
+                }),
+                signal: controller.signal,
+            });
+            if (!response.ok) {
+                throw new Error(`Fast mode unavailable (${response.status})`);
+            }
+            const body = jsonBody(await response.json());
+            if (body.ok !== true) {
+                throw new Error('Fast mode toggle was refused');
+            }
+            // psi publishes an updated StateSnapshot with the new service_tier
+            // and service_tier_applies; keep tab.piBridge strictly server-owned
+            // so equal-revision ordering checks never see a mutated view.
+        }
+        catch (error) {
+            if (this.tabs?.get(paneId) === tab && tab.ws === socket) {
+                const message = isAbortError(error)
+                    ? new Error('Fast mode request timed out')
+                    : error;
+                this._piRpcError(message, 'Fast mode');
+            }
+        }
+        finally {
+            clearTimeout(timer);
+            this._piBridgeFastModePending.delete(paneId);
+            refreshBar();
+        }
     }
     _renderPiRpcModelsDropup(preserve = false) {
         const dropup = document.getElementById('pi-rpc-model-dropup');
@@ -6693,6 +6854,8 @@ export class TabManager {
         const paneId = activeTab.paneId;
         const request = ++this._piRpcMenuRequest;
         const state = this._piModelStateFor(activeTab);
+        const fastActive = activeTab.coder === 'pi' &&
+            this._piBridgeFastModeState(activeTab).active;
         if (!preserve) {
             this._piRpcModelQuery = '';
             this._piRpcModels = null;
@@ -6704,7 +6867,7 @@ export class TabManager {
             sticky.className = 'pi-rpc-model-sticky';
             const header = document.createElement('div');
             header.className = 'dropup-header';
-            this._piModelPickerHeader(header, state.model);
+            this._piModelPickerHeader(header, state.model, fastActive);
             const search = document.createElement('input');
             search.type = 'search';
             search.className = 'pi-rpc-model-search';
@@ -6734,14 +6897,18 @@ export class TabManager {
                 }
             });
             sticky.append(header, search);
+            this._syncPiFastModeBar(sticky, activeTab);
             const listContainer = document.createElement('div');
             listContainer.className = 'pi-rpc-model-list-container';
             dropup.replaceChildren(sticky, listContainer);
         }
         else {
-            const header = dropup.querySelector('.pi-rpc-model-sticky .dropup-header');
+            const sticky = dropup.querySelector('.pi-rpc-model-sticky');
+            const header = sticky?.querySelector('.dropup-header');
             if (header)
-                this._piModelPickerHeader(header, state.model);
+                this._piModelPickerHeader(header, state.model, fastActive);
+            if (sticky)
+                this._syncPiFastModeBar(sticky, activeTab);
         }
         const listContainer = dropup.querySelector('.pi-rpc-model-list-container');
         if (!listContainer)
@@ -14156,6 +14323,14 @@ export class TabManager {
                 PI_BRIDGE_THINKING_LEVELS.includes(src.thinking_level)
                 ? src.thinking_level
                 : '';
+        if (typeof src.service_tier === 'string' && src.service_tier)
+            view.service_tier = src.service_tier;
+        if (src.service_tier_applies === true ||
+            src.service_tier_applies === 'true')
+            view.service_tier_applies = true;
+        else if (src.service_tier_applies === false ||
+            src.service_tier_applies === 'false')
+            view.service_tier_applies = false;
         const caps = src.capabilities;
         if (typeof caps === 'string' && caps)
             view.capabilities = caps.split(',').filter(Boolean);
@@ -14367,6 +14542,9 @@ export class TabManager {
         else if (control.type === 'pi-bridge-settled') {
             this._acceptPiBridgeSettled(tabInfo, control);
         }
+        else if (control.type === 'pi-bridge-fast-downgraded') {
+            this._acceptPiBridgeFastDowngraded(tabInfo, control, socket);
+        }
         else if (control.type === 'pty-exited') {
             if (this.tabs.get(tabInfo.paneId) !== tabInfo ||
                 tabInfo.finalizing ||
@@ -14569,6 +14747,67 @@ export class TabManager {
         if (control.outcome === 'aborted')
             return;
         this._ringPiBridgeBell(tabInfo);
+    }
+    // _acceptPiBridgeFastDowngraded shows one transient warning when psi
+    // reports that the provider served a Fast-mode request at the standard
+    // tier. Deduplicated per (generation, sequence) so reconnects or
+    // duplicate frames never surface the same downgrade twice.
+    _acceptPiBridgeFastDowngraded(tabInfo, control, socket = tabInfo?.ws) {
+        if (!tabInfo || tabInfo.coder !== 'pi')
+            return false;
+        if (this.tabs?.get(tabInfo.paneId) !== tabInfo)
+            return false;
+        if (socket && tabInfo.ws !== socket)
+            return false;
+        if (control.pane_id !== undefined && control.pane_id !== tabInfo.paneId)
+            return false;
+        const seqRaw = typeof control.sequence === 'string' &&
+            /^\d+$/.test(control.sequence)
+            ? control.sequence
+            : null;
+        if (!seqRaw)
+            return false;
+        let seq;
+        try {
+            seq = BigInt(seqRaw);
+        }
+        catch {
+            return false;
+        }
+        if (seq <= 0n)
+            return false;
+        const gen = typeof control.generation === 'string' &&
+            /^\d+$/.test(control.generation)
+            ? control.generation
+            : '';
+        const prevGen = tabInfo._piBridgeFastDowngradeGen ?? '';
+        const prevSeq = tabInfo._piBridgeFastDowngradeSeq ?? 0n;
+        if (gen && prevGen) {
+            try {
+                const g = BigInt(gen);
+                const pg = BigInt(prevGen);
+                if (g < pg)
+                    return false;
+                if (g === pg && seq <= prevSeq)
+                    return false;
+            }
+            catch {
+                if (gen === prevGen && seq <= prevSeq)
+                    return false;
+            }
+        }
+        else if (seq <= prevSeq) {
+            return false;
+        }
+        if (gen)
+            tabInfo._piBridgeFastDowngradeGen = gen;
+        tabInfo._piBridgeFastDowngradeSeq = seq;
+        this.app?.showToast?.('Fast mode was not applied: the provider served the reply at the standard tier.', {
+            type: 'info',
+            title: 'Fast mode',
+            key: 'psi-fast-mode-downgraded',
+        });
+        return true;
     }
     // Runs and generations are u64 decimal strings; compare numerically,
     // defensively. Ordering is generation-major: any run in a newer
@@ -17323,12 +17562,26 @@ export class TabManager {
             this._piBridgeModelsEligible(activeTab)) {
             // Bridge-live Pi tabs share the Pi RPC model picker.
             // Anything else falls through to the legacy static list.
+            const fast = this._piBridgeFastModeState(activeTab);
             modelsTriggerBtn.classList.add('pi-rpc-model-trigger');
+            if (fast.active)
+                modelsTriggerBtn.classList.add('is-fast-active');
             // The compact strip is width-bound: short label there.
-            modelsTriggerBtn.innerText = isCompactViewport()
-                ? '🤖 Models ▾'
-                : `Model: ${activeTab.piBridge?.model || '—'} ▾`;
-            modelsTriggerBtn.title = 'Change the model for this session';
+            if (isCompactViewport()) {
+                modelsTriggerBtn.innerText = '🤖 Models ▾';
+            }
+            else if (fast.active) {
+                const fastBadge = document.createElement('span');
+                fastBadge.className = 'pi-fast-badge';
+                fastBadge.textContent = 'fast';
+                modelsTriggerBtn.replaceChildren(document.createTextNode(`Model: ${activeTab.piBridge?.model || '—'} `), fastBadge, document.createTextNode(' ▾'));
+            }
+            else {
+                modelsTriggerBtn.innerText = `Model: ${activeTab.piBridge?.model || '—'} ▾`;
+            }
+            modelsTriggerBtn.title = fast.active
+                ? 'Change the model for this session (Fast mode active)'
+                : 'Change the model for this session';
             modelsTriggerBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
                 this._toggleDropup('pi-rpc-model-dropup', modelsTriggerBtn, () => this._renderPiRpcModelsDropup());
@@ -17508,6 +17761,7 @@ export class TabManager {
                         thinkingLevel: this._piBridgeThinkingEligible(activeTab)
                             ? activeTab.piBridge?.thinking_level || ''
                             : '',
+                        fastActive: this._piBridgeFastModeState(activeTab).active,
                     }
                     : undefined,
             });
@@ -17528,14 +17782,20 @@ export class TabManager {
     // Compact Pi only: one 16 px slot carries the provider mark from the
     // inlined vendored bytes, or a robot when the provider is unknown. The
     // mask is set synchronously, so a known provider never shows the robot.
-    _applyCompactModelMark(button, model) {
+    _applyCompactModelMark(button, model, fastActive = false) {
         button.classList.add('compact-icon-btn');
+        button.classList.toggle('is-fast-active', fastActive);
         const slot = document.createElement('span');
         slot.className = 'compact-mark-slot';
         slot.setAttribute('aria-hidden', 'true');
         const title = button.title;
         const value = typeof model === 'string' ? model.trim() : '';
-        button.setAttribute('aria-label', value ? `Model: ${value}. ${title}` : title || 'Model');
+        const fastLabel = fastActive ? ' fast' : '';
+        button.setAttribute('aria-label', value
+            ? `Model: ${value}${fastLabel}. ${title}`
+            : fastActive
+                ? `Model fast. ${title}`
+                : title || 'Model');
         const mark = providerMarkFor(value);
         const url = mark ? providerMarkUrlFor(mark.id) : null;
         if (mark && url) {
@@ -17550,7 +17810,16 @@ export class TabManager {
             slot.appendChild(fallback);
             button.dataset.modelMark = 'fallback';
         }
-        button.replaceChildren(slot);
+        if (fastActive) {
+            const badge = document.createElement('span');
+            badge.className = 'pi-fast-badge pi-fast-badge--compact';
+            badge.setAttribute('aria-hidden', 'true');
+            badge.textContent = 'fast';
+            button.replaceChildren(slot, badge);
+        }
+        else {
+            button.replaceChildren(slot);
+        }
     }
     // Compact Pi only: the brain grows inside the same 16 px slot, and `max`
     // swaps the glyph without resizing the pill.
@@ -17578,7 +17847,7 @@ export class TabManager {
         if (pi) {
             // Pi knows its active provider, so both controls keep their state
             // in the icon. Each capability is honored on its own.
-            this._applyCompactModelMark(models, pi.model);
+            this._applyCompactModelMark(models, pi.model, pi.fastActive);
             if (thinking)
                 this._applyCompactThinkingMark(thinking, pi.thinkingLevel);
         }
@@ -19273,6 +19542,21 @@ export class TabManager {
     _piBridgeReloadEligible(tab) {
         return piBridgeCapable(tab, 'pi.reload.v1');
     }
+    _piBridgeFastModeEligible(tab) {
+        return piBridgeCapable(tab, 'psi.fast-mode.v1');
+    }
+    _piBridgeFastModeState(tab) {
+        const eligible = this._piBridgeFastModeEligible(tab);
+        const view = tab?.piBridge;
+        const enabled = eligible && view?.service_tier === 'fast';
+        const applies = eligible ? view?.service_tier_applies !== false : false;
+        return {
+            eligible,
+            enabled,
+            applies,
+            active: enabled && applies,
+        };
+    }
     // _piReloadControlState derives the Cmds Reload row from the
     // live intent. A marker for a replaced target reads as no
     // state; the next press spends it. The command name never
@@ -19459,7 +19743,7 @@ export class TabManager {
     _piBridgeKeys(tab, view = tab.piBridge) {
         if (!view)
             return { row: '', bar: '' };
-        const row = `${this._piBridgeModelsEligible(tab)}|${this._piBridgeThinkingEligible(tab)}|${piBridgeCapable(tab, 'pi.skills.v1')}|${piBridgeCapable(tab, 'pi.context.v1')}|${piBridgeCapable(tab, 'pi.compact.v1')}|${piBridgeCapable(tab, 'pi.reload.v1')}|${view.state}|${view.generation || ''}|${view.model || ''}|${view.thinking_level || ''}|${view.connected}|${view.running}|${view.last_run || ''}|${(view.capabilities || []).join(',')}|${view.compact_idle}/${view.compact_queued}/${view.compact_active}/${view.compact_pending}|${view.process_id || ''}|${view.run_id || ''}|${view.context_revision || ''}|${view.reload_idle}/${view.reload_queued}/${view.reload_active}/${view.reload_compact_pending}/${view.reload_pending}|${view.reload_high_water || ''}`;
+        const row = `${this._piBridgeModelsEligible(tab)}|${this._piBridgeThinkingEligible(tab)}|${piBridgeCapable(tab, 'psi.fast-mode.v1')}|${piBridgeCapable(tab, 'pi.skills.v1')}|${piBridgeCapable(tab, 'pi.context.v1')}|${piBridgeCapable(tab, 'pi.compact.v1')}|${piBridgeCapable(tab, 'pi.reload.v1')}|${view.state}|${view.generation || ''}|${view.model || ''}|${view.thinking_level || ''}|${view.service_tier || ''}|${view.service_tier_applies ?? ''}|${view.connected}|${view.running}|${view.last_run || ''}|${(view.capabilities || []).join(',')}|${view.compact_idle}/${view.compact_queued}/${view.compact_active}/${view.compact_pending}|${view.process_id || ''}|${view.run_id || ''}|${view.context_revision || ''}|${view.reload_idle}/${view.reload_queued}/${view.reload_active}/${view.reload_compact_pending}/${view.reload_pending}|${view.reload_high_water || ''}`;
         return {
             row,
             bar: `${row}|${view.context_tokens ?? ''},${view.context_window ?? ''},${view.context_percent ?? ''}`,

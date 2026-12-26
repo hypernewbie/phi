@@ -56,6 +56,7 @@ type peer struct {
 	setPending         map[string]chan SetModelResult
 	thinkingPending    map[string]chan ThinkingLevelsResult
 	setThinkingPending map[string]chan SetThinkingResult
+	setFastModePending map[string]chan SetFastModeResult
 	skillsMu           sync.Mutex
 	skillsPending      map[string]chan SkillsResult
 	invokeSkillPending map[string]chan InvokeSkillResult
@@ -101,6 +102,7 @@ func newPeer(generation uint64, sessionID string, stream connectStream) *peer {
 		),
 		thinkingPending:    make(map[string]chan ThinkingLevelsResult),
 		setThinkingPending: make(map[string]chan SetThinkingResult),
+		setFastModePending: make(map[string]chan SetFastModeResult),
 		skillsPending:      make(map[string]chan SkillsResult),
 		invokeSkillPending: make(map[string]chan InvokeSkillResult),
 		commandsPending:    make(map[string]chan CommandsResult),

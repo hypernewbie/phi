@@ -166,6 +166,53 @@ func (a *API) HandlePiBridgeSetThinking(w http.ResponseWriter, r *http.Request) 
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": res.OK, "reason": res.Reason})
 }
 
+// HandlePiBridgeSetFastMode toggles psi's session-local OpenAI Fast mode on
+// the pane's live process and generation. The boolean `on` field is required
+// so omitted fields never silently turn Fast mode off.
+func (a *API) HandlePiBridgeSetFastMode(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Pane       string `json:"pane"`
+		On         *bool  `json:"on"`
+		ProcessID  string `json:"process_id"`
+		Generation string `json:"generation"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	generation, validGeneration := parseBridgeGeneration(body.Generation)
+	if body.Pane == "" || len(body.Pane) > 256 || body.On == nil ||
+		body.ProcessID == "" || len(body.ProcessID) > 256 || !validGeneration {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), piBridgeOnDemandTimeout)
+	defer cancel()
+	res, err := a.bridgeOrNil().RequestPaneSetFastMode(ctx, body.Pane, body.ProcessID, generation, *body.On)
+	if err != nil {
+		http.Error(w, "pi fast mode unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":      res.OK,
+		"enabled": res.Enabled,
+		"applies": res.Applies,
+	})
+}
+
 // handlePiBridgeSkills uses the existing API auth gate. Errors reveal
 // no bridge internals; successful lists must not be cached.
 func (a *API) HandlePiBridgeSkills(w http.ResponseWriter, r *http.Request) {

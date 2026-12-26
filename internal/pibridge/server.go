@@ -28,16 +28,18 @@ type Server struct {
 
 	reg *registry
 
-	grpcServer       *grpc.Server
-	onSettled        func(paneID, processID string, generation, runID uint64, outcome pibridgepb.RunOutcome)
-	onState          func(paneID, processID string, generation, pubRev uint64, running, hasState bool, model, thinkingLevel string, caps []string, usage *ContextUsage, readiness *Readiness, reload *ReloadReadiness)
-	onPeerDown       func(paneID, processID string, generation uint64)
-	histSeq          atomic.Uint64
-	transcriptSeq    atomic.Uint64
-	modelsSeq        atomic.Uint64
-	setSeq           atomic.Uint64
-	thinkingSeq      atomic.Uint64
-	setThinkingSeq   atomic.Uint64
+	grpcServer           *grpc.Server
+	onSettled            func(paneID, processID string, generation, runID uint64, outcome pibridgepb.RunOutcome)
+	onState              func(paneID, processID string, generation, pubRev uint64, running, hasState bool, model, thinkingLevel string, caps []string, usage *ContextUsage, readiness *Readiness, reload *ReloadReadiness, fastMode *FastModeState)
+	onFastModeDowngraded func(paneID, processID string, generation, seq, runID uint64)
+	onPeerDown           func(paneID, processID string, generation uint64)
+	histSeq              atomic.Uint64
+	transcriptSeq        atomic.Uint64
+	modelsSeq            atomic.Uint64
+	setSeq               atomic.Uint64
+	thinkingSeq          atomic.Uint64
+	setThinkingSeq       atomic.Uint64
+	setFastModeSeq       atomic.Uint64
 	skillsSeq        atomic.Uint64
 	invokeSkillSeq   atomic.Uint64
 	commandsSeq      atomic.Uint64
@@ -101,8 +103,15 @@ func (s *Server) SetOnSettled(fn func(paneID, processID string, generation, runI
 // and readiness are copies of the accepted telemetry, nil when the
 // snapshot carried none: unknown usage is distinct from zero and from
 // an absent capability.
-func (s *Server) SetOnState(fn func(paneID, processID string, generation, pubRev uint64, running, hasState bool, model, thinkingLevel string, caps []string, usage *ContextUsage, readiness *Readiness, reload *ReloadReadiness)) {
+func (s *Server) SetOnState(fn func(paneID, processID string, generation, pubRev uint64, running, hasState bool, model, thinkingLevel string, caps []string, usage *ContextUsage, readiness *Readiness, reload *ReloadReadiness, fastMode *FastModeState)) {
 	s.onState = fn
+}
+
+// SetOnFastModeDowngraded registers the callback fired once per fresh
+// monotonic FastModeDowngraded notice on a peer that negotiated
+// psi.fast-mode.v1. Same contract as SetOnSettled.
+func (s *Server) SetOnFastModeDowngraded(fn func(paneID, processID string, generation, seq, runID uint64)) {
+	s.onFastModeDowngraded = fn
 }
 
 // fireState reports one acceptance to the state callback. The
@@ -135,7 +144,7 @@ func (s *Server) fireState(l *lease, p *peer, pubRev uint64, snap *pibridgepb.St
 			model = m.GetProvider() + "/" + m.GetModel()
 		}
 	}
-	s.onState(paneID, processID, generation, pubRev, running, hasState, model, thinkingLevel, caps, copyContextUsage(snap), copyReadiness(snap), copyReloadReadiness(snap))
+	s.onState(paneID, processID, generation, pubRev, running, hasState, model, thinkingLevel, caps, copyContextUsage(snap), copyReadiness(snap), copyReloadReadiness(snap), copyFastMode(snap))
 }
 
 // SetOnPeerDown registers the callback fired once when the active peer
@@ -380,8 +389,10 @@ type StateView struct {
 	LeafID        string
 	Model         string
 	ModelProvider string
-	ModelID       string
-	ThinkingLevel string
+	ModelID            string
+	ThinkingLevel      string
+	ServiceTier        string
+	ServiceTierApplies *bool
 	// Context and Readiness are copies of the retained snapshot's
 	// telemetry, nil when it carried none. Unknown usage is
 	// distinct from zero and from an absent capability.
@@ -418,6 +429,10 @@ func (s *Server) paneStateLocked(l *lease) StateView {
 			view.ModelID = m.Model
 		}
 		view.ThinkingLevel = l.lastState.GetThinkingLevel()
+		if fm := copyFastMode(l.lastState); fm != nil {
+			view.ServiceTier = fm.ServiceTier
+			view.ServiceTierApplies = fm.Applies
+		}
 		view.Context = copyContextUsage(l.lastState)
 		view.Readiness = copyReadiness(l.lastState)
 		view.Reload = copyReloadReadiness(l.lastState)
@@ -580,6 +595,7 @@ func (s *Server) Connect(stream pibridgepb.Integration_ConnectServer) error {
 		l.runtimeID = hello.GetRuntimeId()
 		l.sessionID = hello.GetSessionId()
 		l.jrn.reset()
+		l.fastDowngradeSeq = 0
 		// A new generation clears request-specific Compact
 		// results: any unresolved operation belonged to the old
 		// runtime. Unresolved process-owned native work still
@@ -871,6 +887,11 @@ func (s *Server) dispatchMessage(ctx context.Context, l *lease, p *peer, msg *pi
 	case msg.GetSetThinkingAck() != nil:
 		s.deliverSetThinking(l, p, msg.GetSetThinkingAck())
 		return nil
+	case msg.GetSetFastModeAck() != nil:
+		s.deliverSetFastMode(l, p, msg.GetSetFastModeAck())
+		return nil
+	case msg.GetFastModeDowngraded() != nil:
+		return s.deliverFastModeDowngraded(l, p, msg.GetFastModeDowngraded())
 	case msg.GetCompactResult() != nil:
 		s.deliverCompact(l, p, msg.GetCompactResult())
 		return nil
@@ -927,6 +948,9 @@ func validateSnapshot(snap *pibridgepb.StateSnapshot, sessionID string) error {
 	}
 	if len(snap.GetThinkingLevel()) > maxThinkingLevel {
 		return fmt.Errorf("thinking level too large")
+	}
+	if len(snap.GetServiceTier()) > maxServiceTier {
+		return fmt.Errorf("service tier too large")
 	}
 	// Unknown level names pass through and degrade to unknown downstream:
 	// a future Pi release may add a level, and that must not tear down
