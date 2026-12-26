@@ -4,6 +4,25 @@ All notable changes to phi are documented here. Newest versions first.
 
 ## Unreleased
 
+## v0.42.0 — 2026-12-25
+
+### Added
+- **Agy 1.6 model catalog, locked read-only model list, and updated CLI discovery/sessions** (`5fded7c6`). Updated the Antigravity (`agy`) catalog to the 23 current models reported by `agy models` (Gemini Neon, Carbon, Helium, and Hydrogen, Orchestrator Neon/Carbon, and Claude Opus/Sonnet 5.5) and dropped retired slugs. Agy models are now fixed to the verified catalog — stored or imported JSON/TOML entries are ignored, `/api/config/models` rejects mutations for `agy`, and the Agy Models dropup renders read-only in canonical order with bounded scrolling and a sticky header on desktop and mobile. `ResolveCommand("agy")` now checks the current official install locations (`~/.local/bin/agy` and `%LOCALAPPDATA%\agy\bin\agy.exe`) ahead of the legacy path, and Agy session listing reads `cache/conversation_metadata.json` to filter out internal subagent/swarm `.db` files, decode `WorkspaceURIs`, and show real titles/previews while preserving custom renames.
+- **Per-tab Agy Auto-Enter toggle and settings** (`da8c9245`, `4f388372`). Agy tabs (including custom Agy backends) gain a per-tab Auto-Enter toggle beside Send (and in the collapsed direct-input bar) with configurable interval (`agy_auto_enter`, `agy_auto_enter_seconds`) in Settings. Also fixed Electron's persistent embedded partition serving cached `phi-app://app/*` assets across updates, Go config cache cloning for `*bool`, and cross-window Settings sync under v2 auth.
+- **Start and reopen Pi sessions as Psi from web tabs and `phic`** (`87534cca`, `da253c7d`). Right-clicking an open Pi tab in the web client now offers **Open with Psi/Pi**, and `phic` supports `--psi` for new and resumed Pi sessions plus an interactive Pi/Psi toggle in the startup picker and console sessions sidebar.
+- **Two-line bottom-right status log** (`2dbefa4e`). Replaced floating popup toast cards with a compact two-line bottom-right status log.
+- **Wider macOS Dock safe-area trim on desktop** (`2b099f33`). Widened the macOS desktop bottom trim from 24px to 36px so the composer and rail add button sit clear of an auto-hiding Dock.
+
+### Fixed
+- **macOS hostname stays on `LocalHostName` instead of DHCP PTR junk** (`f5f5e844`). On macOS when static `HostName` is unset, `ReportedHostname` now prefers SystemConfiguration `LocalHostName` over transient DHCP reverse-DNS PTR records (such as `unknown<mac>.attlocal.net`) while still honoring an explicit `scutil --set HostName` or `hostname_override`. Desktop config sync also strips trailing `.local` so `profiles.json` stays write-churn-free across polls.
+- **Desktop server identity kept in `profiles.json` with no `.custom` sidecar** (`73857ada`). Stored `customName` and observed `hostname` directly on profile rows, migrating and removing the legacy `.custom` sidecar and seeding identity on macOS window-session rebuilds as well as cold start.
+- **Desktop focus/wake redials dead tabs without showing a manual reconnect banner** (`2f19f8d8`). Wakes the active view across tray/dock/hotkey foreground, show/restore, focus, resume, and screen-unlock events, and no longer counts automatic slow-retry probes toward the manual "Reconnect all" banner.
+- **PTY redraw nudges diff-rendering TUIs to repaint** (`b418b9d4`). Equal-size resize redraw requests now nudge the PTY grid by one row and restore on reply so diff-rendering TUIs (`psi`, Ink, ratatui) emit a full frame after attach, reconnect, or reload.
+- **Plain `Up` preserves live drafts in Pi/Psi history recall** (`d779f124`). Plain `Up`/`Down` on non-empty input moves the caret natively; `Shift+Up` forces history recall while keeping the live draft at the newest end of the cycle.
+- **Uncapped CLI transcript line reading** (`53b8df1d`). Replaced `bufio.Scanner`'s 64 KB limit with uncapped `readLines` in Claude title extraction and Agy history sync so large tool-result lines no longer abort metadata parsing.
+- **Durable Pi bridge extension path** (`8b8e6da6`). Moved the injected `pi-phi-extension.cjs` out of `$TMPDIR` into a content-addressed file under `<PhiDataDir>/pi-bridge/` so OS temp cleaners cannot break later Pi launches.
+- **`phic` pane titles and rail click targets** (`92c4266b`). Ignored OSC path titles when a pane already has a title or the OSC string is a path/prompt, matched web fallback title precedence, and unified the server rail renderer and hit-test geometry.
+
 ## v0.41.4 — 2026-11-30
 
 ### Added
