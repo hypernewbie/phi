@@ -4,6 +4,11 @@ All notable changes to phi are documented here. Newest versions first.
 
 ## Unreleased
 
+## v0.42.1 — 2026-12-25
+
+### Added
+- **OpenAI Fast mode toggle, header badge, and downgrade warning over the Psi bridge (`psi.fast-mode.v1`)** (`573e36db`). Added the optional `psi.fast-mode.v1` bridge capability (`SetFastModeRequest`/`SetFastModeAck`, `StateSnapshot.service_tier` + `service_tier_applies`, `FastModeDowngraded`, and `POST /api/pi-bridge/fast-mode`). On Psi panes that negotiate the capability, the Model picker sticky header exposes a live Fast mode switch that takes effect on the next provider request (including mid-run) without a session mutation; the Model trigger button (desktop and compact mobile), Model picker header, and `phic` bridge footer display a `fast` badge when enabled on an applicable GPT model, keep the toggle on with a "Saved · GPT models only" hint without a `fast` badge on non-GPT models, and surface standard-tier provider downgrades once per turn as a transient status toast. Real Pi panes without `psi.fast-mode.v1` stay completely unchanged.
+
 ## v0.42.0 — 2026-12-25
 
 ### Added
