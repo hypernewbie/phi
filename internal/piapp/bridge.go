@@ -133,17 +133,17 @@ type Bridge struct {
 }
 
 type bridgePane struct {
-	processID         string
-	managed           bool
-	reason            string
-	inst              *pty.PTYInstance
-	sessionID         string // identity last reported by the runtime
-	pubRev            uint64 // latest applied publication; 0 means unseeded
-	gen               uint64
-	hasGen            bool
-	lastRun           uint64
-	hasRun            bool
-	lastOutcome       string
+	processID              string
+	managed                bool
+	reason                 string
+	inst                   *pty.PTYInstance
+	sessionID              string // identity last reported by the runtime
+	pubRev                 uint64 // latest applied publication; 0 means unseeded
+	gen                    uint64
+	hasGen                 bool
+	lastRun                uint64
+	hasRun                 bool
+	lastOutcome            string
 	lastRunning            *bool
 	lastModel              string
 	lastThinkingLevel      string
@@ -915,19 +915,19 @@ func (b *Bridge) handlePaneExit(inst *pty.PTYInstance) {
 // BridgePaneState is the nonsecret per-pane bridge view for HTTP and
 // attach snapshots. RunID and generation are decimal for JSON safety.
 type BridgePaneState struct {
-	State             string   `json:"state"`
-	Reason            string   `json:"reason,omitempty"`
-	Running           *bool    `json:"running,omitempty"`
-	TelemetryRevision string   `json:"telemetry_revision,omitempty"`
-	Generation        string   `json:"generation,omitempty"`
-	LastRun           string   `json:"last_run,omitempty"`
-	LastOutcome       string   `json:"last_outcome,omitempty"`
+	State              string   `json:"state"`
+	Reason             string   `json:"reason,omitempty"`
+	Running            *bool    `json:"running,omitempty"`
+	TelemetryRevision  string   `json:"telemetry_revision,omitempty"`
+	Generation         string   `json:"generation,omitempty"`
+	LastRun            string   `json:"last_run,omitempty"`
+	LastOutcome        string   `json:"last_outcome,omitempty"`
 	Model              string   `json:"model,omitempty"`
 	ThinkingLevel      string   `json:"thinking_level"`
 	ServiceTier        string   `json:"service_tier,omitempty"`
 	ServiceTierApplies *bool    `json:"service_tier_applies,omitempty"`
 	Capabilities       []string `json:"capabilities,omitempty"`
-	Connected         *bool    `json:"connected,omitempty"`
+	Connected          *bool    `json:"connected,omitempty"`
 	// Context telemetry, omitted when unknown. Explicit zero is a
 	// present zero, never unknown. Same names as the WS frame.
 	ContextTokens  *float64 `json:"context_tokens,omitempty"`

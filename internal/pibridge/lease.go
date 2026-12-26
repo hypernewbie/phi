@@ -49,7 +49,7 @@ type lease struct {
 	jrn              journal
 	fastDowngradeSeq uint64
 	lastState        *pibridgepb.StateSnapshot
-	peer      *peer // current active stream, replaced atomically
+	peer             *peer // current active stream, replaced atomically
 	// compact is the one process-owned unresolved Compact operation,
 	// retained until its terminal host result, a new runtime
 	// generation, or lease revoke. A departed waiter never clears

@@ -110,8 +110,8 @@ func TestFastModeSnapshotAndDowngradeDeduplication(t *testing.T) {
 		states <- fm
 	})
 	type downEvent struct {
-		pane, proc     string
-		gen, seq, run  uint64
+		pane, proc    string
+		gen, seq, run uint64
 	}
 	downgrades := make(chan downEvent, 8)
 	s.SetOnFastModeDowngraded(func(paneID, processID string, generation, seq, runID uint64) {

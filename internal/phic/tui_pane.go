@@ -52,24 +52,24 @@ type paneEvent struct {
 // the native mirror of what the web header shows: model, thinking level,
 // context fill, and the process stamps compact/reload must echo.
 type bridgeSnapshot struct {
-	state, reason     string
-	generation        uint64
-	telemetryRevision uint64
-	runID             uint64
-	contextRevision   uint64
-	processID         string
+	state, reason         string
+	generation            uint64
+	telemetryRevision     uint64
+	runID                 uint64
+	contextRevision       uint64
+	processID             string
 	model                 string
 	thinkingLevel         string
 	serviceTier           string
 	serviceTierApplies    bool
 	hasServiceTierApplies bool
 	contextPercent        float64
-	connected         bool
-	compactQueued     bool
-	compactActive     bool
-	reloadQueued      bool
-	reloadActive      bool
-	lastOutcome       string
+	connected             bool
+	compactQueued         bool
+	compactActive         bool
+	reloadQueued          bool
+	reloadActive          bool
+	lastOutcome           string
 }
 
 // stampKey identifies one snapshot revision for change detection.
@@ -211,24 +211,24 @@ func (p *paneActor) observeBridgeState(bs *wspb.TerminalBridgeState) error {
 		return nil
 	}
 	snap := bridgeSnapshot{
-		state:             bs.GetState(),
-		reason:            bs.GetReason(),
-		generation:        bs.GetGeneration(),
-		telemetryRevision: bs.GetTelemetryRevision(),
-		runID:             bs.GetRunId(),
-		contextRevision:   bs.GetContextRevision(),
-		processID:         bs.GetProcessId(),
+		state:                 bs.GetState(),
+		reason:                bs.GetReason(),
+		generation:            bs.GetGeneration(),
+		telemetryRevision:     bs.GetTelemetryRevision(),
+		runID:                 bs.GetRunId(),
+		contextRevision:       bs.GetContextRevision(),
+		processID:             bs.GetProcessId(),
 		model:                 bs.GetModel(),
 		thinkingLevel:         bs.GetThinkingLevel(),
 		serviceTier:           bs.GetServiceTier(),
 		hasServiceTierApplies: bs.ServiceTierApplies != nil,
 		serviceTierApplies:    bs.GetServiceTierApplies(),
 		contextPercent:        bs.GetContextPercent(),
-		connected:         bs.GetConnected(),
-		compactQueued:     bs.GetCompactQueued(),
-		compactActive:     bs.GetCompactActive(),
-		reloadQueued:      bs.GetReloadQueued(),
-		reloadActive:      bs.GetReloadActive(),
+		connected:             bs.GetConnected(),
+		compactQueued:         bs.GetCompactQueued(),
+		compactActive:         bs.GetCompactActive(),
+		reloadQueued:          bs.GetReloadQueued(),
+		reloadActive:          bs.GetReloadActive(),
 	}
 	if snap.contextPercent < 0 || snap.contextPercent > 100 {
 		snap.contextPercent = 0

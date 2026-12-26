@@ -40,10 +40,10 @@ type Server struct {
 	thinkingSeq          atomic.Uint64
 	setThinkingSeq       atomic.Uint64
 	setFastModeSeq       atomic.Uint64
-	skillsSeq        atomic.Uint64
-	invokeSkillSeq   atomic.Uint64
-	commandsSeq      atomic.Uint64
-	syncboardHandler SyncboardHandler
+	skillsSeq            atomic.Uint64
+	invokeSkillSeq       atomic.Uint64
+	commandsSeq          atomic.Uint64
+	syncboardHandler     SyncboardHandler
 	// syncboardPush enables outbound addressed-message delivery. Only the
 	// negotiated capability unlocks it; the flag alone sends nothing.
 	syncboardPush bool
@@ -374,21 +374,21 @@ func copyReadiness(snap *pibridgepb.StateSnapshot) *Readiness {
 // payloads. Session, leaf, model, thinking level, capability, and runtime identities are
 // the same values published to browsers and logs.
 type StateView struct {
-	HasPeer       bool
-	HasState      bool
-	State         pibridgepb.LogicalState
-	Revision      uint64
-	PubRev        uint64
-	JournalFirst  uint64
-	JournalLast   uint64
-	JournalGap    bool
-	Generation    uint64
-	RuntimeID     string
-	Caps          []string
-	SessionID     string
-	LeafID        string
-	Model         string
-	ModelProvider string
+	HasPeer            bool
+	HasState           bool
+	State              pibridgepb.LogicalState
+	Revision           uint64
+	PubRev             uint64
+	JournalFirst       uint64
+	JournalLast        uint64
+	JournalGap         bool
+	Generation         uint64
+	RuntimeID          string
+	Caps               []string
+	SessionID          string
+	LeafID             string
+	Model              string
+	ModelProvider      string
 	ModelID            string
 	ThinkingLevel      string
 	ServiceTier        string
