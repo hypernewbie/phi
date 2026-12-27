@@ -283,6 +283,10 @@ test("follower Pi resubscribes after the coordinator epoch changes", async ({
     await waitForPeer(request, follower);
     const paneID = await spawnPi(request, follower);
     await waitForSubscribe(request, follower, paneID);
+    const { observerPath } = fixture;
+    await expect
+      .poll(() => readTopicsObserver(observerPath), { timeout: 30_000 })
+      .toContainEqual(expect.objectContaining({ available: true }));
     const prompt = await request.post(
       `${follower.url}/api/terminals/${paneID}/input`,
       {

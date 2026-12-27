@@ -1,6 +1,6 @@
-// Real-Pi fixture for topic pub/sub. The loopback provider asks Pi to
-// subscribe once, checks the native result, then waits for an external POST
-// to arrive as a model-visible user message without another tool call.
+// The loopback provider drives one real Pi or Psi tool call. A subscriber
+// must receive the post in a later model request without another tool.
+import { EventEmitter, once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -105,6 +105,8 @@ function events(model: string, body: unknown): string {
 }
 
 export interface TopicsProviderOptions {
+    /** Publish this value instead of subscribing. */
+    publishValue?: string;
     /** Keep the post-subscribe provider response open until the test releases it. */
     holdSecond?: boolean;
     /** Expect the later explicit subscribe to fail after authority is fenced. */
@@ -138,6 +140,14 @@ export async function startTopicsProvider(
     let deliveries = 0;
     let error = '';
     const bodies: string[] = [];
+    const changes = new EventEmitter();
+    async function waitUntil(ready: () => boolean, timeoutMs = 30_000) {
+        const signal = AbortSignal.timeout(timeoutMs);
+        while (!error && !ready()) {
+            await once(changes, 'request', { signal });
+        }
+        if (error) throw new Error(error);
+    }
     const server: Server = createServer((req, res) => {
         const chunks: Buffer[] = [];
         req.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -173,15 +183,20 @@ export async function startTopicsProvider(
                         throw new Error(
                             'provider request did not declare syncboard_publish',
                         );
-                }
-                if (requests === 1) {
+                    const publish = options.publishValue !== undefined;
+                    const name = publish
+                        ? 'syncboard_publish'
+                        : 'syncboard_subscribe';
                     res.writeHead(200, SSE_HEADERS);
                     res.end(
                         events(TOPICS_MODEL, {
                             type: 'tool_use',
-                            id: 'toolu_syncboard_subscribe',
-                            name: 'syncboard_subscribe',
-                            input: { topic: TOPICS_KEY },
+                            id: `toolu_${name}`,
+                            name,
+                            input: {
+                                topic: TOPICS_KEY,
+                                value: options.publishValue,
+                            },
                         }),
                     );
                     return;
@@ -194,11 +209,18 @@ export async function startTopicsProvider(
                     try {
                         result = JSON.parse(results[0] ?? 'null') as unknown;
                     } catch {
-                        throw new Error(
-                            `subscribe tool result was not JSON: ${results[0] ?? ''}`,
-                        );
+                        throw new Error('topic tool result was not JSON');
                     }
-                    if (
+                    if (options.publishValue !== undefined) {
+                        if (
+                            !isRecord(result) ||
+                            result['key'] !== TOPICS_KEY ||
+                            result['value'] !== options.publishValue
+                        )
+                            throw new Error(
+                                'publish result did not match the stored row',
+                            );
+                    } else if (
                         !isRecord(result) ||
                         result['subscribed'] !== TOPICS_KEY ||
                         typeof result['epoch'] !== 'string' ||
@@ -219,22 +241,34 @@ export async function startTopicsProvider(
                     res.end(events(TOPICS_MODEL, { type: 'text' }));
                     return;
                 }
+                if (options.publishValue !== undefined)
+                    throw new Error(
+                        'unexpected publisher request after the tool result',
+                    );
                 if (requests === 3 || requests === 6) {
-                    const serialized = JSON.stringify(request['messages']);
+                    const messages = request['messages'];
+                    const last = Array.isArray(messages)
+                        ? messages.at(-1)
+                        : undefined;
+                    if (!isRecord(last) || last['role'] !== 'user')
+                        throw new Error('expected a new user message');
+                    const serialized = JSON.stringify(last['content']);
                     if (!serialized.includes(TOPICS_MARKER))
                         throw new Error(
                             'topic post did not reach a model request',
                         );
-                    if (!serialized.includes('ü'.repeat(100)))
+                    if (!serialized.includes(TOPICS_LARGE))
                         throw new Error(
                             'topic post was truncated before the model request',
                         );
-                    if (!serialized.includes('TOPICS_END_4c2e'))
-                        throw new Error('topic post lost its tail');
-                    if (serialized.includes('syncboard_publish'))
-                        throw new Error(
-                            'receiver called a publish tool to obtain the post',
-                        );
+                    if (
+                        JSON.stringify(messages).includes(
+                            'syncboard_publish',
+                        ) ||
+                        readToolResults(messages).length !==
+                            (requests === 3 ? 1 : 2)
+                    )
+                        throw new Error('unexpected tool call on the receiver');
                     deliveryChecked = true;
                     deliveries += 1;
                     res.writeHead(200, SSE_HEADERS);
@@ -259,8 +293,14 @@ export async function startTopicsProvider(
                     if (!latest)
                         throw new Error('expected a second tool result');
                     if (options.refuseResubscribe) {
-                        if (!latest.includes('Syncboard subscribe not sent (unavailable).'))
-                            throw new Error('changed authority did not refuse the later subscribe');
+                        if (
+                            !latest.includes(
+                                'Syncboard subscribe not sent (unavailable).',
+                            )
+                        )
+                            throw new Error(
+                                'changed authority did not refuse the later subscribe',
+                            );
                         res.writeHead(200, SSE_HEADERS);
                         res.end(events(TOPICS_MODEL, { type: 'text' }));
                         return;
@@ -294,6 +334,8 @@ export async function startTopicsProvider(
                         : 'provider fixture failed';
                 res.writeHead(500, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ error }));
+            } finally {
+                changes.emit('request');
             }
         });
     });
@@ -312,42 +354,17 @@ export async function startTopicsProvider(
         deliveryChecked: () => deliveryChecked,
         deliveryCount: () => deliveries,
         error: () => error,
-        waitForSecondHeld: async (timeoutMs = 30_000) => {
-            const deadline = Date.now() + timeoutMs;
-            while (!secondHeld) {
-                if (error) throw new Error(error);
-                if (Date.now() >= deadline)
-                    throw new Error(
-                        'post-subscribe provider response was not held',
-                    );
-                await new Promise((resolve) => setTimeout(resolve, 50));
-            }
-        },
+        waitForSecondHeld: (timeoutMs) =>
+            waitUntil(() => secondHeld, timeoutMs),
         releaseSecond: () => {
             secondReleased = true;
             const held = heldSecond;
             heldSecond = undefined;
             held?.end(events(TOPICS_MODEL, { type: 'text' }));
         },
-        waitForRequestCount: async (count, timeoutMs = 30_000) => {
-            const deadline = Date.now() + timeoutMs;
-            while (requests < count) {
-                if (Date.now() >= deadline)
-                    throw new Error(
-                        `provider received ${requests} requests, expected ${count}`,
-                    );
-                await new Promise((resolve) => setTimeout(resolve, 50));
-            }
-        },
-        waitForResult: async (timeoutMs = 30_000) => {
-            const deadline = Date.now() + timeoutMs;
-            while (!resultChecked) {
-                if (error) throw new Error(error);
-                if (Date.now() >= deadline)
-                    throw new Error('subscribe result was not checked');
-                await new Promise((resolve) => setTimeout(resolve, 50));
-            }
-        },
+        waitForRequestCount: (count, timeoutMs) =>
+            waitUntil(() => requests >= count, timeoutMs),
+        waitForResult: (timeoutMs) => waitUntil(() => resultChecked, timeoutMs),
         close: () =>
             new Promise<void>((resolve, reject) =>
                 server.close((cause) => (cause ? reject(cause) : resolve())),
@@ -384,12 +401,16 @@ export function seedTopicsPi(
             },
         }),
     );
+    const cli = process.env['PI_E2E_CLI'];
+    const expectedCli = cli ? realpathSync(cli) : undefined;
     const observerPath = join(dir, 'syncboard-topics-observer.jsonl');
     const observer = join(dir, 'syncboard-topics-observer.cjs');
     writeFileSync(
         observer,
         `const fs = require('node:fs');\n` +
             `module.exports = (pi) => {\n` +
+            `  const expectedCli = ${JSON.stringify(expectedCli)};\n` +
+            `  if (expectedCli && fs.realpathSync(process.argv[1]) !== expectedCli) throw new Error('Unexpected Pi CLI');\n` +
             `  pi.on('session_start', () => {\n` +
             `    let previous;\n` +
             `    const timer = setInterval(() => {\n` +
@@ -407,10 +428,12 @@ export function seedTopicsPi(
     );
     const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
     const command = join(dir, 'native-pi');
-    const binary = join(process.cwd(), 'node_modules', '.bin', 'pi');
+    const launcher = expectedCli
+        ? `${shellQuote(process.execPath)} ${shellQuote(expectedCli)}`
+        : shellQuote(join(process.cwd(), 'node_modules', '.bin', 'pi'));
     writeFileSync(
         command,
-        `#!/bin/sh\nexec ${shellQuote(binary)} --no-extensions --no-skills --no-prompt-templates --no-context-files --no-approve --extension ${shellQuote(observer)} --model ${TOPICS_PROVIDER}/${TOPICS_MODEL} "$@"\n`,
+        `#!/bin/sh\nexec ${launcher} --no-extensions --no-skills --no-prompt-templates --no-context-files --no-approve --extension ${shellQuote(observer)} --model ${TOPICS_PROVIDER}/${TOPICS_MODEL} "$@"\n`,
         { mode: 0o755 },
     );
     const backends = join(dir, 'home', '.phi', 'backends');
