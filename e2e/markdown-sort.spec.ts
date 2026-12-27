@@ -101,6 +101,64 @@ function sameDir(a: string, b: string): boolean {
     }
 }
 
+function trackListings(page: Page) {
+    const listings: string[] = [];
+    page.on('request', (request) => {
+        const url = new URL(request.url());
+        if (url.pathname === '/api/markdown/files') {
+            listings.push(url.searchParams.get('cwd') ?? '');
+        }
+    });
+    return listings;
+}
+
+function markdownChangeDir(message: string | Buffer): string | undefined {
+    if (!Buffer.isBuffer(message)) return;
+    try {
+        const { payload } = ServerCodec.decode(message);
+        if (
+            payload?.$case === 'notification' &&
+            payload.value.kind?.$case === 'markdownChanged'
+        ) {
+            return payload.value.kind.value.dir;
+        }
+    } catch {
+        // Evidence decoding must not interfere with the real pane stream.
+    }
+}
+
+async function watchMarkdown(page: Page, paneId: string) {
+    const listings = trackListings(page);
+    const notifications: Array<{ dir: string; listingCount: number }> = [];
+    await page.routeWebSocket(`**/ws/pane/${paneId}?*`, (socket) => {
+        const backend = socket.connectToServer();
+        backend.onMessage((message) => {
+            const dir = markdownChangeDir(message);
+            if (dir) notifications.push({ dir, listingCount: listings.length });
+            socket.send(message);
+        });
+    });
+    return {
+        listings,
+        // Capture the boundary before writing. Even events in the same
+        // millisecond must arrive in write -> notification -> GET order.
+        nextRefresh(dir: string, cwd: string) {
+            const start = notifications.length;
+            return () => {
+                const change = notifications
+                    .slice(start)
+                    .find((event) => sameDir(event.dir, dir));
+                if (!change) return 'waiting for watcher';
+                return listings
+                    .slice(change.listingCount)
+                    .some((path) => sameDir(path, cwd))
+                    ? 'refreshed'
+                    : 'waiting for listing';
+            };
+        },
+    };
+}
+
 async function openMarkdownPanel(page: Page) {
     const panel = page.locator('#diff-panel');
     const closed = await panel.evaluate((element) =>
@@ -151,42 +209,7 @@ test('live sort MVP: watcher write reorders the selected pane list', async ({
     expect(spawned.ok()).toBe(true);
     const paneId = ((await spawned.json()) as { pane_id: string }).pane_id;
 
-    const notifications: Array<{ dir: string; at: number }> = [];
-    const listings: Array<{ cwd: string; at: number }> = [];
-    page.on('request', (request) => {
-        const url = new URL(request.url());
-        if (url.pathname !== '/api/markdown/files') return;
-        listings.push({
-            cwd: url.searchParams.get('cwd') ?? '',
-            at: Date.now(),
-        });
-    });
-
-    await page.routeWebSocket(`**/ws/pane/${paneId}?*`, (socket) => {
-        const backend = socket.connectToServer();
-        socket.onMessage((message) => backend.send(message));
-        backend.onMessage((message) => {
-            if (Buffer.isBuffer(message)) {
-                try {
-                    const frame = ServerCodec.decode(new Uint8Array(message));
-                    const payload = frame.payload;
-                    if (
-                        payload?.$case === 'notification' &&
-                        payload.value.kind?.$case === 'markdownChanged'
-                    ) {
-                        notifications.push({
-                            dir: payload.value.kind.value.dir ?? '',
-                            at: Date.now(),
-                        });
-                    }
-                } catch {
-                    // Never let evidence decoding interfere with the real
-                    // pane stream this test forwards.
-                }
-            }
-            socket.send(message);
-        });
-    });
+    const watcher = await watchMarkdown(page, paneId);
 
     await page.setViewportSize({ width: 1400, height: 850 });
     await page.goto(phi.url);
@@ -225,32 +248,9 @@ test('live sort MVP: watcher write reorders the selected pane list', async ({
     );
 
     const changedPath = join(fixtureCwd, 'first', 'alpha.md');
-    const writeAt = Date.now();
+    const refresh = watcher.nextRefresh(join(fixtureCwd, 'first'), fixtureCwd);
     writeFileSync(changedPath, '# alpha changed by the live sort gate\n');
-    const firstDir = join(fixtureCwd, 'first');
-
-    await expect
-        .poll(() => notifications.some((entry) => entry.dir === firstDir), {
-            timeout: 20_000,
-        })
-        .toBe(true);
-    const notification = notifications.find((entry) => entry.dir === firstDir)!;
-    expect(notification.at).toBeGreaterThanOrEqual(writeAt);
-
-    await expect
-        .poll(
-            () =>
-                listings.some(
-                    (entry) =>
-                        entry.cwd === fixtureCwd && entry.at >= notification.at,
-                ),
-            { timeout: 20_000 },
-        )
-        .toBe(true);
-    const listingAt = listings.find(
-        (entry) => entry.cwd === fixtureCwd && entry.at >= notification.at,
-    )!;
-    expect(listingAt.at).toBeGreaterThanOrEqual(notification.at);
+    await expect.poll(refresh, { timeout: 20_000 }).toBe('refreshed');
 
     await expect
         .poll(async () => readGroups(page), { timeout: 20_000 })
@@ -425,40 +425,7 @@ test('directory baselines and unread preference', async ({
     expect(spawned.ok()).toBe(true);
     const paneId = ((await spawned.json()) as { pane_id: string }).pane_id;
 
-    const notifications: Array<{ dir: string; at: number }> = [];
-    const listings: Array<{ cwd: string; at: number }> = [];
-    page.on('request', (request) => {
-        const url = new URL(request.url());
-        if (url.pathname !== '/api/markdown/files') return;
-        listings.push({
-            cwd: url.searchParams.get('cwd') ?? '',
-            at: Date.now(),
-        });
-    });
-    await page.routeWebSocket(`**/ws/pane/${paneId}?*`, (socket) => {
-        const backend = socket.connectToServer();
-        socket.onMessage((message) => backend.send(message));
-        backend.onMessage((message) => {
-            if (Buffer.isBuffer(message)) {
-                try {
-                    const frame = ServerCodec.decode(new Uint8Array(message));
-                    const payload = frame.payload;
-                    if (
-                        payload?.$case === 'notification' &&
-                        payload.value.kind?.$case === 'markdownChanged'
-                    ) {
-                        notifications.push({
-                            dir: payload.value.kind.value.dir ?? '',
-                            at: Date.now(),
-                        });
-                    }
-                } catch {
-                    // Evidence decoding never changes the pane stream.
-                }
-            }
-            socket.send(message);
-        });
-    });
+    const { listings, nextRefresh } = await watchMarkdown(page, paneId);
 
     await page.setViewportSize({ width: 1400, height: 850 });
     await page.goto(phi.url);
@@ -504,7 +471,7 @@ test('directory baselines and unread preference', async ({
         await fileRow(page, 'added-a.md').locator('.md-file-icon-doc').count(),
     ).toBe(1);
 
-    const writeAt = Date.now();
+    const refresh = nextRefresh(firstDir, fixtureCwd);
     writeFileSync(join(firstDir, 'bravo.md'), '# bravo baseline gate\n');
     utimesSync(
         join(firstDir, 'bravo.md'),
@@ -518,30 +485,7 @@ test('directory baselines and unread preference', async ({
         new Date('2024-06-01T00:00:00Z'),
     );
 
-    await expect
-        .poll(
-            () =>
-                notifications.some(
-                    (entry) =>
-                        entry.at >= writeAt && sameDir(entry.dir, firstDir),
-                ),
-            { timeout: 20_000 },
-        )
-        .toBe(true);
-    const notification = notifications.find(
-        (entry) => entry.at >= writeAt && sameDir(entry.dir, firstDir),
-    )!;
-    await expect
-        .poll(
-            () =>
-                listings.some(
-                    (entry) =>
-                        entry.at >= notification.at &&
-                        sameDir(entry.cwd, fixtureCwd),
-                ),
-            { timeout: 20_000 },
-        )
-        .toBe(true);
+    await expect.poll(refresh, { timeout: 20_000 }).toBe('refreshed');
 
     const unreadGroups = [
         { label: './first', names: ['alpha.md', 'bravo.md'] },
@@ -693,7 +637,9 @@ test('directory baselines and unread preference', async ({
     ).toHaveCount(0);
 
     // The watcher reports the clean directory path, not the './added/.' spelling.
+    const aliasRefresh = nextRefresh(addedDir, fixtureCwd);
     writeFileSync(join(addedDir, 'added-a.md'), '# updated after reload\n');
+    await expect.poll(aliasRefresh, { timeout: 20_000 }).toBe('refreshed');
     await expect
         .poll(() => readGroups(page), { timeout: 20_000 })
         .toEqual([...plainModified.slice(0, 2), nameWithAdded[2]]);
@@ -725,16 +671,8 @@ test('pane reconnect catches up a missed markdown change', async ({ page }) => {
     expect(spawned.ok()).toBe(true);
     const paneId = ((await spawned.json()) as { pane_id: string }).pane_id;
 
-    const notifications: Array<{ dir: string; at: number }> = [];
-    const listings: Array<{ cwd: string; at: number }> = [];
-    page.on('request', (request) => {
-        const url = new URL(request.url());
-        if (url.pathname !== '/api/markdown/files') return;
-        listings.push({
-            cwd: url.searchParams.get('cwd') ?? '',
-            at: Date.now(),
-        });
-    });
+    const notifications: string[] = [];
+    const listings = trackListings(page);
 
     let phase: 'live' | 'blocked' = 'live';
     let liveConnections = 0;
@@ -775,25 +713,8 @@ test('pane reconnect catches up a missed markdown change', async ({ page }) => {
                 closed = true;
             });
             backend.onMessage((message) => {
-                if (Buffer.isBuffer(message)) {
-                    try {
-                        const frame = ServerCodec.decode(
-                            new Uint8Array(message),
-                        );
-                        const payload = frame.payload;
-                        if (
-                            payload?.$case === 'notification' &&
-                            payload.value.kind?.$case === 'markdownChanged'
-                        ) {
-                            notifications.push({
-                                dir: payload.value.kind.value.dir ?? '',
-                                at: Date.now(),
-                            });
-                        }
-                    } catch {
-                        // Evidence decoding never changes the pane stream.
-                    }
-                }
+                const dir = markdownChangeDir(message);
+                if (dir) notifications.push(dir);
                 if (!closed) socket.send(message);
             });
         });
@@ -839,7 +760,7 @@ test('pane reconnect catches up a missed markdown change', async ({ page }) => {
                 () =>
                     notifications
                         .slice(notificationCountBefore)
-                        .some((entry) => sameDir(entry.dir, charlieDir)),
+                        .some((dir) => sameDir(dir, charlieDir)),
                 { timeout: 30_000 },
             )
             .toBe(true);
@@ -853,7 +774,7 @@ test('pane reconnect catches up a missed markdown change', async ({ page }) => {
         expect(
             listings
                 .slice(listingsBeforeBlock)
-                .filter((entry) => sameDir(entry.cwd, fixtureCwd)),
+                .filter((cwd) => sameDir(cwd, fixtureCwd)),
         ).toEqual([]);
         await expect
             .poll(async () => readGroups(page), { timeout: 20_000 })
@@ -875,7 +796,7 @@ test('pane reconnect catches up a missed markdown change', async ({ page }) => {
                 () =>
                     listings
                         .slice(listingsBeforeRestore)
-                        .some((entry) => sameDir(entry.cwd, fixtureCwd)),
+                        .some((cwd) => sameDir(cwd, fixtureCwd)),
                 { timeout: 30_000 },
             )
             .toBe(true);
@@ -1168,6 +1089,27 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
     expect((await header.boundingBox())!.height).toBe(42);
     await page.locator('.diff-tab-btn[data-tab="markdown"]').click();
     await expectHeaderSort();
+
+    // Swipe dismissal has no outside click to close the body-level popup.
+    await sortButton.click();
+    await waitForSortMenu(page);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: 180, y: 440 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: 370, y: 440 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+    });
+    await cdp.detach();
+    await expect(page.locator('#diff-panel')).toHaveClass(/hidden/);
+    await expect(page.locator('.md-sort-menu')).toBeHidden();
+    await expect(sortButton).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('live refresh preserves the focused action and list scroll after a reorder', async ({
@@ -1261,15 +1203,7 @@ test('hidden cwd round-trip resets attention without a background listing', asyn
     const paneAId = ((await paneA.json()) as { pane_id: string }).pane_id;
     const paneBId = ((await paneB.json()) as { pane_id: string }).pane_id;
 
-    const listings: Array<{ cwd: string; at: number }> = [];
-    page.on('request', (request) => {
-        const url = new URL(request.url());
-        if (url.pathname !== '/api/markdown/files') return;
-        listings.push({
-            cwd: url.searchParams.get('cwd') ?? '',
-            at: Date.now(),
-        });
-    });
+    const listings = trackListings(page);
 
     await page.setViewportSize({ width: 1400, height: 850 });
     await page.goto(phi.url);
@@ -1287,19 +1221,14 @@ test('hidden cwd round-trip resets attention without a background listing', asyn
 
     await page.locator('#close-diff-btn').click();
     await expect(page.locator('#diff-panel')).toHaveClass(/hidden/);
-    const hiddenSince = Date.now();
+    const listingsBeforeSwitch = listings.length;
 
     await selectPane(page, paneBId);
     await selectPane(page, paneAId);
     await expect(page.locator(`.tab[data-pane-id="${paneAId}"]`)).toHaveClass(
         /active/,
     );
-    const reopenedAt = Date.now();
-    expect(
-        listings.filter(
-            (entry) => entry.at >= hiddenSince && entry.at < reopenedAt,
-        ),
-    ).toEqual([]);
+    expect(listings.slice(listingsBeforeSwitch)).toEqual([]);
 
     const resumed = listingResponse(page, cwdA);
     await openMarkdownPanel(page);

@@ -1481,6 +1481,34 @@ describe('markdown catch-up triggers', () => {
         expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
+    it('finishes a slow baseline and coalesces intervening writes into one follow-up', async () => {
+        vi.useFakeTimers();
+        const baseline = deferred();
+        const fetchMock = jsonFetch([
+            file('a.md', './docs', '2024-02-01T00:00:00Z'),
+        ]);
+        fetchMock.mockResolvedValueOnce({
+            ok: true,
+            json: () => baseline.promise,
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        const { mm } = makeMm();
+        const initial = mm.refreshFiles();
+        for (let i = 0; i < 3; i++) {
+            mm.onExternalChange({ dir: '/w/docs' });
+            await vi.advanceTimersByTimeAsync(250);
+        }
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(false);
+        // A final write during the queued refresh must not create a third read.
+        mm.onExternalChange({ dir: '/w/docs' });
+        baseline.resolve([file('a.md', './docs', '2024-01-01T00:00:00Z')]);
+        await initial;
+        await vi.advanceTimersByTimeAsync(250);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
+    });
+
     it('does not start a background refresh while the panel is hidden', async () => {
         vi.useFakeTimers();
         const fetchMock = routeFetch({ list: [] });

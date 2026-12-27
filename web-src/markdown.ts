@@ -95,6 +95,7 @@ export class MarkdownManager {
     refreshRequestId: number;
     _lastRenderedKey: string;
     _externalDebounce: ReturnType<typeof setTimeout> | null;
+    private _externalRefreshPending = false;
     sortMode: MDSortMode;
     highlightUnread: boolean;
     _sortMenuEl: HTMLElement;
@@ -568,8 +569,14 @@ export class MarkdownManager {
             }
         } finally {
             read.detach();
-            if (this._listController === controller)
+            if (this._listController === controller) {
                 this._listController = null;
+                if (this._externalRefreshPending) {
+                    this._externalRefreshPending = false;
+                    if (!isStale())
+                        void this.refreshFiles({ force: false, silent: true });
+                }
+            }
         }
     }
 
@@ -647,6 +654,7 @@ export class MarkdownManager {
     }
 
     _abortListing(): void {
+        this._externalRefreshPending = false;
         this._listController?.abort();
         this._listController = null;
     }
@@ -1020,15 +1028,24 @@ export class MarkdownManager {
             const base = normalizePath(cwd);
             const matches = this.app.markdownDirs?.some((dir) => {
                 const path = normalizePath(dir);
-                const absolute = path.startsWith('/') || /^[a-z]:\//.test(path);
+                const absolute =
+                    path.startsWith('/') || /^[a-z]:(?:\/|$)/.test(path);
                 return resolveRelative(absolute ? '' : base, path) === watched;
             });
             if (!matches) return;
         }
+        if (this._externalRefreshPending) return;
         if (this._externalDebounce) clearTimeout(this._externalDebounce);
         this._externalDebounce = setTimeout(() => {
             this._externalDebounce = null;
-            this.refreshFiles({ force: false, silent: true });
+            this.syncContext();
+            // Repeated writes must not keep aborting a slow initial baseline.
+            // One trailing read picks up all changes since that request began.
+            if (this._listController) {
+                this._externalRefreshPending = true;
+                return;
+            }
+            void this.refreshFiles({ force: false, silent: true });
         }, 250);
     }
 

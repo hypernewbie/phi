@@ -144,6 +144,7 @@ describe('MarkdownManager silent refresh', () => {
         ['/w', './docs/.', '/w/docs'],
         ['/w/src', '../docs', '/w/docs'],
         ['C:\\work', '.\\docs\\.', 'C:\\work\\docs'],
+        ['C:\\work', 'D:\\', 'D:\\'],
     ])(
         'refreshes %s + %s on a clean watcher event for %s',
         async (activeCWD, dir, watched) => {

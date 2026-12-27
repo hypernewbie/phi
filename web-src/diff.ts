@@ -1008,6 +1008,7 @@ export class DiffController {
                 this.refreshDiff();
             }, 50);
         } else {
+            this.app.markdownManager?._hideSortMenu?.(false);
             this.diffPanel.classList.add('hidden');
             this.diffPanel.classList.remove('mobile-open');
             this.headerDiffToggleBtn.classList.remove('active');
