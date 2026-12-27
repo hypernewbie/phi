@@ -848,13 +848,11 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Copy headers from incoming request to the proxy request. Authorization
-	// and Cookie are phi's own credentials (the access gate consumed them);
-	// they never leave for a third party. The upstream's credential travels
-	// in X-Phi-Upstream-Authorization and becomes its Authorization here.
+	// Keep local browser and Syncboard peer credentials on their own routes.
+	// X-Phi-Upstream-Authorization carries the upstream's credential only.
 	for k, vv := range r.Header {
 		switch http.CanonicalHeaderKey(k) {
-		case "Authorization", "Cookie", proxyUpstreamAuthHeader:
+		case "Authorization", "Cookie", proxyUpstreamAuthHeader, syncTopicsPeerHeader, syncTopicsSecretHeader:
 			continue
 		}
 		for _, v := range vv {
@@ -878,6 +876,10 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 
 	// Copy headers from proxy response to client response
 	for k, vv := range resp.Header {
+		switch http.CanonicalHeaderKey(k) {
+		case syncTopicsPeerHeader, syncTopicsSecretHeader:
+			continue
+		}
 		for _, v := range vv {
 			w.Header().Add(k, v)
 		}

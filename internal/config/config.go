@@ -615,11 +615,22 @@ func (s *Store) readPrimary() (Config, bool, error) {
 	if err != nil {
 		return cfg, true, err
 	}
-	if strings.TrimSpace(string(b)) == "" {
+	text := string(b)
+	if strings.TrimSpace(text) == "" {
 		return cfg, true, nil
 	}
-	metadata, err := toml.Decode(string(b), &cfg)
+	metadata, err := toml.Decode(text, &cfg)
 	if err != nil {
+		// TOML diagnostics can quote allowlist keys and malformed values.
+		// Keep the location, not the parser error or partially decoded fields.
+		// The parser can also report a decoded key from a quoted TOML table.
+		if strings.Contains(strings.ToLower(text), "sync_topics_") || strings.Contains(strings.ToLower(err.Error()), "sync_topics_") {
+			var parseErr toml.ParseError
+			if errors.As(err, &parseErr) && parseErr.Position.Line > 0 {
+				return Config{}, true, errors.New("invalid config TOML at line " + strconv.Itoa(parseErr.Position.Line))
+			}
+			return Config{}, true, errors.New("invalid config TOML")
+		}
 		return cfg, true, err
 	}
 	if err := validateMigrationTOML(metadata, cfg); err != nil {

@@ -56,7 +56,7 @@ func TestSyncTopicPeerCredentialsStayOutOfLogsAndSpans(t *testing.T) {
 	}))
 	defer srv.Close()
 	target := "ws" + strings.TrimPrefix(srv.URL, "http") + syncTopicsPeerPath
-	scenarios := []string{"wrong", "missing", "duplicate", "oversized", "invalid-bind", "malformed-control", "revoked", "config-error"}
+	scenarios := []string{"wrong", "missing", "duplicate", "oversized", "invalid-bind", "malformed-control", "ready", "revoked", "config-error"}
 	for _, scenario := range scenarios {
 		credential := secret
 		if scenario == "wrong" {
@@ -109,6 +109,18 @@ func TestSyncTopicPeerCredentialsStayOutOfLogsAndSpans(t *testing.T) {
 					t.Fatal("authorized bind failed")
 				}
 				switch scenario {
+				case "ready":
+					if err := ws.WriteJSON(syncTopicPeerFrame{
+						Type: "ready", Epoch: bound.Epoch, Fence: bound.Fence, Stream: bound.Stream, Last: "0",
+					}); err != nil {
+						_ = ws.Close()
+						t.Fatal("ready write failed")
+					}
+					var ack syncTopicPeerFrame
+					if err := ws.ReadJSON(&ack); err != nil || ack.Type != "ready_ack" {
+						_ = ws.Close()
+						t.Fatal("authorized feed did not reach ready")
+					}
 				case "malformed-control":
 					_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"private":"`+secret+`"`))
 				case "revoked":
@@ -126,9 +138,11 @@ func TestSyncTopicPeerCredentialsStayOutOfLogsAndSpans(t *testing.T) {
 					testStore.ResetCache()
 					_ = ws.WriteJSON(syncTopicPeerFrame{Type: "control", Epoch: bound.Epoch, Fence: bound.Fence, Stream: bound.Stream, Control: "1", Action: "register"})
 				}
-				if _, _, err := ws.ReadMessage(); err == nil {
-					_ = ws.Close()
-					t.Fatalf("%s stream was not closed", scenario)
+				if scenario != "ready" {
+					if _, _, err := ws.ReadMessage(); err == nil {
+						_ = ws.Close()
+						t.Fatalf("%s stream was not closed", scenario)
+					}
 				}
 			}
 			_ = ws.Close()
@@ -151,6 +165,9 @@ func TestSyncTopicPeerCredentialsStayOutOfLogsAndSpans(t *testing.T) {
 	// authority refusal may cancel accepted work; all errors stay redacted.
 	for _, scenario := range []string{"complete", "unavailable", "malformed", "incomplete"} {
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.RequestURI != syncTopicsPeerPath {
+				t.Error("follower sent more than the fixed peer path")
+			}
 			if r.Header.Get(syncTopicsSecretHeader) != secret {
 				t.Error("follower did not send its credential in the private header")
 			}

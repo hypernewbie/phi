@@ -1,7 +1,9 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +26,43 @@ func TestSyncTopicPeerSecretsStayOutOfJSON(t *testing.T) {
 	if strings.Contains(text, "sync_topics") || strings.Contains(text, cfg.SyncTopicsPeerSecret) ||
 		strings.Contains(text, cfg.SyncTopicsPeerID) || strings.Contains(text, "peer-visible-id") {
 		t.Fatalf("private peer settings leaked through JSON: %s", text)
+	}
+}
+
+func TestSyncTopicConfigDecodeErrorsStayPrivate(t *testing.T) {
+	const peer = "fixture-private-peer"
+	secret := strings.Repeat("b1", 32)
+	for name, data := range map[string]string{
+		"secret":    "sync_topics_peer_secret = " + secret,
+		"allowlist": "[sync_topics_allowed_peers]\n" + peer + " = [\"" + secret + "\"]",
+		"quoted":    "[\"\\u0073ync_topics_allowed_peers\"]\n" + peer + " = [\"" + secret + "\"]",
+		"uppercase": "[SYNC_TOPICS_ALLOWED_PEERS]\n" + strings.Repeat(peer+" = \""+secret+"\"\n", 2),
+		"duplicate": "[sync_topics_allowed_peers]\n" + strings.Repeat(peer+" = \""+secret+"\"\n", 2),
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			store := NewStore(Paths{Primary: path}, nil)
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(previous)
+			_, err := store.LoadWithError()
+			if err == nil {
+				t.Fatal("malformed fixture was accepted")
+			}
+			_ = store.Load()
+			if logs.Len() == 0 {
+				t.Fatal("missing config read diagnostic")
+			}
+			for _, value := range []string{peer, secret} {
+				if strings.Contains(err.Error(), value) || strings.Contains(logs.String(), value) {
+					t.Fatal("private peer setting appeared in config error or log")
+				}
+			}
+		})
 	}
 }
 
