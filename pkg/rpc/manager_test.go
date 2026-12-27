@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/hypernewbie/phi/pkg/session"
 )
 
 // fakeProc implements Cmd with pipe-backed stdio.
@@ -41,7 +46,7 @@ func newFakeProc() *fakeProc {
 // Kill: no-op; the rpcExited broadcast is what tests assert.
 func (f *fakeProc) Kill() error { return nil }
 
-// Wait: never called on fakes in P0 tests.
+// Tests that need a separate process-exit boundary use heldProcess.
 func (f *fakeProc) Wait() error { return nil }
 
 type failingStdin struct{}
@@ -284,6 +289,175 @@ func TestManagerSpawnIDFailureRemovesKey(t *testing.T) {
 	second.Instance().Kill()
 }
 
+type heldProcess struct {
+	*fakeProc
+	exited chan struct{}
+}
+
+func (p heldProcess) Wait() error { <-p.exited; return nil }
+
+func TestRPCClaimOutlivesEviction(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "one.jsonl")
+	data, _ := json.Marshal(session.PiSessionHeader{Type: "session", ID: "one", Cwd: dir, Version: 3})
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	key, err := session.PiFileIdentity(dir, "one", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		p := heldProcess{newFakeProc(), make(chan struct{})}
+		defer p.stdoutW.Close()
+		started, resume := make(chan struct{}), make(chan struct{})
+		m := NewManagerWithSpawner(func(o SpawnOptions) (Cmd, WriteCloser, ReadCloser, error) {
+			if o.SessionPath == "" {
+				return nil, nil, nil, io.EOF
+			}
+			close(started)
+			<-resume
+			return p, p.stdinW, p.stdoutR, nil
+		})
+		m.Claims = &session.PiClaims{}
+		opts := SpawnOptions{Cwd: dir, SessionPath: path, SpawnID: "resume"}
+		done := make(chan *Instance)
+		go func() {
+			inst, err := m.Spawn(opts)
+			if err != nil {
+				t.Error(err)
+			}
+			done <- inst
+		}()
+		<-started
+		checkConflict := func() {
+			t.Helper()
+			if _, err := m.Claims.Acquire(key); !errors.Is(err, session.ErrPiInUse) {
+				t.Fatalf("writer claim lost: %v", err)
+			}
+		}
+		checkConflict()
+		if _, err := m.Spawn(SpawnOptions{Cwd: dir}); !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		waited := make(chan error)
+		go func() { _, err := m.BeginSpawn(ctx, opts); waited <- err }()
+		synctest.Wait()
+		cancel()
+		if !errors.Is(<-waited, context.Canceled) {
+			t.Fatal("waiter not canceled")
+		}
+		close(resume)
+		inst := <-done
+		sub := m.Subscribe(inst)
+		sub.CloseThis()
+		checkConflict()
+		if err := m.Kill(inst.ID); err != nil {
+			t.Fatal(err)
+		}
+		checkConflict()
+		if _, err := m.Spawn(opts); !errors.Is(err, ErrNotAlive) {
+			t.Fatalf("eviction retired spawn id before Wait: %v", err)
+		}
+		close(p.exited)
+		synctest.Wait()
+		owner, err := m.Claims.Acquire(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer owner.Release()
+		inst.claim.Release()
+		checkConflict()
+	})
+}
+
+func TestReapedRPCDrainsReplyWithoutAllowingReuse(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		p := heldProcess{newFakeProc(), make(chan struct{})}
+		defer p.stdoutW.Close()
+		defer p.stdinW.Close()
+		m := NewManagerWithSpawner(func(SpawnOptions) (Cmd, WriteCloser, ReadCloser, error) {
+			return p, p.stdinW, p.stdoutR, nil
+		})
+		m.Claims = &session.PiClaims{}
+		inst, err := m.Spawn(SpawnOptions{Cwd: dir, SpawnID: "first"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := make(chan error, 1)
+		go func() { _, err := inst.Request(t.Context(), "abort", nil); reply <- err }()
+		cmd := <-p.commands
+		close(p.exited)
+		synctest.Wait()
+		if inst.IsAlive() {
+			t.Error("reaped child is still available for reuse")
+		}
+		if err := json.NewEncoder(p.stdoutW).Encode(map[string]any{
+			"type": "response", "id": cmd["id"], "command": "abort", "success": true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-reply; err != nil {
+			t.Fatalf("reaping discarded the final reply: %v", err)
+		}
+	})
+}
+
+func TestFinishSpawnNeverPublishesExitedChild(t *testing.T) {
+	p := newFakeProc()
+	defer p.stdoutW.Close()
+	m := NewManagerWithSpawner(func(SpawnOptions) (Cmd, WriteCloser, ReadCloser, error) { return p, p.stdinW, p.stdoutR, nil })
+	lease, err := m.BeginSpawn(t.Context(), SpawnOptions{Cwd: t.TempDir(), SpawnID: "early"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease.Instance().OnExit("exit")
+	if err := m.FinishSpawn(lease, nil); !errors.Is(err, ErrNotAlive) || len(m.List()) != 0 {
+		t.Fatalf("dead instance published: %v", err)
+	}
+}
+
+func TestSpawnIdentityAcrossBootstrapAndReset(t *testing.T) {
+	m := NewManagerWithSpawner(func(SpawnOptions) (Cmd, WriteCloser, ReadCloser, error) {
+		fp := newFakeProc()
+		return fp, fp.stdinW, fp.stdoutR, nil
+	})
+	opts := SpawnOptions{Cwd: "/w", SessionPath: "/saved", SpawnID: "resume"}
+	lease, err := m.BeginSpawn(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Instance().Kill()
+	conflict := func(other SpawnOptions) {
+		t.Helper()
+		if _, err := m.Spawn(other); !errors.Is(err, ErrSpawnIDConflict) {
+			t.Fatalf("unexpected reuse: %v", err)
+		}
+	}
+	other := SpawnOptions{Agent: "psi", Cwd: opts.Cwd, SessionPath: opts.SessionPath}
+	conflict(other)
+	if err := m.FinishSpawn(lease, nil); err != nil {
+		t.Fatal(err)
+	}
+	conflict(other)
+	other.SpawnID = opts.SpawnID
+	conflict(other)
+	m.UpdateSessionPath(lease.Instance(), "/reset")
+	conflict(opts)
+	fresh := SpawnOptions{Cwd: opts.Cwd, SpawnID: "fresh"}
+	inst, err := m.Spawn(fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Kill()
+	m.UpdateSessionPath(inst, "/promoted")
+	if got, err := m.Spawn(fresh); err != nil || got != inst {
+		t.Fatalf("fresh retry: %p %v", got, err)
+	}
+}
+
 func TestManagerSpawnEmptyPathAlwaysCreatesChild(t *testing.T) {
 	var calls atomic.Int32
 	m := NewManagerWithSpawner(func(SpawnOptions) (Cmd, WriteCloser, ReadCloser, error) {
@@ -517,26 +691,30 @@ func TestManagerDetachGraceCancelsAndExpires(t *testing.T) {
 	t.Fatal("detach grace did not evict the instance")
 }
 
-func TestManagerNaturalExitEvictsInstance(t *testing.T) {
-	child := newFakeProc()
-	m := NewManagerWithSpawner(func(SpawnOptions) (Cmd, WriteCloser, ReadCloser, error) {
-		return child, child.stdinW, child.stdoutR, nil
-	})
-	inst, err := m.Spawn(SpawnOptions{Cwd: "/w/natural-exit"})
-	if err != nil {
-		t.Fatal(err)
+func TestManagerRetiresDisconnectedChild(t *testing.T) {
+	for name, readErr := range map[string]error{"eof": nil, "broken stream": io.ErrUnexpectedEOF} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				stdout, writer := io.Pipe()
+				cmd := &trackingCmd{}
+				m := NewManagerWithSpawner(func(SpawnOptions) (Cmd, WriteCloser, ReadCloser, error) {
+					return cmd, nil, stdout, nil
+				})
+				inst, err := m.Spawn(SpawnOptions{Cwd: "/w/exit"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = writer.CloseWithError(readErr)
+				synctest.Wait()
+				if readErr != nil && !cmd.killed {
+					t.Error("unreadable child left alive holding its session")
+				}
+				if _, err := m.Lookup(inst.ID); err == nil || inst.IsAlive() || len(m.detachTimers) != 0 || len(m.detachGenerations) != 0 {
+					t.Fatalf("manager retained disconnected child after %v", readErr)
+				}
+			})
+		})
 	}
-	if err := child.stdoutW.Close(); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := m.Lookup(inst.ID); err != nil {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("natural child exit did not evict the instance")
 }
 
 func TestManagerPublishesAfterCreatorSubscriptionClosesAndArmsGrace(t *testing.T) {

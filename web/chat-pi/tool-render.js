@@ -8,7 +8,7 @@
        DOM is built with createElement/textContent only, and the
        expandable-output body is shared with bash via
        expandableOutputElement. */
-import { expandableOutputElement } from './bash-render.js';
+import { bindToolHeader, expandableOutputElement, } from './bash-render.js';
 /** Vendored from upstream template.js:558-569 — shortens /Users/x → ~/. */
 function shortenPath(p) {
     if (p.startsWith('/Users/')) {
@@ -313,7 +313,7 @@ export function renderToolExecution(input) {
         case 'read':
         case 'ls': {
             if (resultText) {
-                const inner = expandableOutputElement(resultText, name === 'read' ? 10 : 20);
+                const inner = expandableOutputElement(resultText, input.disclosure ? Infinity : name === 'read' ? 10 : 20);
                 if (inner)
                     wrapper.appendChild(inner);
             }
@@ -322,7 +322,7 @@ export function renderToolExecution(input) {
         case 'write': {
             const content = str(args.content);
             if (content) {
-                const inner = expandableOutputElement(content, 10);
+                const inner = expandableOutputElement(content, input.disclosure ? Infinity : 10);
                 if (inner)
                     wrapper.appendChild(inner);
             }
@@ -335,6 +335,8 @@ export function renderToolExecution(input) {
                 const body = el('div', 'tool-diff');
                 appendDiffRows(body, diff);
                 wrapper.appendChild(body);
+                if (input.disclosure && resultText)
+                    appendPlainOutput(resultText);
             }
             else if (resultText) {
                 const body = el('div', 'tool-output');
@@ -352,7 +354,7 @@ export function renderToolExecution(input) {
                 wrapper.appendChild(body);
             }
             if (resultText) {
-                const inner = expandableOutputElement(resultText, 10);
+                const inner = expandableOutputElement(resultText, input.disclosure ? Infinity : 10);
                 if (inner)
                     wrapper.appendChild(inner);
             }
@@ -361,7 +363,7 @@ export function renderToolExecution(input) {
     }
     if (status === 'pending' &&
         wrapper.querySelector('.tool-output') === null) {
-        const running = el('div', 'tool-output', 'running…');
+        const running = el('div', 'tool-output', input.disclosure ? 'No result received.' : 'running…');
         wrapper.appendChild(running);
     }
     const header = wrapper.querySelector('.tool-header');
@@ -380,15 +382,7 @@ export function renderToolExecution(input) {
                 el.classList.toggle('expanded');
             });
         };
-        header.setAttribute('role', 'button');
-        header.setAttribute('tabindex', '0');
-        header.addEventListener('click', toggle);
-        header.addEventListener('keydown', (event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                toggle();
-            }
-        });
+        bindToolHeader(header, input, toggle);
     }
     return wrapper;
 }

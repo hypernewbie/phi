@@ -1,5 +1,13 @@
-export function dispatchComposer(input) {
+export function dispatchComposer(input, agent = 'pi') {
     const s = input.trim();
+    if (agent === 'psi') {
+        if (!s || s.startsWith('/'))
+            return {
+                kind: 'rejected',
+                reason: 'Psi RPC accepts plain text only',
+            };
+        return { kind: 'prompt', op: 'prompt', message: s };
+    }
     // TUI commands must reach Pi verbatim. Do not add steer semantics: a
     // slash-prefixed prompt is a command, not an agent turn.
     if (s.startsWith('/')) {

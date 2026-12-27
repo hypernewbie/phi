@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -57,11 +58,31 @@ func (app *Server) spawnTerminal(ctx context.Context, c coders.Coder, req SpawnR
 			return bad(err)
 		}
 	}
+	managedStore := c.ID == "pi" && c.SessionSource == "pi_files" && !piRestoreHasExplicitOverride(c, req.ExtraArgs)
 	nativeID, resumeArg := req.SessionID, req.SessionID
 	switch {
 	case opts.SessionPath != "":
 		// A verified restore passes the file to the CLI but keeps the header ID.
 		resumeArg = opts.SessionPath
+	case nativeID != "" && managedStore:
+		cwd := req.Cwd
+		if cwd == "" {
+			cwd = c.DefaultCwd
+		}
+		if cwd == "" {
+			cwd = app.activeCWD
+		}
+		resolved, err := session.ResolvePiLaunchSession(ctx, cwd, nativeID)
+		switch {
+		case err == nil:
+			nativeID, opts.SessionPath = resolved.ID, resolved.SessionPath
+		case errors.Is(err, session.ErrPiRestoreSessionAbsent):
+			if effectivePiMode(c) == piModePi {
+				nativeID, resumeArg = "", ""
+			}
+		default:
+			return bad(errors.New("cannot verify saved session"))
+		}
 	case nativeID != "" && c.ID == "pi" && c.SessionSource == "pi_files" && effectivePiMode(c) == piModePi:
 		// Pi doesn't save a session until the first message. A bare ID from
 		// an unused pane must start fresh. Psi handles its own ID resumes.
@@ -134,8 +155,21 @@ func (app *Server) spawnTerminal(ctx context.Context, c coders.Coder, req SpawnR
 			nativeObserver(data)
 		}
 	}
+	if managedStore {
+		key, err := session.PiFileIdentity(plan.Cwd, nativeID, opts.SessionPath)
+		if err != nil || (opts.SessionPath != "" && !key.Exists()) {
+			revokeBridge()
+			return bad(errors.New("cannot verify saved session"))
+		}
+		opts.Claim, err = app.claims.Acquire(key)
+		if err != nil {
+			revokeBridge()
+			return nil, terminalLaunchError{http.StatusConflict, err}
+		}
+	}
 	inst, err = app.pty.SpawnWithOptions(ctx, plan.Cwd, plan.Command, plan.Args, c.ID, nativeID, opts, plan.Env, bridgeEnv)
 	if err != nil {
+		opts.Claim.Release()
 		revokeBridge()
 		return nil, terminalLaunchError{http.StatusInternalServerError, err}
 	}

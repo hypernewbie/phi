@@ -265,6 +265,10 @@ describe('Pi RPC transcript controller', () => {
             evt: 'messageStart',
             data: { message: { role: 'assistant' } },
         });
+        const frames = [];
+        const raf = vi
+            .spyOn(window, 'requestAnimationFrame')
+            .mockImplementation((fn) => frames.push(fn));
         wire.emit({
             t: 'evt',
             sid: 's1',
@@ -285,6 +289,8 @@ describe('Pi RPC transcript controller', () => {
         // untouched for partials.
         const structuredCallsBeforeStreaming =
             setStructuredMessages.mock.calls.length;
+        raf.mockRestore();
+        for (const frame of frames) frame(0);
         expect(setStructuredPartial).toHaveBeenLastCalledWith('streaming');
         expect(root.querySelector('.pi-partial')?.textContent).toBe(
             'streaming',
@@ -2282,6 +2288,10 @@ describe('Pi RPC transcript controller', () => {
         // messageStart with no prior partial is a 'none' disposition.
         expect(setStructuredPartial).not.toHaveBeenCalled();
 
+        const frames = [];
+        const raf = vi
+            .spyOn(window, 'requestAnimationFrame')
+            .mockImplementation((fn) => frames.push(fn));
         for (let i = 0; i < 100; i++) {
             wire.emit({
                 t: 'evt',
@@ -2301,6 +2311,10 @@ describe('Pi RPC transcript controller', () => {
         }
         // No full repaint happened during the burst.
         expect(setStructuredMessages).not.toHaveBeenCalled();
+        raf.mockRestore();
+        expect(frames).toHaveLength(1);
+        expect(root.querySelector('.pi-partial')).toBeNull();
+        frames[0](0);
         expect(setStructuredPartial).toHaveBeenCalledTimes(100);
         const livePartial = root.querySelector('.pi-partial');
         expect(livePartial).not.toBeNull();
@@ -2759,6 +2773,7 @@ describe('Pi RPC transcript controller', () => {
         await Promise.resolve();
         const view = createReviewTranscriptView.mock.results.at(-1).value;
         const setStructuredMessages = vi.spyOn(view, 'setStructuredMessages');
+        expect(root.querySelector('.pi-active-turn.hidden')).toBeNull();
         const setActiveTurn = vi.spyOn(view, 'setActiveTurn');
         const replaceChildren = vi.spyOn(view.transcript, 'replaceChildren');
         wire.emit({

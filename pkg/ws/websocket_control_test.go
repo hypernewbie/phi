@@ -88,6 +88,8 @@ func newFullControlManager(t *testing.T) (*rpc.Manager, *controlFakeChild, chan 
 // that belongs to this call.
 func resultMatchesCall(call *wspb.ControlCall, res *wspb.ControlResponse) bool {
 	switch call.GetCall().(type) {
+	case *wspb.ControlCall_SpawnPsi:
+		return res.GetSpawnPsi() != nil
 	case *wspb.ControlCall_Spawn:
 		return res.GetSpawn() != nil
 	case *wspb.ControlCall_ListSessions:

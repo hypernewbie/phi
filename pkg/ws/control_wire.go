@@ -50,6 +50,7 @@ func stateToWire(st rpc.State) *wspb.ControlState {
 		Busy:                st.Busy,
 		Status:              st.Status,
 		QueueDepth:          uint32(st.QueueDepth),
+		Agent:               optionalString(st.Agent),
 		SessionPath:         optionalString(st.SessionPath),
 	}
 	// The catalog is optional typed data: an absent message means

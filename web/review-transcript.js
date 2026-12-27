@@ -289,7 +289,7 @@ function collectValidatedToolDiffs(messages, toolResults) {
     }
     return diffs;
 }
-function buildAssistantMessageBlock(msg, toolResults, toolDiffs, copyText) {
+function buildAssistantMessageBlock(msg, toolResults, toolDiffs, copyText, expanded, messageIndex = 0) {
     const block = document.createElement('div');
     block.className = 'assistant-message';
     let copyTextAggregate = '';
@@ -368,11 +368,19 @@ function buildAssistantMessageBlock(msg, toolResults, toolDiffs, copyText) {
                 output = mapAbortErrorText(msg.errorMessage);
             }
             const diff = toolDiffs.get(seg.id);
+            const disclosure = expanded
+                ? {
+                    expanded,
+                    messageIndex,
+                    cancelled: !result && msg.stopReason === 'aborted',
+                }
+                : undefined;
             if (seg.name === 'bash') {
                 const cmd = typeof seg.args.command === 'string'
                     ? seg.args.command
                     : '';
                 block.appendChild(renderBashExecution({
+                    disclosure,
                     id: seg.id,
                     command: cmd,
                     status,
@@ -385,6 +393,7 @@ function buildAssistantMessageBlock(msg, toolResults, toolDiffs, copyText) {
             }
             else {
                 block.appendChild(renderToolExecution({
+                    disclosure,
                     id: seg.id,
                     name: seg.name,
                     args: seg.args,
@@ -516,6 +525,7 @@ export function createReviewTranscriptView(root, options) {
     const transcript = document.createElement('div');
     transcript.className = 'review-chat-wrapper';
     contentBody.appendChild(transcript);
+    const workingText = options.agent === 'psi' ? 'Psi is working' : 'Pi is working';
     let activeHeader = null;
     let activeTop = null;
     let activeBottom = null;
@@ -524,7 +534,7 @@ export function createReviewTranscriptView(root, options) {
         activeHeader.className = 'pi-active-turn';
         const working = document.createElement('span');
         working.className = 'pi-working-label';
-        working.textContent = 'Pi is working';
+        working.textContent = workingText;
         const dots = document.createElement('span');
         dots.className = 'pi-working-dots';
         for (let i = 0; i < 3; i++) {
@@ -577,6 +587,7 @@ export function createReviewTranscriptView(root, options) {
             syncJumpButton();
         });
     }
+    let following = true;
     function syncJumpButton() {
         if (!jumpBtn)
             return;
@@ -585,6 +596,8 @@ export function createReviewTranscriptView(root, options) {
             transcript.scrollTop -
             transcript.clientHeight <=
             SNAP_ZONE_PX;
+        if (transcript.clientHeight > 0)
+            following = currentStart >= newestStart && atBottom;
         jumpBtn.classList.toggle('hidden', currentStart >= newestStart && atBottom);
     }
     // ── Structured-mode state ──
@@ -610,6 +623,7 @@ export function createReviewTranscriptView(root, options) {
     // null clears any stale row.
     let ephemeralErrorText = null;
     let currentStart = 0; // index into structuredMessages of the first rendered
+    const expandedTools = options.interactive ? new Set() : undefined;
     const cache = new Map();
     function clearActivePromptMarkers(block) {
         delete block.dataset.piActivePromptIndex;
@@ -621,6 +635,7 @@ export function createReviewTranscriptView(root, options) {
     startBadge.style.display = 'none';
     transcript.appendChild(startBadge);
     function rebuildStructuredWindow(opts) {
+        cancelLiveFrame();
         const totalLen = compactSnapshot
             ? combinedLength()
             : structuredMessages.length;
@@ -629,7 +644,7 @@ export function createReviewTranscriptView(root, options) {
             ? combinedSlice(currentStart, end)
             : structuredMessages.slice(currentStart, end);
         const toolDiffs = collectValidatedToolDiffs(slice.filter((m) => !m.__compaction), toolResults);
-        const fragment = document.createDocumentFragment();
+        const blocks = [];
         // Tool calls render their result inline (bash-render /
         // tool-render), so a paired toolResult message would duplicate the
         // output as a dim assistant block. Collect rendered call ids once
@@ -655,7 +670,7 @@ export function createReviewTranscriptView(root, options) {
                 block.dataset.piMessageIndex = String(currentStart + index);
                 if (!cached)
                     cache.set(key, block);
-                fragment.appendChild(block);
+                blocks.push(block);
                 continue;
             }
             if (msg.role === 'toolResult' &&
@@ -669,7 +684,8 @@ export function createReviewTranscriptView(root, options) {
             const key = `${currentStart + index}:${cacheKeyFor(msg, toolResults, toolDiffs)}`;
             retainedKeys.add(key);
             const cached = cache.get(key);
-            const block = cached ?? buildAssistantOrUserBlock(msg, toolDiffs);
+            const block = cached ??
+                buildAssistantOrUserBlock(msg, toolDiffs, currentStart + index);
             clearActivePromptMarkers(block);
             block.dataset.piMessageIndex = String(currentStart + index);
             if (!cached)
@@ -681,20 +697,18 @@ export function createReviewTranscriptView(root, options) {
             else {
                 block.classList.remove('compacted-old');
             }
-            fragment.appendChild(block);
+            blocks.push(block);
         }
         for (const key of cache.keys()) {
             if (!retainedKeys.has(key))
                 cache.delete(key);
         }
         // Virtual "live" assistant message appended when streaming. It
-        // lives outside the slice so `currentStart` and the persisted
-        // buffer are unaffected. The block is rebuilt every paint (cheap
-        // — just a single text segment with no markdown or tool calls)
-        // and never enters the cache.
-        if (opts.partialStreaming && opts.appendPartial) {
-            const live = buildLiveAssistantBlock(opts.appendPartial);
-            fragment.appendChild(live);
+        // lives outside the slice and never enters the settled-message cache.
+        if (opts.partialStreaming &&
+            opts.appendPartial &&
+            (!options.interactive || end === totalLen)) {
+            blocks.push(buildLiveAssistantBlock(opts.appendPartial));
         }
         // Milestone 3: persistent (within-view) red error row. Phi
         // treats the row as ephemeral: not in the snapshot/persist
@@ -703,9 +717,37 @@ export function createReviewTranscriptView(root, options) {
         // partial that streams in afterwards may sit above the row
         // until the next rebuild, by design.
         if (ephemeralErrorText) {
-            fragment.appendChild(buildEphemeralErrorBlock(ephemeralErrorText));
+            blocks.push(buildEphemeralErrorBlock(ephemeralErrorText));
         }
-        transcript.replaceChildren(startBadge, fragment);
+        if (options.interactive) {
+            // Cached rows are already in index order. Detaching them, even
+            // to reinsert the same nodes, destroys native selections and focus.
+            const focused = document.activeElement;
+            const key = focused && transcript.contains(focused)
+                ? focused.closest('[data-tool-key]')?.dataset
+                    .toolKey
+                : undefined;
+            const keep = new Set(blocks);
+            for (const child of Array.from(transcript.children)) {
+                if (child !== startBadge && !keep.has(child))
+                    child.remove();
+            }
+            let previous = startBadge;
+            for (const block of blocks) {
+                if (previous.nextElementSibling !== block)
+                    previous.after(block);
+                previous = block;
+            }
+            if (key && !focused?.isConnected) {
+                const row = Array.from(transcript.querySelectorAll('[data-tool-key]')).find((el) => el.dataset.toolKey === key);
+                row?.querySelector('[aria-expanded]')?.focus({
+                    preventScroll: true,
+                });
+            }
+        }
+        else {
+            transcript.replaceChildren(startBadge, ...blocks);
+        }
         startBadge.style.display = currentStart === 0 ? 'block' : 'none';
         syncActivePromptMarkers();
         syncActiveTurn();
@@ -792,11 +834,13 @@ export function createReviewTranscriptView(root, options) {
         else {
             const working = activeHeader.querySelector('.pi-working-label');
             if (working)
-                working.textContent = 'Pi is working';
+                working.textContent = workingText;
         }
         if (!state?.active)
             return;
         activeHeader.setAttribute('aria-label', `${state.stateLabel}. Esc to interrupt`);
+        if (options.interactive)
+            return;
         const source = typeof state.promptOrigin === 'number'
             ? transcript.querySelector(`[data-pi-active-prompt-index="${state.promptOrigin}"]`)
             : transcript.querySelector('[data-pi-optimistic-prompt="true"]');
@@ -835,13 +879,92 @@ export function createReviewTranscriptView(root, options) {
         target.appendChild(bubble);
         target.classList.remove('hidden');
     }
+    // Live text is append-only between authoritative message snapshots.
+    // Keep settled blocks in place and parse only the unfinished suffix.
+    const liveLimit = 16 * 1024;
+    let liveFrame = null;
+    let liveStart = 0;
+    let liveNodes = 0;
+    let plainLength = 0;
+    function cancelLiveFrame() {
+        if (liveFrame !== null)
+            cancelAnimationFrame(liveFrame);
+        liveFrame = null;
+    }
+    function renderLiveText(text, partial) {
+        if (!options.interactive) {
+            text.textContent = partial;
+            return;
+        }
+        if (plainLength && partial.length >= plainLength) {
+            text.lastElementChild?.append(partial.slice(plainLength));
+            plainLength = partial.length;
+            return;
+        }
+        while (text.childNodes.length > liveNodes)
+            text.lastChild?.remove();
+        const tail = partial.slice(liveStart);
+        const plain = (value) => {
+            const span = document.createElement('span');
+            span.className = 'pi-live-tail';
+            span.textContent = value;
+            text.append(span);
+        };
+        if (tail.length > liveLimit ||
+            new TextEncoder().encode(tail).length > liveLimit) {
+            plain(tail);
+            plainLength = partial.length;
+            return;
+        }
+        // A blank line can finish a block, but never split an open fence.
+        let fence = '', open = -1, boundary = 0;
+        for (const match of tail.matchAll(/^ {0,3}(`{3,}|~{3,}).*$|^\n/gm)) {
+            if (!match[1]) {
+                if (!fence)
+                    boundary = match.index + 1;
+                continue;
+            }
+            if (!fence) {
+                fence = match[1];
+                open = match.index;
+            }
+            else if (match[1].startsWith(fence) &&
+                match[0].trim() === match[1]) {
+                fence = '';
+                open = -1;
+            }
+        }
+        const append = (value) => {
+            if (!value)
+                return;
+            try {
+                const parsed = new DOMParser().parseFromString(renderMarkdownSafe(value), 'text/html');
+                highlightCodeIn(parsed.body);
+                text.append(...parsed.body.childNodes);
+            }
+            catch {
+                plain(value);
+            }
+        };
+        if (boundary) {
+            append(tail.slice(0, boundary));
+            liveNodes = text.childNodes.length;
+            liveStart += boundary;
+        }
+        append(tail.slice(boundary, open < 0 ? undefined : open));
+        if (open >= 0)
+            plain(tail.slice(open));
+    }
     /** Build the streaming virtual assistant block (not cached). */
     function buildLiveAssistantBlock(partial) {
         const block = document.createElement('div');
         block.className = 'assistant-message pi-streaming';
         const text = document.createElement('div');
         text.className = 'assistant-text pi-partial';
-        text.textContent = partial;
+        liveStart = liveNodes = plainLength = 0;
+        if (options.interactive)
+            text.classList.add('markdown-content');
+        renderLiveText(text, partial);
         block.appendChild(text);
         return block;
     }
@@ -856,7 +979,7 @@ export function createReviewTranscriptView(root, options) {
     }
     /**
      * Update only the streaming live block. Never rebuilds the
-     * transcript or runs markdown / tool-result lookup. An empty
+     * transcript or looks up tool results. An empty
      * `partial` removes the live block if present; otherwise the block
      * is lazily created or its `.pi-partial` text content is mutated.
      *
@@ -870,6 +993,22 @@ export function createReviewTranscriptView(root, options) {
      */
     function setStructuredPartial(partial) {
         latestPartial = partial;
+        if (options.interactive && partial) {
+            if (currentStart < getNewestStart() || liveFrame !== null)
+                return;
+            const frame = requestAnimationFrame(() => {
+                if (liveFrame !== frame)
+                    return;
+                liveFrame = null;
+                paintPartial(latestPartial);
+            });
+            liveFrame = frame;
+            return;
+        }
+        cancelLiveFrame();
+        paintPartial(partial);
+    }
+    function paintPartial(partial) {
         const existing = findLiveAssistantBlock();
         if (partial === '') {
             if (existing)
@@ -877,14 +1016,11 @@ export function createReviewTranscriptView(root, options) {
             syncJumpButton();
             return;
         }
-        const wasAtBottom = transcript.scrollHeight -
-            transcript.scrollTop -
-            transcript.clientHeight <=
-            SNAP_ZONE_PX;
+        const { wasAtBottom } = snapScroll();
         if (existing) {
             const textNode = existing.querySelector('.assistant-text.pi-partial');
             if (textNode)
-                textNode.textContent = partial;
+                renderLiveText(textNode, partial);
         }
         else {
             const live = buildLiveAssistantBlock(partial);
@@ -892,13 +1028,14 @@ export function createReviewTranscriptView(root, options) {
         }
         if (wasAtBottom) {
             transcript.scrollTop = transcript.scrollHeight;
-            requestAnimationFrame(() => {
-                transcript.scrollTop = transcript.scrollHeight;
-            });
+            if (!options.interactive)
+                requestAnimationFrame(() => {
+                    transcript.scrollTop = transcript.scrollHeight;
+                });
         }
         syncJumpButton();
     }
-    function buildAssistantOrUserBlock(msg, toolDiffs) {
+    function buildAssistantOrUserBlock(msg, toolDiffs, messageIndex) {
         if (msg.role === 'user') {
             const texts = msg.segments.filter((s) => s.kind === 'text');
             if (texts.length > 0) {
@@ -925,7 +1062,7 @@ export function createReviewTranscriptView(root, options) {
             block.appendChild(textDiv);
             return block;
         }
-        return buildAssistantMessageBlock(msg, toolResults, toolDiffs, options.copyText);
+        return buildAssistantMessageBlock(msg, toolResults, toolDiffs, options.copyText, expandedTools, messageIndex);
     }
     function buildCompactionBlock(info) {
         const wrap = document.createElement('div');
@@ -1018,26 +1155,25 @@ export function createReviewTranscriptView(root, options) {
             if (segment.kind === 'text' || segment.kind === 'thinking') {
                 const match = await findTextSnippet(segment.text, run.pattern, run.query, isCurrent);
                 if (match !== null)
-                    return match;
+                    return { snippet: match };
             }
             else if (segment.kind === 'toolCall') {
-                const nameMatch = await findTextSnippet(segment.name, run.pattern, run.query, isCurrent);
-                if (nameMatch !== null)
-                    return nameMatch;
-                const argsMatch = await findJsonSnippet(segment.args, run.pattern, run.query, isCurrent);
-                if (argsMatch !== null)
-                    return argsMatch;
+                const snippet = (await findTextSnippet(segment.name, run.pattern, run.query, isCurrent)) ??
+                    (await findJsonSnippet(segment.args, run.pattern, run.query, isCurrent));
+                if (snippet !== null)
+                    return { snippet, toolCallId: segment.id };
             }
             else if (segment.kind === 'toolResult') {
                 const resultMatch = await findTextSnippet(segment.content, run.pattern, run.query, isCurrent);
                 if (resultMatch !== null)
-                    return resultMatch;
+                    return { snippet: resultMatch };
             }
         }
         const errorText = assistantErrorText(message);
-        return errorText
-            ? findTextSnippet(errorText, run.pattern, run.query, isCurrent)
-            : null;
+        if (!errorText)
+            return null;
+        const snippet = await findTextSnippet(errorText, run.pattern, run.query, isCurrent);
+        return snippet === null ? null : { snippet };
     }
     async function scanSearch(run) {
         if (run.scanning || !isCurrentSearch(run) || run.failed || run.capped)
@@ -1067,6 +1203,7 @@ export function createReviewTranscriptView(root, options) {
                     const message = batch[offset];
                     const compaction = message;
                     let snippet = null;
+                    let toolCallId;
                     let kind = 'message';
                     if (compaction.__compaction) {
                         if (typeof compaction.info?.summary === 'string') {
@@ -1079,7 +1216,9 @@ export function createReviewTranscriptView(root, options) {
                             if (segment.kind === 'toolCall' && segment.id)
                                 run.toolCalls.set(segment.id, combinedIndex);
                         }
-                        snippet = await findMessageSnippet(message, run);
+                        const match = await findMessageSnippet(message, run);
+                        snippet = match?.snippet ?? null;
+                        toolCallId = match?.toolCallId;
                     }
                     run.scanned = combinedIndex + 1;
                     if (snippet !== null) {
@@ -1088,9 +1227,12 @@ export function createReviewTranscriptView(root, options) {
                             message.toolCallId
                             ? run.toolCalls.get(message.toolCallId)
                             : undefined;
+                        if (pairedCallIndex !== undefined)
+                            toolCallId = message.toolCallId;
                         run.results.push({
                             revision: run.revision,
                             combinedIndex: pairedCallIndex ?? combinedIndex,
+                            ...(toolCallId ? { toolCallId } : {}),
                             kind,
                             snippet,
                         });
@@ -1177,8 +1319,35 @@ export function createReviewTranscriptView(root, options) {
             transcript.clientHeight <=
             SNAP_ZONE_PX;
         return {
-            wasAtBottom,
+            wasAtBottom: options.interactive && !transcript.clientHeight
+                ? following
+                : wasAtBottom,
             preHeight: transcript.scrollHeight,
+        };
+    }
+    // Prefer the first visible surviving row. A pending tool can change
+    // identity when its result arrives, so keep visible neighbors too.
+    function captureReader() {
+        const top = transcript.scrollTop;
+        const viewport = transcript.getBoundingClientRect();
+        const rows = [];
+        for (const row of transcript.querySelectorAll('[data-pi-message-index]')) {
+            const rect = row.getBoundingClientRect();
+            if (rect.top >= viewport.bottom)
+                break;
+            if (rect.bottom > viewport.top)
+                rows.push({ row, y: rect.top - viewport.top });
+        }
+        return () => {
+            const anchor = rows.find(({ row }) => transcript.contains(row));
+            if (anchor) {
+                const y = anchor.row.getBoundingClientRect().top -
+                    transcript.getBoundingClientRect().top;
+                transcript.scrollTop += y - anchor.y;
+            }
+            else if (transcript.clientHeight) {
+                transcript.scrollTop = top;
+            }
         };
     }
     function applyScrollAnchor(snap, delta) {
@@ -1204,6 +1373,16 @@ export function createReviewTranscriptView(root, options) {
         syncActiveTurn();
     };
     transcript.addEventListener('scroll', onScroll);
+    const resize = options.interactive && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            if (!transcript.clientHeight)
+                return;
+            if (following && currentStart === getNewestStart())
+                transcript.scrollTop = transcript.scrollHeight;
+            syncJumpButton();
+        })
+        : null;
+    resize?.observe(transcript);
     // ── Public surface ──
     const view = {
         root,
@@ -1212,6 +1391,12 @@ export function createReviewTranscriptView(root, options) {
         transcript,
         status,
         refreshButton,
+        dispose() {
+            cancelLiveFrame();
+            resize?.disconnect();
+            transcript.removeEventListener('scroll', onScroll);
+            cancelStructuredSearch();
+        },
         setMessages(messages, partial = '') {
             // Legacy path — unchanged from prior implementation.
             if (!transcript.isConnected)
@@ -1262,6 +1447,11 @@ export function createReviewTranscriptView(root, options) {
                 : structuredMessages.length;
             const previousNewestStart = Math.max(0, previousTotal - windowSize);
             const wasAtNewest = currentStart === previousNewestStart;
+            const snap = snapScroll();
+            const reading = options.interactive &&
+                previousTotal > 0 &&
+                !(wasAtNewest && snap.wasAtBottom);
+            const restore = reading ? captureReader() : null;
             if (compactSnapshot) {
                 liveMessages = (sourceArr ??
                     source.slice(0, source.length));
@@ -1286,17 +1476,25 @@ export function createReviewTranscriptView(root, options) {
             const curLen = sourceArr
                 ? sourceArr.length
                 : source.length;
-            if (wasAtNewest || curLen < previousTotal) {
+            if (!reading && (wasAtNewest || curLen < previousTotal)) {
                 currentStart = newestStart;
             }
             else {
                 currentStart = Math.min(currentStart, newestStart);
             }
-            const snap = snapScroll();
             rebuildStructuredWindow({
                 appendPartial: partial,
                 partialStreaming: partial !== '',
             });
+            if (options.interactive) {
+                following = !reading;
+                if (restore)
+                    restore();
+                else
+                    transcript.scrollTop = transcript.scrollHeight;
+                syncJumpButton();
+                return;
+            }
             const delta = transcript.scrollHeight - snap.preHeight;
             applyScrollAnchor(snap, delta);
             const effectiveLen = compactSnapshot
@@ -1371,9 +1569,22 @@ export function createReviewTranscriptView(root, options) {
                 appendPartial: latestPartial,
                 partialStreaming: latestPartial !== '',
             });
-            const target = transcript.querySelector(`[data-pi-message-index="${result.combinedIndex}"]`);
+            let target = transcript.querySelector(`[data-pi-message-index="${result.combinedIndex}"]`);
             if (!target)
                 return false;
+            if (result.toolCallId && options.interactive) {
+                const tool = Array.from(target.querySelectorAll('[data-tool-id]')).find((el) => el.dataset.toolId === result.toolCallId);
+                if (!tool)
+                    return false;
+                tool.querySelector('[aria-expanded="false"]')?.click();
+                target = tool;
+                const query = activeSearch?.query.toLowerCase();
+                if (query) {
+                    const match = Array.from(tool.querySelectorAll('.tool-output > div, .tool-output pre, .tool-diff > div')).find((line) => line.textContent?.toLowerCase().includes(query));
+                    if (match)
+                        target = match;
+                }
+            }
             const targetRect = target.getBoundingClientRect();
             const transcriptRect = transcript.getBoundingClientRect();
             transcript.scrollTop = Math.max(0, transcript.scrollTop +
@@ -1418,6 +1629,7 @@ export function createReviewTranscriptView(root, options) {
             invalidateSearchIndexes();
         },
         clearCompactSnapshot() {
+            expandedTools?.clear();
             compactSnapshot = null;
             liveMessages = null;
             cache.clear();
@@ -1554,20 +1766,24 @@ export function createReviewTranscriptView(root, options) {
             if (newStart === currentStart)
                 return false;
             const preHeight = transcript.scrollHeight;
+            const restore = options.interactive ? captureReader() : null;
             currentStart = newStart;
             rebuildStructuredWindow({
                 appendPartial: latestPartial,
                 partialStreaming: latestPartial !== '',
             });
             const delta = transcript.scrollHeight - preHeight;
-            transcript.scrollTop = Math.max(0, transcript.scrollTop + delta);
+            if (restore)
+                restore();
+            else
+                transcript.scrollTop = Math.max(0, transcript.scrollTop + delta);
             syncJumpButton();
             return true;
         },
         appendNewer(count) {
             if (count <= 0)
                 return false;
-            const newestStart = Math.max(0, structuredMessages.length - windowSize);
+            const newestStart = getNewestStart();
             if (currentStart >= newestStart)
                 return false;
             const newStart = Math.min(newestStart, currentStart + count);

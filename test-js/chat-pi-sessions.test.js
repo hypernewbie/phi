@@ -78,6 +78,15 @@ describe('Pi RPC sessions surface', () => {
         );
         const button = container.querySelector('.review-btn');
         expect(button.getAttribute('aria-label')).toBe('Open Pi RPC');
+        expect(container.querySelectorAll('.review-btn')).toHaveLength(1);
+        container.querySelector('[aria-label="Open Psi RPC"]').click();
+        expect(openPiRpcChatTab).toHaveBeenCalledWith(
+            ctx.tabManager,
+            '/work/demo',
+            '/work/demo/.pi/session.jsonl',
+            'Historical chat',
+            'psi',
+        );
         button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
         expect(openPiRpcChatTab).toHaveBeenCalledWith(

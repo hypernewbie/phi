@@ -20,6 +20,7 @@ import (
 	"github.com/hypernewbie/phi/internal/config"
 	"github.com/hypernewbie/phi/pkg/coders"
 	"github.com/hypernewbie/phi/pkg/pty"
+	"github.com/hypernewbie/phi/pkg/rpc"
 	"github.com/hypernewbie/phi/pkg/session"
 	"github.com/hypernewbie/phi/pkg/ws"
 )
@@ -285,6 +286,45 @@ func writeWorkspaceSessionFile(t *testing.T, cwd, basename, id, marker string) s
 	return path
 }
 
+func TestTerminalRefusesRPCOwnerBeforeLaunch(t *testing.T) {
+	cwd := restoreHarness(t)
+	path := writeWorkspaceSessionFile(t, cwd, "session.jsonl", "reserved", "owner")
+	mgr := rpc.NewManagerWithSpawner(func(rpc.SpawnOptions) (rpc.Cmd, rpc.WriteCloser, rpc.ReadCloser, error) {
+		return nil, nil, nil, errors.New("stop before start")
+	})
+	mgr.Claims = &testServer.claims
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error)
+	go func() {
+		_, err := mgr.Spawn(rpc.SpawnOptions{Agent: "psi", Cwd: cwd, SessionPath: path, LoadHistory: func() ([]rpc.Message, error) { close(entered); <-release; return nil, nil }})
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	c := testServer.coders.MustGet("pi")
+	c.SessionSource = "pi_files"
+	c.PiMode = "pi"
+	_, err := testServer.spawnTerminal(context.Background(), c, SpawnRequest{Cwd: cwd, Coder: "pi", SessionID: "reserved"}, config.Config{}, pty.SpawnOptions{}, false)
+	close(release)
+	<-done
+	var conflict terminalLaunchError
+	if !errors.As(err, &conflict) || conflict.status != http.StatusConflict {
+		t.Fatalf("expected conflict before launch, got %v", err)
+	}
+	key, err := session.PiFileIdentity(cwd, "reserved", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := testServer.claims.Acquire(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim.Release()
+}
+
 // TestRestorePiPsiExactFile proves a default-store Pi/Psi restore launches
 // the validated session file, not a bare native ID.
 func TestRestorePiPsiExactFile(t *testing.T) {
@@ -346,6 +386,16 @@ func TestRestorePiPsiExactFile(t *testing.T) {
 			snapshot := inst.Snapshot()
 			if snapshot.PiMode != test.mode {
 				t.Fatalf("mode %q restored as %q", test.mode, snapshot.PiMode)
+			}
+			if !test.wantRefArg {
+				manager := rpc.NewManagerWithSpawner(func(rpc.SpawnOptions) (rpc.Cmd, rpc.WriteCloser, rpc.ReadCloser, error) {
+					t.Fatal("started a competing RPC writer")
+					return nil, nil, nil, nil
+				})
+				manager.Claims = &testServer.claims
+				if _, err := manager.Spawn(rpc.SpawnOptions{Cwd: cwd, SessionPath: path}); !errors.Is(err, session.ErrPiInUse) {
+					t.Fatalf("terminal did not hold session: %v", err)
+				}
 			}
 			if snapshot.SessionID != test.headerID {
 				t.Fatalf("native id %q, want header id %q", snapshot.SessionID, test.headerID)
@@ -467,8 +517,17 @@ func TestRestorePiPsiSessionPathRoundTrip(t *testing.T) {
 	}
 	kill := func() {
 		t.Helper()
+		pane, ok := testServer.pty.Get(tab.ID)
+		if !ok {
+			t.Fatal("pane missing before kill")
+		}
 		if err := testServer.pty.Kill(tab.ID); err != nil {
 			t.Fatal(err)
+		}
+		select {
+		case <-pane.Pty.Closed:
+		case <-t.Context().Done():
+			t.Fatal("child did not exit")
 		}
 	}
 

@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/hypernewbie/phi/pkg/rpc"
+	"github.com/hypernewbie/phi/pkg/session"
 	wspb "github.com/hypernewbie/phi/pkg/ws/pb"
 	"github.com/hypernewbie/phi/pkg/ws/wireproto"
 )
@@ -217,6 +218,121 @@ func piControlHeader(id, cwd string) string {
 		Cwd     string `json:"cwd"`
 	}{Type: "session", Version: 3, ID: id, Cwd: cwd})
 	return string(encoded)
+}
+
+type psiTestChild struct {
+	*controlFakeChild
+	exited chan struct{}
+}
+
+func (p psiTestChild) Wait() error { <-p.exited; return nil }
+
+func TestControlPsiSpawnAndIsolation(t *testing.T) {
+	for _, tc := range []string{"valid", "old header", "wrong session", "missing stats", "missing resolver"} {
+		t.Run(tc, func(t *testing.T) {
+			cwd := t.TempDir()
+			header := piControlHeader("saved", cwd)
+			if tc == "old header" {
+				header = strings.Replace(header, `"version":3`, `"version":2`, 1)
+			}
+			path := setupPiControlFixture(t, cwd, "saved.jsonl", header)
+			var starts atomic.Int32
+			exited := make(chan struct{})
+			defer close(exited)
+			child := newControlFakeChild()
+			defer child.Kill()
+			defer child.stdinW.Close()
+			mgr := rpc.NewManagerWithSpawner(func(o rpc.SpawnOptions) (rpc.Cmd, rpc.WriteCloser, rpc.ReadCloser, error) {
+				starts.Add(1)
+				if o.Agent != "psi" || o.Psi.Command != "fixture" || o.SessionPath != path {
+					t.Error("incorrect agent or session")
+				}
+				return psiTestChild{child, exited}, child.stdinW, child.stdoutR, nil
+			})
+			mgr.Claims = &session.PiClaims{}
+			if tc != "missing resolver" {
+				mgr.ResolvePsi = func() (rpc.PsiLaunch, error) { return rpc.PsiLaunch{Command: "fixture"}, nil }
+			}
+			respondControlCommands(child, func(c map[string]any) (any, bool, string) {
+				switch c["type"] {
+				case "get_state":
+					id := "saved"
+					if tc == "wrong session" {
+						id = "other"
+					}
+					return map[string]any{"sessionFile": path, "sessionId": id}, true, ""
+				case "get_session_stats":
+					if tc == "missing stats" {
+						return nil, true, ""
+					}
+					return map[string]any{"tokens": map[string]any{}}, true, ""
+				default:
+					t.Errorf("unsupported write %v", c["type"])
+					return nil, false, ""
+				}
+			})
+			conn := helloDial(t, mgr)
+			defer conn.Close()
+			call := &wspb.ControlCall{Id: "psi", Call: &wspb.ControlCall_SpawnPsi{SpawnPsi: &wspb.SpawnCall{Cwd: &cwd, SessionPath: &path}}}
+			if tc != "valid" {
+				expectError(t, conn, call, "")
+				if len(mgr.List()) != 0 || ((tc == "missing resolver" || tc == "old header") && starts.Load() != 0) {
+					t.Fatal("unsafe publication or fallback")
+				}
+				return
+			}
+			result := mustCall(t, conn, call).GetSpawnPsi()
+			if result.GetState().GetAgent() != "psi" || result.GetState().GetSessionPath() != path {
+				t.Fatalf("unverified identity: %v", result.GetState())
+			}
+			sid := result.GetSid()
+			for _, msg := range []string{"/compact", "  ", "with behavior"} {
+				p := &wspb.PromptCall{Sid: sid, Message: msg}
+				if msg == "with behavior" {
+					p.StreamingBehavior = proto.String("steer")
+				}
+				if mustCall(t, conn, &wspb.ControlCall{Id: "refuse", Call: &wspb.ControlCall_Prompt{Prompt: p}}).GetPrompt().GetAccepted() {
+					t.Fatal("accepted unsupported prompt")
+				}
+			}
+			list := mustCall(t, conn, &wspb.ControlCall{Id: "list", Call: &wspb.ControlCall_ListSessions{ListSessions: &wspb.ListSessionsCall{}}})
+			if len(list.GetListSessions().Sessions) != 0 {
+				t.Fatal("legacy list includes Psi")
+			}
+		})
+	}
+}
+
+func TestControlSlowReaderDropsOnlyItsConnection(t *testing.T) {
+	child := newControlFakeChild()
+	mgr := rpc.NewManagerWithSpawner(func(rpc.SpawnOptions) (rpc.Cmd, rpc.WriteCloser, rpc.ReadCloser, error) {
+		return child, child.stdinW, child.stdoutR, nil
+	})
+	inst, err := mgr.Spawn(rpc.SpawnOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Kill()
+	slow, fast := mgr.Subscribe(inst), mgr.Subscribe(inst)
+	dropped := make(chan struct{})
+	go forwardSubscription(t.Context(), slow, make(chan rpc.Event), func() { close(dropped) })
+	for n := 0; n < rpc.SubscriberCapacity+2; n++ {
+		inst.Emit("test", nil, nil)
+		if ev := <-fast.Channel(); ev.Evt != "test" {
+			t.Fatal(ev)
+		}
+	}
+	select {
+	case <-dropped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("overflow not signaled")
+	}
+	inst.OnExit("done")
+	output := make(chan rpc.Event, 1)
+	forwardSubscription(t.Context(), fast, output, func() { t.Fatal("ordinary exit treated as overflow") })
+	if len(output) != 1 || (<-output).Evt != rpc.EvtRpcExited {
+		t.Fatal("missing exit")
+	}
 }
 
 func TestControlAbortSuccessAndValidation(t *testing.T) {

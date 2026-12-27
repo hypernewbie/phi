@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hypernewbie/phi/pkg/obs"
+	"github.com/hypernewbie/phi/pkg/session"
 	"github.com/hypernewbie/phi/pkg/system"
 )
 
@@ -81,6 +82,7 @@ type PTYInstance struct {
 	// sessionPath is the validated native transcript this pane was restored
 	// from. Private: it never enters the public snapshot or JSON DTO.
 	sessionPath string
+	claim       *session.PiClaim
 }
 
 func (inst *PTYInstance) UpdateActivity() {
@@ -287,6 +289,7 @@ func (m *Manager) SpawnWithOpenCodeMode(ctx context.Context, dir, command string
 // SpawnOptions initializes tab identity and presentation before publication.
 // Saved tabs reuse their pane ID; a restarted process is not a new UI tab.
 type SpawnOptions struct {
+	Claim                                      *session.PiClaim
 	ID, Title, Workspace, OpenCodeMode, PiMode string
 	Pinned, Marked                             bool
 	ExtraArgs                                  []string
@@ -313,6 +316,7 @@ func (m *Manager) SpawnWithOptions(ctx context.Context, dir, command string, arg
 		return nil, err
 	}
 
+	opts.Claim.TrackExit(p.Closed)
 	id := opts.ID
 	if id == "" {
 		id = GenerateID()
@@ -325,6 +329,7 @@ func (m *Manager) SpawnWithOptions(ctx context.Context, dir, command string, arg
 		SessionID:    sessionID,
 		OpenCodeMode: opts.OpenCodeMode,
 		PiMode:       opts.PiMode,
+		claim:        opts.Claim,
 		sessionPath:  opts.SessionPath,
 		Title:        opts.Title, Workspace: opts.Workspace, Pinned: opts.Pinned, Marked: opts.Marked,
 		ExtraArgs: append([]string(nil), opts.ExtraArgs...), ObserveOutput: opts.ObserveOutput,
@@ -345,6 +350,7 @@ func (m *Manager) SpawnWithOptions(ctx context.Context, dir, command string, arg
 	// Keep the PTYInstance record in registry when it dies so the UI can reconnect/restart it.
 	go func() {
 		<-p.Closed
+		inst.claim.Release()
 		log.Printf("[pty] PTY %s closed (process died naturally)", inst.ID)
 	}()
 

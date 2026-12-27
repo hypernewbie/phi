@@ -14284,6 +14284,50 @@ body.md-standalone #md-view-body {
     font-style: italic;
     margin-top: var(--line-height);
 }
+.pi-export-scope .pi-live-tail {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.pi-export-scope .tool-execution[data-tool-id] {
+    padding: 0 0.5em;
+}
+.pi-export-scope .tool-execution[data-tool-id].folded > :not([aria-expanded]) {
+    display: none;
+}
+.pi-export-scope .tool-execution [aria-expanded] {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5em;
+    padding: 0.35em 0;
+    margin: 0;
+}
+.pi-export-scope .tool-execution [aria-expanded]::before {
+    content: '▾';
+}
+.pi-export-scope .tool-execution [aria-expanded='false']::before {
+    content: '▸';
+}
+.pi-export-scope .tool-summary {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.pi-export-scope [aria-expanded='false'] .tool-summary {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.pi-export-scope .tool-summary .tool-name {
+    margin-right: 0.5em;
+}
+.pi-export-scope .tool-outcome {
+    margin-left: auto;
+    white-space: nowrap;
+    font-size: 0.875em;
+    color: var(--text-secondary);
+}
+.pi-export-scope .error .tool-outcome {
+    color: var(--error);
+}
 .pi-export-scope .tool-execution.folded > .tool-output,
 .pi-export-scope .tool-execution.folded > .tool-status-footer {
     display: none;

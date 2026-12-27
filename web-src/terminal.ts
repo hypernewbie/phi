@@ -118,6 +118,7 @@ import type {
 import {
     mountRpcChat,
     rpcChatSend,
+    rpcChatSendPsi,
     rpcChatSearch,
     rpcChatReveal,
     destroyRpcChat,
@@ -946,7 +947,17 @@ interface StagedAttachment extends Omit<AttachmentItem, 'source'> {
 
 /** One row of the Pi model menu. */
 /** A tab's parked staged input, as persisted in localStorage. */
+const psiOffline = 'Psi is not connected. Draft kept.';
+const psiBusy = 'Psi is busy. Wait for it to finish, then send.';
+
+interface PsiSend {
+    id: string;
+    text: string;
+    state: 'pending' | 'uncertain' | 'refused';
+}
+
 interface SavedTabDraft {
+    psiSend?: PsiSend;
     draft?: string;
     draftAttachments?: StagedAttachment[];
     pasteRecovery?: 'not_sent' | 'unconfirmed';
@@ -1292,6 +1303,8 @@ export interface TabInfo {
     hasStarted: boolean;
     draft: string;
     draftAttachments: StagedAttachment[];
+    psiSend?: PsiSend;
+    psiEdit?: number;
     pasteRecovery?: 'not_sent' | 'unconfirmed';
     lastOutputAt: number | undefined;
     userTaskActive: boolean;
@@ -1954,6 +1967,19 @@ export class TabManager {
                 const tab = this.tabs.get(paneId);
                 if (tab?.coder === 'pi-rpc') {
                     this._flushPiRpcCompactQueue(tab);
+                    if (
+                        tab.piMode === 'psi' &&
+                        (tab._inputRestriction === psiBusy ||
+                            tab._inputRestriction === psiOffline)
+                    ) {
+                        const state = getPiRpcControls(paneId);
+                        if (state?.ready && !state.exited) {
+                            tab._inputRestriction =
+                                state.busy || state.queueDepth ? psiBusy : '';
+                            if (this.getActiveTab() === tab)
+                                this._renderInputRestriction();
+                        }
+                    }
                     // The chat catalog rides the same sequenced status:
                     // null is a clear, rows are a publish. Absence never
                     // retains old rows.
@@ -2230,6 +2256,21 @@ export class TabManager {
                 draft.pasteRecovery === 'unconfirmed'
             )
                 out.pasteRecovery = draft.pasteRecovery;
+            const pending = draft.psiSend as Partial<PsiSend> | undefined;
+            if (
+                paneId.startsWith('psi-rpc:session:') &&
+                typeof pending?.id === 'string' &&
+                pending.id &&
+                typeof pending.text === 'string' &&
+                pending.text
+            ) {
+                out.psiSend = {
+                    id: pending.id,
+                    text: pending.text,
+                    state:
+                        pending.state === 'refused' ? 'refused' : 'uncertain',
+                };
+            }
             return out;
         } catch {
             return {};
@@ -2247,7 +2288,7 @@ export class TabManager {
         let saved = false;
         try {
             const key = serverKey(`phi_tab_draft_${tab.paneId}`);
-            if (!tab.draft && !legacy.length) {
+            if (!tab.draft && !legacy.length && !tab.psiSend) {
                 localStorage.removeItem(key);
                 saved = true;
             } else {
@@ -2255,7 +2296,12 @@ export class TabManager {
                     text: string;
                     attachments: StagedAttachment[];
                     pasteRecovery?: string;
-                } = { text: tab.draft || '', attachments: legacy };
+                    psiSend?: PsiSend;
+                } = {
+                    text: tab.draft || '',
+                    attachments: legacy,
+                    psiSend: tab.psiSend,
+                };
                 if (tab.pasteRecovery) record.pasteRecovery = tab.pasteRecovery;
                 const serialized = JSON.stringify(record);
                 if (serialized.length <= 1024 * 1024) {
@@ -2414,6 +2460,15 @@ export class TabManager {
             tab.coder === 'kanban'
         )
             return;
+        if (
+            tab.piMode === 'psi' &&
+            tab.coder === 'pi-rpc' &&
+            tab.draft !== this.inputTextArea.value
+        ) {
+            tab.psiEdit = (tab.psiEdit || 0) + 1;
+            if (!tab.psiSend) tab._inputRestriction = '';
+            this._renderInputRestriction();
+        }
         tab.draft = this.inputTextArea.value;
         tab.draftAttachments = this.stagedAttachments || [];
         this.saveTabDraft(tab);
@@ -2447,22 +2502,29 @@ export class TabManager {
         }
     }
 
+    private restoringRpcTabs = false;
     savePiRpcTabs() {
-        try {
-            const piTabs = Array.from(this.tabs.values())
-                .filter((t) => t.coder === 'pi-rpc')
-                .map((t) => ({
-                    paneId: t.paneId,
-                    cwd: t.cwd || '',
-                    title: t.title || '',
-                    workspace: t.workspace || '',
-                    sessionPath: this._piRpcStoredSessionPath(t),
-                }));
-            localStorage.setItem(
-                serverKey('phi_pi_rpc_tabs'),
-                JSON.stringify(piTabs),
-            );
-        } catch {}
+        if (this.restoringRpcTabs) return;
+        for (const agent of ['pi', 'psi'])
+            try {
+                const piTabs = Array.from(this.tabs.values())
+                    .filter(
+                        (t) =>
+                            t.coder === 'pi-rpc' &&
+                            (t.piMode === 'psi') === (agent === 'psi'),
+                    )
+                    .map((t) => ({
+                        paneId: t.paneId,
+                        cwd: t.cwd || '',
+                        title: t.title || '',
+                        workspace: t.workspace || '',
+                        sessionPath: this._piRpcStoredSessionPath(t),
+                    }));
+                localStorage.setItem(
+                    serverKey(`phi_${agent}_rpc_tabs`),
+                    JSON.stringify(piTabs),
+                );
+            } catch {}
     }
 
     // Serialize a pi-rpc tab's resume path. An explicit nonempty string is
@@ -2487,69 +2549,131 @@ export class TabManager {
         const path = status?.sessionPath;
         if (!path) return;
         const tab = this.tabs?.get(paneId);
-        if (tab?.coder !== 'pi-rpc' || tab.sessionPath === path) return;
+        if (
+            tab?.coder !== 'pi-rpc' ||
+            tab.piMode === 'psi' ||
+            tab.sessionPath === path
+        )
+            return;
         tab.sessionPath = path;
         this.savePiRpcTabs();
     }
 
     restorePiRpcTabs() {
-        let raw: any;
-        try {
-            raw = localStorage.getItem(serverKey('phi_pi_rpc_tabs'));
-            if (!raw) return;
-            const tabs = JSON.parse(raw);
-            if (!Array.isArray(tabs) || tabs.length === 0) return;
-            for (const t of tabs) {
-                if (!t.paneId || this.tabs.has(t.paneId)) continue;
-                const title =
-                    t.title ||
-                    `Pi RPC · ${t.cwd ? t.cwd.split('/').pop() : t.paneId}`;
-                // Only a stored nonempty path resumes; null (Clear) or a
-                // legacy missing field mounts a fresh chat. The path is
-                // passed into createTab before its first savePiRpcTabs call.
-                const sessionPath =
-                    typeof t.sessionPath === 'string' && t.sessionPath
-                        ? t.sessionPath
-                        : null;
-                this.createTab(
-                    t.paneId,
-                    '',
-                    title,
-                    'pi-rpc',
-                    t.workspace || '',
-                    t.cwd || '',
-                    true,
-                    false,
-                    '',
-                    sessionPath,
+        const read = (agent: string): any[] => {
+            try {
+                const tabs = JSON.parse(
+                    localStorage.getItem(serverKey(`phi_${agent}_rpc_tabs`)) ||
+                        '[]',
                 );
-                const tab = this.tabs.get(t.paneId);
-                if (!tab) continue;
-                // Mirror openPiRpcChatTab font wiring so F5 text matches live
-                const fontSize = terminalPreferredFontSize(
-                    this.app?.terminalFontSize,
-                );
-                tab.termContainer.style.fontFamily =
-                    this.app?.terminalFontFamily || 'JetBrains Mono, monospace';
-                tab.termContainer.style.fontSize = `${fontSize}px`;
-                try {
-                    if (sessionPath)
-                        mountRpcChat(
-                            t.paneId,
-                            tab.termContainer,
-                            t.cwd || '',
-                            sessionPath,
-                        );
-                    else mountRpcChat(t.paneId, tab.termContainer, t.cwd || '');
-                } catch (e) {
-                    console.warn(
-                        'phi: failed to restore pi-rpc tab',
-                        t.paneId,
-                        e,
-                    );
-                }
+                return Array.isArray(tabs) ? tabs : [];
+            } catch {
+                return [];
             }
-        } catch {}
+        };
+        const lists = [read('pi'), read('psi')];
+        this.restoringRpcTabs = true;
+        try {
+            for (const [index, tabs] of lists.entries())
+                for (const t of tabs) {
+                    const psi = index === 1;
+                    if (
+                        typeof t?.paneId !== 'string' ||
+                        this.tabs.has(t.paneId)
+                    )
+                        continue;
+                    if (psi) {
+                        if (
+                            typeof t.sessionPath !== 'string' ||
+                            !t.sessionPath.trim() ||
+                            !t.cwd
+                        )
+                            continue;
+                        try {
+                            if (
+                                t.paneId !==
+                                `psi-rpc:session:${encodeURIComponent(t.sessionPath)}`
+                            )
+                                continue;
+                        } catch {
+                            continue;
+                        }
+                    } else if (!t.paneId.startsWith('pi-rpc:')) continue;
+                    if (
+                        (t.cwd != null && typeof t.cwd !== 'string') ||
+                        (t.title != null && typeof t.title !== 'string') ||
+                        (t.workspace != null && typeof t.workspace !== 'string')
+                    )
+                        continue;
+                    const title =
+                        t.title ||
+                        `${psi ? 'Psi' : 'Pi'} RPC · ${t.cwd ? t.cwd.split('/').pop() : t.paneId}`;
+                    // Only a stored nonempty path resumes; null (Clear) or a
+                    // legacy missing field mounts a fresh chat. The path is
+                    // passed into createTab before its first savePiRpcTabs call.
+                    const sessionPath =
+                        typeof t.sessionPath === 'string' && t.sessionPath
+                            ? t.sessionPath
+                            : null;
+                    const options: [null?, null?, CreateTabOptions?] = psi
+                        ? [null, null, { piMode: 'psi' }]
+                        : [];
+                    this.createTab(
+                        t.paneId,
+                        '',
+                        title,
+                        'pi-rpc',
+                        t.workspace || '',
+                        t.cwd || '',
+                        true,
+                        false,
+                        '',
+                        sessionPath,
+                        ...options,
+                    );
+                    const tab = this.tabs.get(t.paneId);
+                    if (!tab) continue;
+                    // Mirror openPiRpcChatTab font wiring so F5 text matches live
+                    const fontSize = terminalPreferredFontSize(
+                        this.app?.terminalFontSize,
+                    );
+                    tab.termContainer.style.fontFamily =
+                        this.app?.terminalFontFamily ||
+                        'JetBrains Mono, monospace';
+                    tab.termContainer.style.fontSize = `${fontSize}px`;
+                    try {
+                        if (psi)
+                            mountRpcChat(
+                                t.paneId,
+                                tab.termContainer,
+                                t.cwd,
+                                sessionPath!,
+                                'psi',
+                            );
+                        else if (sessionPath)
+                            mountRpcChat(
+                                t.paneId,
+                                tab.termContainer,
+                                t.cwd || '',
+                                sessionPath,
+                            );
+                        else
+                            mountRpcChat(
+                                t.paneId,
+                                tab.termContainer,
+                                t.cwd || '',
+                            );
+                    } catch (e) {
+                        console.warn(
+                            'phi: failed to restore pi-rpc tab',
+                            t.paneId,
+                            e,
+                        );
+                    }
+                }
+        } finally {
+            this.restoringRpcTabs = false;
+        }
     }
 
     // ---- Drag-to-reorder (localStorage-only, v0.8.x polish) ----
@@ -7182,6 +7306,13 @@ export class TabManager {
                 // Durable resume identity: the exact Pi session path for a
                 // resumed tab, null for a fresh tab (Clear also sets null).
                 tabInfo.sessionPath = piRpcSessionPath || null;
+                tabInfo.piMode = options?.piMode === 'psi' ? 'psi' : 'pi';
+                tabInfo.draft = savedDraft.draft || '';
+                tabInfo.psiSend = savedDraft.psiSend;
+                tabInfo.draftAttachments =
+                    tabInfo.piMode === 'psi'
+                        ? []
+                        : savedDraft.draftAttachments || [];
             }
             this._slashMenu?.armCatalog(tabInfo);
             this.tabs.set(paneId, tabInfo);
@@ -10821,6 +10952,7 @@ export class TabManager {
         }
         const state = this._piRpcControlsFor(tabInfo);
         if (!state.ready || state.exited) return;
+        if (tabInfo.piMode === 'psi' && state.busy) return;
         if (state.busy && state.queueDepth === 0) {
             tabInfo._piRpcCompactQueued = true;
             this._piCompactToast('Compact queued — runs when Pi is idle');
@@ -10925,7 +11057,10 @@ export class TabManager {
         }
         compactButton.textContent = compactLabel;
         compactButton.title = compactTitle;
-        compactButton.disabled = menuDisabled || compactPending;
+        const psi = activeTab.piMode === 'psi';
+        if (psi && state.busy) compactButton.title = 'Wait for Psi to finish';
+        compactButton.disabled =
+            menuDisabled || compactPending || (psi && state.busy);
         compactButton.addEventListener('click', (event) => {
             event.stopPropagation();
             if (compactButton.disabled) return;
@@ -11044,7 +11179,7 @@ export class TabManager {
         // Same knob the bridge gives the Pi (term) tab: no list, no button,
         // so a session without skills never shows a dead control.
         let skillsButton: HTMLButtonElement | null = null;
-        if (state.skills.length > 0) {
+        if (!psi && state.skills.length > 0) {
             const button = document.createElement('button');
             button.type = 'button';
             button.className =
@@ -11065,9 +11200,7 @@ export class TabManager {
 
         this.presetsContainer.append(
             compactButton,
-            resetButton,
-            divider,
-            quickCmdsButton,
+            ...(psi ? [] : [resetButton, divider, quickCmdsButton]),
             modelButton,
             thinkingButton,
         );
@@ -11276,6 +11409,8 @@ export class TabManager {
         } finally {
             termPerfMeasureBetween('switch-sync-project', projectSyncStart);
         }
+        // Refresh recovery messages before independent views return early.
+        this._renderInputRestriction();
         if (projectSynced) {
             this.activateTabViewport(newTab, {
                 scrollToBottom: shouldScrollToBottom,
@@ -11290,8 +11425,6 @@ export class TabManager {
             autoReconnect: true,
             force: userInitiated,
         });
-        // The restriction line belongs to the tab that owns it.
-        this._renderInputRestriction();
         this.updateDocumentTitle();
     }
 
@@ -11541,7 +11674,7 @@ export class TabManager {
 
     openTabRenamer(paneId: string, titleEl: HTMLElement) {
         const tab = this.tabs.get(paneId);
-        if (!tab) return;
+        if (!tab || (tab.isChatRpc && tab.piMode === 'psi')) return;
         const openingTitle = tab.title || '';
 
         const input = document.createElement('input');
@@ -11997,7 +12130,10 @@ export class TabManager {
 
         if (!preserveStorage) {
             try {
-                localStorage.removeItem(serverKey(`phi_tab_draft_${paneId}`));
+                if (!tab.psiSend)
+                    localStorage.removeItem(
+                        serverKey(`phi_tab_draft_${paneId}`),
+                    );
             } catch {}
             this.updateDocumentTitle?.();
             this.updateDisconnectBanner?.();
@@ -14995,6 +15131,95 @@ export class TabManager {
         `;
     }
 
+    private async sendPsiDraft(tab: TabInfo, text: string) {
+        const state = getPiRpcControls(tab.paneId);
+        if (tab.psiSend) {
+            this._renderInputRestriction();
+            return;
+        }
+        if (!state?.ready || state.exited)
+            return this._setInputRestriction(psiOffline);
+        if (
+            state.busy ||
+            state.queueDepth ||
+            this._piRpcCompactPending?.has(tab.paneId)
+        )
+            return this._setInputRestriction(psiBusy);
+        if (
+            this.stagedAttachments.length ||
+            !text.trim() ||
+            text.trimStart().startsWith('/')
+        )
+            return this._setInputRestriction(
+                'Psi RPC accepts plain text only.',
+            );
+        const revision = tab.psiEdit;
+        const id = newAttachmentID();
+        tab.draft = text;
+        tab.psiSend = { id, text, state: 'pending' };
+        if (!this.saveTabDraft(tab)) {
+            tab.psiSend = undefined;
+            return this._setInputRestriction(
+                'Not sent. Cannot save a recovery copy. Copy your draft before leaving.',
+            );
+        }
+        this._setInputRestriction('');
+        let accepted: boolean | undefined;
+        try {
+            accepted = await rpcChatSendPsi(tab.paneId, text);
+        } catch (error) {
+            if ((error as { notSent?: boolean })?.notSent) accepted = false;
+        }
+        if (this.tabs.get(tab.paneId) !== tab || tab.psiSend?.id !== id) return;
+        const active = this.getActiveTab() === tab;
+        const unchanged =
+            tab.psiEdit === revision &&
+            tab.draft === text &&
+            (!active || this.inputTextArea.value === text);
+        if (accepted) {
+            tab.psiSend = undefined;
+            this.rememberRpcPrompt(tab, text.trim());
+            this.appendPromptHistory(text.trim(), tab.cwd || '');
+            if (unchanged) {
+                tab.draft = '';
+                if (active) {
+                    this.inputTextArea.value = '';
+                    this.lastInputValue = '';
+                    this._historyCursor = -1;
+                    this.adjustInputHeight();
+                }
+            }
+        } else if (accepted === false && unchanged) {
+            tab.psiSend = undefined;
+            tab._inputRestriction =
+                'Psi did not accept this message. Draft kept.';
+        } else {
+            tab.psiSend.state = accepted === false ? 'refused' : 'uncertain';
+        }
+        if (!this.saveTabDraft(tab))
+            tab._inputRestriction =
+                'Cannot update saved draft. Check the conversation before resending.';
+        if (active) this._renderInputRestriction();
+    }
+
+    private rememberRpcPrompt(tab: TabInfo, payload: string) {
+        if (!Array.isArray(tab.promptHistory)) tab.promptHistory = [];
+        if (tab.promptHistory[0] !== payload) {
+            tab.promptHistory.unshift(payload);
+            if (tab.promptHistory.length > 100) tab.promptHistory.length = 100;
+        }
+        tab.chatHistoryCursor = -1;
+        tab.chatHistoryPreCycleValue = undefined;
+    }
+
+    private appendPromptHistory(text: string, cwd: string) {
+        fetch('/api/prompt-history/append', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text, cwd }),
+        }).catch((err) => console.warn('[prompt_history] append failed', err));
+    }
+
     sendStagedInput(options?: {
         focusInputOnMobile?: boolean;
         submit?: boolean;
@@ -15010,6 +15235,10 @@ export class TabManager {
         // this, "drop a screenshot, hit Send with no text" silently
         // does nothing — a confusing dead end.
         if (!val && attachments.length === 0) return;
+        if (activeTab.coder === 'pi-rpc' && activeTab.piMode === 'psi') {
+            void this.sendPsiDraft(activeTab, val);
+            return;
+        }
         const itemAttachments = attachments.filter(
             (item) => item.phiAttachment,
         );
@@ -15052,15 +15281,7 @@ export class TabManager {
             // recall. Newest-first, consecutive duplicates skipped, capped at
             // 100 like the server-side store. Lives on the tab, dies with it;
             // Reset Chat clears it (see the reset handler in _renderPiRpcPresets).
-            if (!Array.isArray(activeTab.promptHistory))
-                activeTab.promptHistory = [];
-            if (activeTab.promptHistory[0] !== payload) {
-                activeTab.promptHistory.unshift(payload);
-                if (activeTab.promptHistory.length > 100)
-                    activeTab.promptHistory.length = 100;
-            }
-            activeTab.chatHistoryCursor = -1;
-            activeTab.chatHistoryPreCycleValue = undefined;
+            this.rememberRpcPrompt(activeTab, payload);
         } else {
             // Wrap in bracketed paste markers for large prompts or multiline text
             // to prevent TUI trickle-rendering / autocomplete lagging.
@@ -15098,13 +15319,7 @@ export class TabManager {
         const sentText = val?.trim() ? val.trim() : '';
         if (sentText) {
             const cwdForHistory = this.app.sessionsManager?.activeCWD || '';
-            fetch('/api/prompt-history/append', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ text: sentText, cwd: cwdForHistory }),
-            }).catch((err) =>
-                console.warn('[prompt_history] append failed', err),
-            );
+            this.appendPromptHistory(sentText, cwdForHistory);
             // Reset history cursor — user just sent fresh text, cycling
             // should start back at the most-recent prior entry.
             this._historyCursor = -1;
@@ -18810,6 +19025,10 @@ export class TabManager {
 
         const previousFocus = focusOrigin;
         const isRpc = tabInfo.coder === 'pi-rpc';
+        const rpcLabel =
+            tabInfo.piMode === 'psi'
+                ? 'Psi RPC transcript'
+                : 'Pi RPC transcript';
         const transcriptAvailableAtOpen =
             !isRpc && this._piBridgeTranscriptSearchEligible(tabInfo);
         let activeSource = transcriptAvailableAtOpen
@@ -18918,12 +19137,12 @@ export class TabManager {
             if (!rpcQuery) return '';
             if (rpcResults.length === 0)
                 return rpcComplete
-                    ? 'No matches in Pi RPC transcript.'
-                    : 'Searching Pi RPC transcript…';
+                    ? `No matches in ${rpcLabel}.`
+                    : `Searching ${rpcLabel}…`;
             let summary = rpcCapped
                 ? '200 results shown; refine the search.'
                 : rpcComplete
-                  ? `${rpcResults.length} matches in Pi RPC transcript.`
+                  ? `${rpcResults.length} matches in ${rpcLabel}.`
                   : `${rpcResults.length} matches so far; searching transcript…`;
             if (rpcIndex >= 0)
                 summary += ` ${rpcIndex + 1} of ${rpcResults.length}.`;
@@ -18935,12 +19154,9 @@ export class TabManager {
             if (rpcResults.length === 0) {
                 if (!rpcComplete) {
                     pendingDirection = direction;
-                    searchBar.setStatus('Searching Pi RPC transcript…', false);
+                    searchBar.setStatus(`Searching ${rpcLabel}…`, false);
                 } else {
-                    searchBar.setStatus(
-                        'No matches in Pi RPC transcript.',
-                        false,
-                    );
+                    searchBar.setStatus(`No matches in ${rpcLabel}.`, false);
                 }
                 return;
             }
@@ -18986,7 +19202,7 @@ export class TabManager {
             rpcComplete = update.complete;
             rpcCapped = update.capped;
             if (update.failed) {
-                searchBar.setStatus('Pi RPC transcript search failed.');
+                searchBar.setStatus(`${rpcLabel} search failed.`);
                 return;
             }
             searchBar.setStatus(rpcStatus(), false);
@@ -19013,14 +19229,12 @@ export class TabManager {
                 searchBar?.setStatus('');
                 return;
             }
-            searchBar?.setStatus('Searching Pi RPC transcript…', false);
+            searchBar?.setStatus(`Searching ${rpcLabel}…`, false);
             const cancel = rpcChatSearch(tabInfo.paneId, query, (update) =>
                 receiveRpcUpdate(generation, query, update),
             );
             if (!cancel) {
-                searchBar?.setStatus(
-                    'Pi RPC transcript search is unavailable.',
-                );
+                searchBar?.setStatus(`${rpcLabel} search is unavailable.`);
                 return;
             }
             cancelRpcSearch = cancel;
@@ -19395,7 +19609,7 @@ export class TabManager {
 
         searchBar = createSessionSearchBar({
             container: tabInfo.termContainer,
-            sourceLabel: isRpc ? 'Pi RPC transcript' : 'Loaded terminal output',
+            sourceLabel: isRpc ? rpcLabel : 'Loaded terminal output',
             sources: isRpc
                 ? undefined
                 : transcriptAvailableAtOpen
@@ -19424,7 +19638,7 @@ export class TabManager {
                 searchTerminal('next', query);
             },
             ariaLabel: isRpc
-                ? 'Search Pi RPC transcript'
+                ? `Search ${rpcLabel}`
                 : 'Search active terminal history',
             showPreview: true,
             onQuery: (query) => {
@@ -19912,6 +20126,41 @@ export class TabManager {
         const line = document.getElementById('input-restriction');
         if (!line) return;
         const tab = this.getActiveTab?.();
+        const pending = tab?.psiSend;
+        if (tab && pending) {
+            line.classList.remove('hidden');
+            line.textContent =
+                pending.state === 'pending'
+                    ? 'Waiting for Psi to accept this message…'
+                    : pending.state === 'refused'
+                      ? 'Message refused. Your new draft is unchanged.'
+                      : 'Delivery uncertain. Check the conversation before sending again.';
+            if (pending.state === 'pending') return;
+            const copy = document.createElement('button');
+            copy.type = 'button';
+            copy.className = 'preset-btn';
+            copy.textContent = 'Copy message';
+            copy.onclick = () => this.copyTextRobustly(pending.text);
+            const resolve = document.createElement('button');
+            resolve.type = 'button';
+            resolve.className = 'preset-btn';
+            resolve.textContent = 'Dismiss recovery';
+            resolve.onclick = () => {
+                if (this.getActiveTab() !== tab || tab.psiSend !== pending)
+                    return;
+                tab.psiSend = undefined;
+                if (!this.saveTabDraft(tab)) {
+                    tab.psiSend = pending;
+                    this.app.showToast('Could not update saved draft', {
+                        type: 'error',
+                    });
+                    return;
+                }
+                this._setInputRestriction('');
+            };
+            line.append(' ', copy, ' ', resolve);
+            return;
+        }
         const text = tab?._inputRestriction ?? '';
         if (line.textContent !== text) line.textContent = text;
         line.classList.toggle('hidden', !text);

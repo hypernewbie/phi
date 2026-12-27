@@ -53,6 +53,7 @@ function conversionError(message: string): ControlConversionError {
 
 /** Legacy JS state shape the chat UI merges (same keys as the old JSON). */
 export interface WireState {
+    agent?: string;
     sid: string;
     title: string;
     cwd: string;
@@ -197,9 +198,10 @@ export function buildCall(
         call: payload,
     });
     switch (op) {
+        case 'spawnPsi':
         case 'spawn':
             return call({
-                $case: 'spawn',
+                $case: op,
                 value: {
                     cwd: optionalStringArg(args, 'cwd'),
                     sessionPath: optionalStringArg(args, 'sessionPath'),
@@ -558,6 +560,7 @@ export function stateFromWire(
     if (present(state.thinking) && state.thinking !== '')
         out.thinking = state.thinking;
     if (present(state.cost)) out.cost = state.cost;
+    if (present(state.agent)) out.agent = state.agent;
     if (present(state.sessionPath) && state.sessionPath !== '')
         out.sessionPath = state.sessionPath;
     // Presence is the signal: an absent message is a null, so a
@@ -711,6 +714,7 @@ export function resultFromWire(op: string, response: ControlResponse): unknown {
             `control response variant ${result.$case} does not match ${expected}`,
         );
     switch (result.$case) {
+        case 'spawnPsi':
         case 'spawn':
             return {
                 sid: result.value.sid,

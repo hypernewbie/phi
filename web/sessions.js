@@ -1907,6 +1907,7 @@ export class SessionsManager {
                         </button>
                         `
                 : ''}
+                        ${hasPiRpc(this.activeCoder) && sess.session_path ? '<button class="session-action-btn psi-rpc-btn" title="Open Psi RPC" aria-label="Open Psi RPC">Ψ</button>' : ''}
                         ${hasRename(this.activeCoder)
                 ? `
                         <button class="session-action-btn rename-btn" title="Rename Session">
@@ -1953,6 +1954,13 @@ export class SessionsManager {
                 this._showSessionContextMenu(e, item, sess);
             });
             if (hasTranscript(this.activeCoder) || hasPiRpc(this.activeCoder)) {
+                item.querySelector('.psi-rpc-btn')?.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    openPiRpcChatTab(this.app.tabManager, sess.cwd ?? wtPath, sess.session_path, sess.title, 'psi');
+                    document
+                        .getElementById('sidebar-panel')
+                        ?.classList.remove('drawer-open');
+                });
                 const reviewBtn = item.querySelector('.review-btn');
                 if (reviewBtn) {
                     reviewBtn.addEventListener('click', (e) => {

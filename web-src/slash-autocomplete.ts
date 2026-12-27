@@ -584,6 +584,7 @@ export class SlashAutocomplete {
         // A pi-rpc tab keeps its creation-time isDead flag: chat
         // liveness is the controls' ready state, and an exited chat's
         // own submit path refuses sends. The PTY gate stays strict.
+        if (tab.coder === 'pi-rpc' && tab.piMode === 'psi') return null;
         if (tab.coder === 'pi' ? tab.isDead : tab.coder !== 'pi-rpc')
             return null;
         const ta = this.host.inputTextArea;

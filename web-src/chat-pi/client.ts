@@ -50,6 +50,7 @@ const DIAL_TIMEOUT_MS = 30_000;
 const SERVER_FAULT_CLOSE_CODES = new Set([1002, 1009, 1011]);
 
 export interface CallOptions {
+    noOutbox?: boolean;
     timeoutMs?: number;
 }
 
@@ -64,10 +65,12 @@ export interface ControlClient {
     onMessage(cb: (env: WireEvent) => void): () => void;
     /** Fires on every connect and every drop. Safe to repeat. */
     onState(cb: (connected: boolean) => void): () => void;
+    watchTurn?(sid: string | null): void;
     close(): void;
 }
 
 type PendingCall = {
+    noOutbox?: boolean;
     timer: ReturnType<typeof setTimeout> | null;
     timeoutMs: number;
     /** Written to a socket. Its outcome is unknown across a drop. */
@@ -138,6 +141,9 @@ export function connectControl(
             call.timer = null;
             removeOutboxCall(id);
             call.reject(controlError('control call timeout'));
+            // A silent drop before agent_start has no active-turn probe.
+            // Rehydrate before allowing another send. Never replay this one.
+            if (call.noOutbox && call.op === 'prompt') dropSocket();
         }, call.timeoutMs);
     };
 
@@ -170,7 +176,44 @@ export function connectControl(
         outbox.length = 0;
     };
 
+    let dialGeneration = 0;
+    let watched: string | null = null;
+    let probeTimer: ReturnType<typeof setTimeout> | null = null;
+    let probing = false;
+    let turnGeneration = 0;
+    const watchTurn = (sid: string | null) => {
+        if (watched !== sid) {
+            turnGeneration++;
+            probing = false;
+        }
+        watched = sid;
+        if (probeTimer !== null) clearTimeout(probeTimer);
+        probeTimer = null;
+        const socket = ws;
+        if (!sid || !socket || !opened || probing) return;
+        probeTimer = setTimeout(async () => {
+            probeTimer = null;
+            if (socket !== ws || watched !== sid) return;
+            const generation = turnGeneration;
+            probing = true;
+            try {
+                await call('getState', sid, {}, { noOutbox: true });
+            } catch {
+                if (socket === ws && generation === turnGeneration)
+                    dropSocket();
+            } finally {
+                if (socket === ws && generation === turnGeneration) {
+                    probing = false;
+                    watchTurn(watched);
+                }
+            }
+        }, ControlCallTimeout);
+    };
+
     const detach = (): void => {
+        dialGeneration++;
+        probing = false;
+        watchTurn(null);
         const socket = ws;
         ws = null;
         opened = false;
@@ -270,6 +313,7 @@ export function connectControl(
     const dial = (): void => {
         if (closed || broken || dialing || opened) return;
         dialing = true;
+        const generation = ++dialGeneration;
         // The server closes a socket at the admitted token exp, so a redial
         // must carry the current bearer. Refresh first when it is due; a
         // failed refresh still dials, because the retry owner below decides
@@ -279,6 +323,7 @@ export function connectControl(
             refresh = window.phiAccessAuth?.refreshAccessIfDue?.();
         } catch (_e) {}
         const start = (): void => {
+            if (generation !== dialGeneration) return;
             if (closed || broken) {
                 dialing = false;
                 return;
@@ -321,8 +366,8 @@ export function connectControl(
             if (socket === ws && !opened) dropSocket();
         }, DIAL_TIMEOUT_MS);
         socket.onopen = () => {
-            dialing = false;
             if (closed || broken || socket !== ws) return;
+            dialing = false;
             if (dialTimer !== null) {
                 clearTimeout(dialTimer);
                 dialTimer = null;
@@ -352,6 +397,7 @@ export function connectControl(
             emitState(true);
         };
         socket.onerror = () => {
+            if (socket !== ws) return;
             // Browsers follow onerror with onclose; closing here fails a
             // half-open socket now instead of after a transport timeout.
             try {
@@ -362,8 +408,8 @@ export function connectControl(
             }
         };
         socket.onclose = (event) => {
-            dialing = false;
             if (socket !== ws) return;
+            dialing = false;
             // The server closes with a protocol/internal code when it cannot
             // speak this stream at all. Redialing would only loop, so those
             // are reported; every other close is a transport problem worth
@@ -375,7 +421,8 @@ export function connectControl(
             dropSocket();
         };
         socket.onmessage = (ev) => {
-            if (closed || broken) return;
+            if (closed || broken || socket !== ws) return;
+            if (watched) watchTurn(watched);
             const data = ev.data;
             if (!(data instanceof ArrayBuffer)) {
                 failStream(controlError('control frame is not binary'));
@@ -457,11 +504,19 @@ export function connectControl(
     const transmit = (raw: Uint8Array<ArrayBuffer>, id?: string): void => {
         if (closed || broken) return;
         const call = id === undefined ? undefined : pending.get(id);
+        const refuseUnsent = () => {
+            if (!id || !call?.noOutbox) return false;
+            pending.delete(id);
+            call.reject(
+                Object.assign(transportError('Not sent'), { notSent: true }),
+            );
+            return true;
+        };
         if (opened && ws && writable(ws)) {
             try {
                 ws.send(raw);
             } catch (_error) {
-                outbox.push({ id, raw });
+                if (!refuseUnsent()) outbox.push({ id, raw });
                 dropSocket();
                 return;
             }
@@ -471,7 +526,7 @@ export function connectControl(
             }
             return;
         }
-        outbox.push({ id, raw });
+        if (!refuseUnsent()) outbox.push({ id, raw });
         // A socket that is no longer OPEN will never write this frame: drop
         // it now so the redial can replay the frame.
         if (opened) dropSocket();
@@ -483,29 +538,43 @@ export function connectControl(
         args?: unknown,
         opts?: CallOptions,
     ): Promise<T> => {
+        const unsent = (error: unknown) =>
+            Promise.reject(
+                opts?.noOutbox
+                    ? Object.assign(
+                          error instanceof Error
+                              ? error
+                              : controlError('Not sent'),
+                          { notSent: true },
+                      )
+                    : error,
+            );
         if (closed || broken)
-            return Promise.reject(controlError('control socket closed'));
+            return unsent(controlError('control socket closed'));
         const id = `c${nextId++}`;
         let raw: Uint8Array<ArrayBuffer>;
         try {
             raw = encodeCall(buildCall(id, op, sid, args));
         } catch (error) {
             // A call that cannot be encoded never reaches the outbox.
-            return Promise.reject(error);
+            return unsent(error);
         }
         if (raw.byteLength > MaxControlMessageBytes)
-            return Promise.reject(
+            return unsent(
                 controlError('control request exceeds message limit'),
             );
         return new Promise<T>((resolve, reject) => {
-            pending.set(id, {
+            const pendingCall: PendingCall = {
+                noOutbox: opts?.noOutbox,
                 timer: null,
                 timeoutMs: opts?.timeoutMs ?? ControlCallTimeout,
                 sent: false,
                 resolve,
                 reject,
                 op,
-            });
+            };
+            pending.set(id, pendingCall);
+            if (op === 'spawnPsi') armTimer(id, pendingCall);
             transmit(raw, id);
         });
     };
@@ -514,6 +583,7 @@ export function connectControl(
 
     return {
         call,
+        watchTurn,
         close: () => {
             if (closed) return;
             closed = true;

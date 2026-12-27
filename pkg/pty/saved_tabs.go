@@ -117,6 +117,10 @@ func (m *Manager) BindSession(inst *PTYInstance, id string) {
 	}
 	inst.mu.Lock()
 	if inst.SessionID != id {
+		if inst.claim != nil && inst.claim.BindID(id) != nil {
+			inst.mu.Unlock()
+			return
+		}
 		// The stored path belongs to the previous native identity. A
 		// repeated Hello for the same ID keeps the restore hint.
 		inst.sessionPath = ""

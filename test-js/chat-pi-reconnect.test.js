@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { connectControl } from '../web/chat-pi/client.js';
+import { connectControl, ControlCallTimeout } from '../web/chat-pi/client.js';
 import { mountChatPi } from '../web/chat-pi/index.js';
 import {
     ControlClientFrame,
@@ -85,6 +85,211 @@ afterEach(() => {
 });
 
 describe('Pi chat over a real control socket', () => {
+    function startPsi() {
+        vi.useFakeTimers();
+        vi.stubGlobal('WebSocket', FakeWebSocket);
+        const client = connectControl();
+        const root = document.createElement('div');
+        document.body.append(root);
+        const state = controlState({ agent: 'psi', sessionPath: '/saved' });
+        const chat = mountChatPi(
+            root,
+            state.cwd,
+            client,
+            state.sessionPath,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            'psi',
+        );
+        const socket = FakeWebSocket.instances[0];
+        const open = async () => {
+            socket.open();
+            reply(socket, calls(socket, 'spawnPsi')[0].id, {
+                $case: 'spawnPsi',
+                value: {
+                    sid: 's1',
+                    cwd: state.cwd,
+                    state,
+                    session: { messages: [], lastSeq: 0n },
+                },
+            });
+            await settle();
+        };
+        const hydrate = async (socket, lastSeq = 0n, busy = false) => {
+            reply(socket, calls(socket, 'hydrate').at(-1).id, {
+                $case: 'hydrate',
+                value: {
+                    session: {
+                        messages: [],
+                        lastSeq,
+                        state: { ...state, busy },
+                    },
+                },
+            });
+            await settle();
+        };
+        return { socket, state, chat, open, hydrate, root };
+    }
+    it('expires a stalled spawn before the first successful open', async () => {
+        const { chat, root } = startPsi();
+        await vi.advanceTimersByTimeAsync(ControlCallTimeout);
+        expect(root.textContent).toContain('timeout');
+        const latest = FakeWebSocket.instances.at(-1);
+        latest.open();
+        expect(calls(latest, 'spawnPsi')).toHaveLength(0);
+        chat.destroy();
+    });
+    it('blocks through drops and a short hydrate, ignores stale frames and never replays Psi sends', async () => {
+        const { socket, state, chat, open, hydrate } = startPsi();
+        await open();
+        expect(await chat.sendPsi('early')).toBe(false);
+        await hydrate(socket);
+        const stale = socket.onmessage;
+        const first = chat.sendPsi('test');
+        expect(promptTexts(socket)).toEqual(['test']);
+        socket.onclose({ code: 1013 });
+        await expect(first).rejects.toMatchObject({ transport: true });
+        window.dispatchEvent(new Event('online'));
+        const second = FakeWebSocket.instances.at(-1);
+        second.open();
+        expect(calls(second, 'hydrate')).toHaveLength(1);
+        second.close();
+        window.dispatchEvent(new Event('online'));
+        const third = FakeWebSocket.instances.at(-1);
+        third.open();
+        stale({ data: new ArrayBuffer(0) });
+        for (const seq of [2n, 4n])
+            third.receive({
+                payload: {
+                    $case: 'event',
+                    value: {
+                        sid: 's1',
+                        seq,
+                        event: {
+                            $case: 'stateChanged',
+                            value: { change: { $case: 'state', value: state } },
+                        },
+                    },
+                },
+            });
+        await hydrate(third, 2n);
+        expect(await chat.sendPsi('early')).toBe(false);
+        expect(calls(third, 'hydrate')).toHaveLength(2);
+        await hydrate(third, 4n);
+        expect(promptTexts(third)).toEqual([]);
+        third.send = () => {
+            throw new Error('write refused');
+        };
+        await expect(chat.sendPsi('no replay')).rejects.toMatchObject({
+            notSent: true,
+        });
+        window.dispatchEvent(new Event('online'));
+        const last = FakeWebSocket.instances.at(-1);
+        last.open();
+        expect(promptTexts(last)).toEqual([]);
+        const count = FakeWebSocket.instances.length;
+        last.onclose({ code: 1011 });
+        await vi.advanceTimersByTimeAsync(ControlCallTimeout);
+        expect(FakeWebSocket.instances).toHaveLength(count);
+        chat.destroy();
+    });
+    it('does not treat identical user text as acceptance, and ignores an expired reply', async () => {
+        const { socket, chat, open, hydrate } = startPsi();
+        await open();
+        await hydrate(socket);
+        const first = chat.sendPsi('same');
+        socket.receive({
+            payload: {
+                $case: 'event',
+                value: {
+                    sid: 's1',
+                    seq: 1n,
+                    event: {
+                        $case: 'messageEnd',
+                        value: {
+                            message: {
+                                role: 'user',
+                                content: {
+                                    kind: {
+                                        $case: 'stringValue',
+                                        value: 'same',
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        });
+        const respond = (index, accepted) =>
+            reply(socket, calls(socket, 'prompt')[index].id, {
+                $case: 'prompt',
+                value: { accepted },
+            });
+        respond(0, false);
+        expect(await first).toBe(false);
+        const expired = expect(chat.sendPsi('again')).rejects.toThrow(
+            'timeout',
+        );
+        await vi.advanceTimersByTimeAsync(ControlCallTimeout);
+        await expired;
+        respond(1, true);
+        expect(promptTexts(socket)).toEqual(['same', 'again']);
+        // No busy event ever arrived to arm the active-turn watchdog.
+        expect(socket.readyState).toBe(3);
+        window.dispatchEvent(new Event('online'));
+        const replacement = FakeWebSocket.instances.at(-1);
+        replacement.open();
+        expect(await chat.sendPsi('before hydrate')).toBe(false);
+        await hydrate(replacement, 1n);
+        expect(promptTexts(replacement)).toEqual([]);
+        chat.destroy();
+    });
+    it('probes silent active turns only, and drops just the unanswered connection', async () => {
+        const { socket, state, chat, open, hydrate, root } = startPsi();
+        await open();
+        await hydrate(socket);
+        await vi.advanceTimersByTimeAsync(ControlCallTimeout);
+        expect(calls(socket, 'getState')).toHaveLength(0);
+        socket.receive({
+            payload: {
+                $case: 'event',
+                value: {
+                    sid: 's1',
+                    seq: 1n,
+                    event: {
+                        $case: 'stateChanged',
+                        value: {
+                            change: {
+                                $case: 'state',
+                                value: { ...state, busy: true },
+                            },
+                        },
+                    },
+                },
+            },
+        });
+        // A first response may take minutes. Show work on agent_start,
+        // not after the next message triggers a full transcript paint.
+        expect(root.querySelector('.pi-active-turn.hidden')).toBeNull();
+        expect(root.querySelector('.pi-working-label').textContent).toBe(
+            'Psi is working',
+        );
+        await vi.advanceTimersByTimeAsync(ControlCallTimeout);
+        reply(socket, calls(socket, 'getState')[0].id, {
+            $case: 'getState',
+            value: { state },
+        });
+        await settle();
+        await vi.advanceTimersByTimeAsync(ControlCallTimeout);
+        expect(calls(socket, 'getState')).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(ControlCallTimeout);
+        expect(socket.readyState).toBe(3);
+        expect(promptTexts(socket)).toEqual([]);
+        chat.destroy();
+    });
     it('replays only never-written work and keeps an unacknowledged prompt on screen', async () => {
         vi.useFakeTimers();
         vi.stubGlobal('WebSocket', FakeWebSocket);

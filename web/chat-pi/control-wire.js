@@ -74,9 +74,10 @@ export function buildCall(id, op, sid, rawArgs) {
         call: payload,
     });
     switch (op) {
+        case 'spawnPsi':
         case 'spawn':
             return call({
-                $case: 'spawn',
+                $case: op,
                 value: {
                     cwd: optionalStringArg(args, 'cwd'),
                     sessionPath: optionalStringArg(args, 'sessionPath'),
@@ -391,6 +392,8 @@ export function stateFromWire(state) {
         out.thinking = state.thinking;
     if (present(state.cost))
         out.cost = state.cost;
+    if (present(state.agent))
+        out.agent = state.agent;
     if (present(state.sessionPath) && state.sessionPath !== '')
         out.sessionPath = state.sessionPath;
     // Presence is the signal: an absent message is a null, so a
@@ -534,6 +537,7 @@ export function resultFromWire(op, response) {
     if (result.$case !== expected)
         throw conversionError(`control response variant ${result.$case} does not match ${expected}`);
     switch (result.$case) {
+        case 'spawnPsi':
         case 'spawn':
             return {
                 sid: result.value.sid,

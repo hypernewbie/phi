@@ -121,6 +121,9 @@ export interface ControlCall {
     } | {
         $case: "extensionUiCancel";
         value: ExtensionUICancelCall;
+    } | {
+        $case: "spawnPsi";
+        value: SpawnCall;
     } | undefined;
 }
 /**
@@ -213,6 +216,9 @@ export interface ControlResponse {
     } | {
         $case: "extensionUiCancel";
         value: ExtensionUICancelResult;
+    } | {
+        $case: "spawnPsi";
+        value: SpawnResult;
     } | undefined;
 }
 export interface ControlError {
@@ -309,6 +315,7 @@ export interface ControlState {
      * successful empty list. Rows are bounded display fields only.
      */
     commandsCatalog?: CommandsCatalog | undefined;
+    agent?: string | undefined;
 }
 /**
  * One bounded catalog: extension, prompt, and skill command rows for

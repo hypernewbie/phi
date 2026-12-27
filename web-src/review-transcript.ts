@@ -63,6 +63,8 @@ export interface ReviewTranscriptOptions {
      * keeps the bubble layout used by `web-src/sessions.ts`.
      */
     mode?: 'legacy' | 'structured';
+    agent?: 'pi' | 'psi';
+    interactive?: boolean;
     /** Max messages held in the DOM at once (structured mode only). */
     windowSize?: number;
     /** How many messages to prepend per scroll-up page (structured mode). */
@@ -71,6 +73,7 @@ export interface ReviewTranscriptOptions {
 
 export interface TranscriptSearchResult {
     revision: number;
+    toolCallId?: string;
     combinedIndex: number;
     kind: 'message' | 'summary';
     snippet: string;
@@ -124,6 +127,7 @@ export interface ReviewTranscriptView {
      * `partial` removes the live block if present.
      */
     setStructuredPartial(partial: string): void;
+    dispose(): void;
     setActiveTurn(state: ActiveTurnState | null): void;
     /**
      * Toggle the persistent red error row appended to the chat. Phi
@@ -515,6 +519,8 @@ function buildAssistantMessageBlock(
     toolResults: ReadonlyMap<string, ToolResultEntry>,
     toolDiffs: ReadonlyMap<string, string>,
     copyText: ((text: string) => void) | undefined,
+    expanded?: Set<string>,
+    messageIndex = 0,
 ): HTMLElement {
     const block = document.createElement('div');
     block.className = 'assistant-message';
@@ -599,6 +605,13 @@ function buildAssistantMessageBlock(
                 output = mapAbortErrorText(msg.errorMessage);
             }
             const diff = toolDiffs.get(seg.id);
+            const disclosure = expanded
+                ? {
+                      expanded,
+                      messageIndex,
+                      cancelled: !result && msg.stopReason === 'aborted',
+                  }
+                : undefined;
             if (seg.name === 'bash') {
                 const cmd =
                     typeof seg.args.command === 'string'
@@ -606,6 +619,7 @@ function buildAssistantMessageBlock(
                         : '';
                 block.appendChild(
                     renderBashExecution({
+                        disclosure,
                         id: seg.id,
                         command: cmd,
                         status,
@@ -619,6 +633,7 @@ function buildAssistantMessageBlock(
             } else {
                 block.appendChild(
                     renderToolExecution({
+                        disclosure,
                         id: seg.id,
                         name: seg.name,
                         args: seg.args,
@@ -771,6 +786,8 @@ export function createReviewTranscriptView(
     transcript.className = 'review-chat-wrapper';
     contentBody.appendChild(transcript);
 
+    const workingText =
+        options.agent === 'psi' ? 'Psi is working' : 'Pi is working';
     let activeHeader: HTMLElement | null = null;
     let activeTop: HTMLElement | null = null;
     let activeBottom: HTMLElement | null = null;
@@ -779,7 +796,7 @@ export function createReviewTranscriptView(
         activeHeader.className = 'pi-active-turn';
         const working = document.createElement('span');
         working.className = 'pi-working-label';
-        working.textContent = 'Pi is working';
+        working.textContent = workingText;
         const dots = document.createElement('span');
         dots.className = 'pi-working-dots';
         for (let i = 0; i < 3; i++) {
@@ -835,6 +852,7 @@ export function createReviewTranscriptView(
         });
     }
 
+    let following = true;
     function syncJumpButton(): void {
         if (!jumpBtn) return;
         const newestStart = getNewestStart();
@@ -843,6 +861,8 @@ export function createReviewTranscriptView(
                 transcript.scrollTop -
                 transcript.clientHeight <=
             SNAP_ZONE_PX;
+        if (transcript.clientHeight > 0)
+            following = currentStart >= newestStart && atBottom;
         jumpBtn.classList.toggle(
             'hidden',
             currentStart >= newestStart && atBottom,
@@ -879,6 +899,7 @@ export function createReviewTranscriptView(
     // null clears any stale row.
     let ephemeralErrorText: string | null = null;
     let currentStart = 0; // index into structuredMessages of the first rendered
+    const expandedTools = options.interactive ? new Set<string>() : undefined;
     const cache = new Map<string, HTMLElement>();
     function clearActivePromptMarkers(block: HTMLElement): void {
         delete block.dataset.piActivePromptIndex;
@@ -895,6 +916,7 @@ export function createReviewTranscriptView(
         appendPartial?: string;
         partialStreaming?: boolean;
     }): void {
+        cancelLiveFrame();
         const totalLen = compactSnapshot
             ? combinedLength()
             : structuredMessages.length;
@@ -912,7 +934,7 @@ export function createReviewTranscriptView(
             ) as readonly StructuredMessage[],
             toolResults,
         );
-        const fragment = document.createDocumentFragment();
+        const blocks: HTMLElement[] = [];
 
         // Tool calls render their result inline (bash-render /
         // tool-render), so a paired toolResult message would duplicate the
@@ -946,7 +968,7 @@ export function createReviewTranscriptView(
                 const block = cached ?? buildCompactionBlock(info);
                 block.dataset.piMessageIndex = String(currentStart + index);
                 if (!cached) cache.set(key, block);
-                fragment.appendChild(block);
+                blocks.push(block);
                 continue;
             }
             if (
@@ -962,7 +984,9 @@ export function createReviewTranscriptView(
             const key = `${currentStart + index}:${cacheKeyFor(msg, toolResults, toolDiffs)}`;
             retainedKeys.add(key);
             const cached = cache.get(key);
-            const block = cached ?? buildAssistantOrUserBlock(msg, toolDiffs);
+            const block =
+                cached ??
+                buildAssistantOrUserBlock(msg, toolDiffs, currentStart + index);
             clearActivePromptMarkers(block);
             block.dataset.piMessageIndex = String(currentStart + index);
             if (!cached) cache.set(key, block);
@@ -974,20 +998,20 @@ export function createReviewTranscriptView(
             } else {
                 block.classList.remove('compacted-old');
             }
-            fragment.appendChild(block);
+            blocks.push(block);
         }
         for (const key of cache.keys()) {
             if (!retainedKeys.has(key)) cache.delete(key);
         }
 
         // Virtual "live" assistant message appended when streaming. It
-        // lives outside the slice so `currentStart` and the persisted
-        // buffer are unaffected. The block is rebuilt every paint (cheap
-        // — just a single text segment with no markdown or tool calls)
-        // and never enters the cache.
-        if (opts.partialStreaming && opts.appendPartial) {
-            const live = buildLiveAssistantBlock(opts.appendPartial);
-            fragment.appendChild(live);
+        // lives outside the slice and never enters the settled-message cache.
+        if (
+            opts.partialStreaming &&
+            opts.appendPartial &&
+            (!options.interactive || end === totalLen)
+        ) {
+            blocks.push(buildLiveAssistantBlock(opts.appendPartial));
         }
 
         // Milestone 3: persistent (within-view) red error row. Phi
@@ -997,10 +1021,40 @@ export function createReviewTranscriptView(
         // partial that streams in afterwards may sit above the row
         // until the next rebuild, by design.
         if (ephemeralErrorText) {
-            fragment.appendChild(buildEphemeralErrorBlock(ephemeralErrorText));
+            blocks.push(buildEphemeralErrorBlock(ephemeralErrorText));
         }
 
-        transcript.replaceChildren(startBadge, fragment);
+        if (options.interactive) {
+            // Cached rows are already in index order. Detaching them, even
+            // to reinsert the same nodes, destroys native selections and focus.
+            const focused = document.activeElement;
+            const key =
+                focused && transcript.contains(focused)
+                    ? focused.closest<HTMLElement>('[data-tool-key]')?.dataset
+                          .toolKey
+                    : undefined;
+            const keep = new Set(blocks);
+            for (const child of Array.from(transcript.children)) {
+                if (child !== startBadge && !keep.has(child as HTMLElement))
+                    child.remove();
+            }
+            let previous: HTMLElement = startBadge;
+            for (const block of blocks) {
+                if (previous.nextElementSibling !== block)
+                    previous.after(block);
+                previous = block;
+            }
+            if (key && !focused?.isConnected) {
+                const row = Array.from(
+                    transcript.querySelectorAll<HTMLElement>('[data-tool-key]'),
+                ).find((el) => el.dataset.toolKey === key);
+                row?.querySelector<HTMLElement>('[aria-expanded]')?.focus({
+                    preventScroll: true,
+                });
+            }
+        } else {
+            transcript.replaceChildren(startBadge, ...blocks);
+        }
         startBadge.style.display = currentStart === 0 ? 'block' : 'none';
         syncActivePromptMarkers();
         syncActiveTurn();
@@ -1100,13 +1154,14 @@ export function createReviewTranscriptView(
                 working.textContent = `Retrying · attempt ${retry.attempt} of ${retry.maxAttempts}`;
         } else {
             const working = activeHeader.querySelector('.pi-working-label');
-            if (working) working.textContent = 'Pi is working';
+            if (working) working.textContent = workingText;
         }
         if (!state?.active) return;
         activeHeader.setAttribute(
             'aria-label',
             `${state.stateLabel}. Esc to interrupt`,
         );
+        if (options.interactive) return;
         const source =
             typeof state.promptOrigin === 'number'
                 ? (transcript.querySelector(
@@ -1152,13 +1207,94 @@ export function createReviewTranscriptView(
         target.classList.remove('hidden');
     }
 
+    // Live text is append-only between authoritative message snapshots.
+    // Keep settled blocks in place and parse only the unfinished suffix.
+    const liveLimit = 16 * 1024;
+    let liveFrame: number | null = null;
+    let liveStart = 0;
+    let liveNodes = 0;
+    let plainLength = 0;
+    function cancelLiveFrame() {
+        if (liveFrame !== null) cancelAnimationFrame(liveFrame);
+        liveFrame = null;
+    }
+    function renderLiveText(text: HTMLElement, partial: string) {
+        if (!options.interactive) {
+            text.textContent = partial;
+            return;
+        }
+        if (plainLength && partial.length >= plainLength) {
+            text.lastElementChild?.append(partial.slice(plainLength));
+            plainLength = partial.length;
+            return;
+        }
+        while (text.childNodes.length > liveNodes) text.lastChild?.remove();
+        const tail = partial.slice(liveStart);
+        const plain = (value: string) => {
+            const span = document.createElement('span');
+            span.className = 'pi-live-tail';
+            span.textContent = value;
+            text.append(span);
+        };
+        if (
+            tail.length > liveLimit ||
+            new TextEncoder().encode(tail).length > liveLimit
+        ) {
+            plain(tail);
+            plainLength = partial.length;
+            return;
+        }
+        // A blank line can finish a block, but never split an open fence.
+        let fence = '',
+            open = -1,
+            boundary = 0;
+        for (const match of tail.matchAll(/^ {0,3}(`{3,}|~{3,}).*$|^\n/gm)) {
+            if (!match[1]) {
+                if (!fence) boundary = match.index + 1;
+                continue;
+            }
+            if (!fence) {
+                fence = match[1];
+                open = match.index;
+            } else if (
+                match[1].startsWith(fence) &&
+                match[0].trim() === match[1]
+            ) {
+                fence = '';
+                open = -1;
+            }
+        }
+        const append = (value: string) => {
+            if (!value) return;
+            try {
+                const parsed = new DOMParser().parseFromString(
+                    renderMarkdownSafe(value),
+                    'text/html',
+                );
+                highlightCodeIn(parsed.body);
+                text.append(...parsed.body.childNodes);
+            } catch {
+                plain(value);
+            }
+        };
+        if (boundary) {
+            append(tail.slice(0, boundary));
+            liveNodes = text.childNodes.length;
+            liveStart += boundary;
+        }
+        append(tail.slice(boundary, open < 0 ? undefined : open));
+        if (open >= 0) plain(tail.slice(open));
+    }
+
     /** Build the streaming virtual assistant block (not cached). */
     function buildLiveAssistantBlock(partial: string): HTMLElement {
         const block = document.createElement('div');
         block.className = 'assistant-message pi-streaming';
         const text = document.createElement('div');
         text.className = 'assistant-text pi-partial';
-        text.textContent = partial;
+        liveStart = liveNodes = plainLength = 0;
+        if (options.interactive) text.classList.add('markdown-content');
+        renderLiveText(text, partial);
         block.appendChild(text);
         return block;
     }
@@ -1177,7 +1313,7 @@ export function createReviewTranscriptView(
 
     /**
      * Update only the streaming live block. Never rebuilds the
-     * transcript or runs markdown / tool-result lookup. An empty
+     * transcript or looks up tool results. An empty
      * `partial` removes the live block if present; otherwise the block
      * is lazily created or its `.pi-partial` text content is mutated.
      *
@@ -1191,31 +1327,42 @@ export function createReviewTranscriptView(
      */
     function setStructuredPartial(partial: string): void {
         latestPartial = partial;
+        if (options.interactive && partial) {
+            if (currentStart < getNewestStart() || liveFrame !== null) return;
+            const frame = requestAnimationFrame(() => {
+                if (liveFrame !== frame) return;
+                liveFrame = null;
+                paintPartial(latestPartial);
+            });
+            liveFrame = frame;
+            return;
+        }
+        cancelLiveFrame();
+        paintPartial(partial);
+    }
+    function paintPartial(partial: string) {
         const existing = findLiveAssistantBlock();
         if (partial === '') {
             if (existing) existing.remove();
             syncJumpButton();
             return;
         }
-        const wasAtBottom =
-            transcript.scrollHeight -
-                transcript.scrollTop -
-                transcript.clientHeight <=
-            SNAP_ZONE_PX;
+        const { wasAtBottom } = snapScroll();
         if (existing) {
             const textNode = existing.querySelector(
                 '.assistant-text.pi-partial',
             ) as HTMLElement | null;
-            if (textNode) textNode.textContent = partial;
+            if (textNode) renderLiveText(textNode, partial);
         } else {
             const live = buildLiveAssistantBlock(partial);
             transcript.appendChild(live);
         }
         if (wasAtBottom) {
             transcript.scrollTop = transcript.scrollHeight;
-            requestAnimationFrame(() => {
-                transcript.scrollTop = transcript.scrollHeight;
-            });
+            if (!options.interactive)
+                requestAnimationFrame(() => {
+                    transcript.scrollTop = transcript.scrollHeight;
+                });
         }
         syncJumpButton();
     }
@@ -1223,6 +1370,7 @@ export function createReviewTranscriptView(
     function buildAssistantOrUserBlock(
         msg: StructuredMessage,
         toolDiffs: Map<string, string>,
+        messageIndex: number,
     ): HTMLElement {
         if (msg.role === 'user') {
             const texts = msg.segments.filter(
@@ -1257,6 +1405,8 @@ export function createReviewTranscriptView(
             toolResults,
             toolDiffs,
             options.copyText,
+            expandedTools,
+            messageIndex,
         );
     }
 
@@ -1365,7 +1515,7 @@ export function createReviewTranscriptView(
     async function findMessageSnippet(
         message: StructuredMessage,
         run: TranscriptSearchRun,
-    ): Promise<string | null> {
+    ): Promise<{ snippet: string; toolCallId?: string } | null> {
         const isCurrent = (): boolean => isCurrentSearch(run);
         const segments = Array.isArray(message.segments)
             ? message.segments
@@ -1379,22 +1529,23 @@ export function createReviewTranscriptView(
                     run.query,
                     isCurrent,
                 );
-                if (match !== null) return match;
+                if (match !== null) return { snippet: match };
             } else if (segment.kind === 'toolCall') {
-                const nameMatch = await findTextSnippet(
-                    segment.name,
-                    run.pattern,
-                    run.query,
-                    isCurrent,
-                );
-                if (nameMatch !== null) return nameMatch;
-                const argsMatch = await findJsonSnippet(
-                    segment.args,
-                    run.pattern,
-                    run.query,
-                    isCurrent,
-                );
-                if (argsMatch !== null) return argsMatch;
+                const snippet =
+                    (await findTextSnippet(
+                        segment.name,
+                        run.pattern,
+                        run.query,
+                        isCurrent,
+                    )) ??
+                    (await findJsonSnippet(
+                        segment.args,
+                        run.pattern,
+                        run.query,
+                        isCurrent,
+                    ));
+                if (snippet !== null)
+                    return { snippet, toolCallId: segment.id };
             } else if (segment.kind === 'toolResult') {
                 const resultMatch = await findTextSnippet(
                     segment.content,
@@ -1402,13 +1553,18 @@ export function createReviewTranscriptView(
                     run.query,
                     isCurrent,
                 );
-                if (resultMatch !== null) return resultMatch;
+                if (resultMatch !== null) return { snippet: resultMatch };
             }
         }
         const errorText = assistantErrorText(message);
-        return errorText
-            ? findTextSnippet(errorText, run.pattern, run.query, isCurrent)
-            : null;
+        if (!errorText) return null;
+        const snippet = await findTextSnippet(
+            errorText,
+            run.pattern,
+            run.query,
+            isCurrent,
+        );
+        return snippet === null ? null : { snippet };
     }
 
     async function scanSearch(run: TranscriptSearchRun): Promise<void> {
@@ -1441,6 +1597,7 @@ export function createReviewTranscriptView(
                         info?: { summary?: string | null };
                     };
                     let snippet: string | null = null;
+                    let toolCallId: string | undefined;
                     let kind: TranscriptSearchResult['kind'] = 'message';
                     if (compaction.__compaction) {
                         if (typeof compaction.info?.summary === 'string') {
@@ -1457,7 +1614,9 @@ export function createReviewTranscriptView(
                             if (segment.kind === 'toolCall' && segment.id)
                                 run.toolCalls.set(segment.id, combinedIndex);
                         }
-                        snippet = await findMessageSnippet(message, run);
+                        const match = await findMessageSnippet(message, run);
+                        snippet = match?.snippet ?? null;
+                        toolCallId = match?.toolCallId;
                     }
                     run.scanned = combinedIndex + 1;
                     if (snippet !== null) {
@@ -1467,9 +1626,12 @@ export function createReviewTranscriptView(
                             message.toolCallId
                                 ? run.toolCalls.get(message.toolCallId)
                                 : undefined;
+                        if (pairedCallIndex !== undefined)
+                            toolCallId = message.toolCallId;
                         run.results.push({
                             revision: run.revision,
                             combinedIndex: pairedCallIndex ?? combinedIndex,
+                            ...(toolCallId ? { toolCallId } : {}),
                             kind,
                             snippet,
                         });
@@ -1564,8 +1726,38 @@ export function createReviewTranscriptView(
                 transcript.clientHeight <=
             SNAP_ZONE_PX;
         return {
-            wasAtBottom,
+            wasAtBottom:
+                options.interactive && !transcript.clientHeight
+                    ? following
+                    : wasAtBottom,
             preHeight: transcript.scrollHeight,
+        };
+    }
+
+    // Prefer the first visible surviving row. A pending tool can change
+    // identity when its result arrives, so keep visible neighbors too.
+    function captureReader() {
+        const top = transcript.scrollTop;
+        const viewport = transcript.getBoundingClientRect();
+        const rows: { row: HTMLElement; y: number }[] = [];
+        for (const row of transcript.querySelectorAll<HTMLElement>(
+            '[data-pi-message-index]',
+        )) {
+            const rect = row.getBoundingClientRect();
+            if (rect.top >= viewport.bottom) break;
+            if (rect.bottom > viewport.top)
+                rows.push({ row, y: rect.top - viewport.top });
+        }
+        return () => {
+            const anchor = rows.find(({ row }) => transcript.contains(row));
+            if (anchor) {
+                const y =
+                    anchor.row.getBoundingClientRect().top -
+                    transcript.getBoundingClientRect().top;
+                transcript.scrollTop += y - anchor.y;
+            } else if (transcript.clientHeight) {
+                transcript.scrollTop = top;
+            }
         };
     }
 
@@ -1597,6 +1789,17 @@ export function createReviewTranscriptView(
     };
     transcript.addEventListener('scroll', onScroll);
 
+    const resize =
+        options.interactive && typeof ResizeObserver !== 'undefined'
+            ? new ResizeObserver(() => {
+                  if (!transcript.clientHeight) return;
+                  if (following && currentStart === getNewestStart())
+                      transcript.scrollTop = transcript.scrollHeight;
+                  syncJumpButton();
+              })
+            : null;
+    resize?.observe(transcript);
+
     // ── Public surface ──
 
     const view: ReviewTranscriptView = {
@@ -1606,6 +1809,12 @@ export function createReviewTranscriptView(
         transcript,
         status,
         refreshButton,
+        dispose() {
+            cancelLiveFrame();
+            resize?.disconnect();
+            transcript.removeEventListener('scroll', onScroll);
+            cancelStructuredSearch();
+        },
         setMessages(messages, partial = '') {
             // Legacy path — unchanged from prior implementation.
             if (!transcript.isConnected)
@@ -1673,6 +1882,12 @@ export function createReviewTranscriptView(
                 : structuredMessages.length;
             const previousNewestStart = Math.max(0, previousTotal - windowSize);
             const wasAtNewest = currentStart === previousNewestStart;
+            const snap = snapScroll();
+            const reading =
+                options.interactive &&
+                previousTotal > 0 &&
+                !(wasAtNewest && snap.wasAtBottom);
+            const restore = reading ? captureReader() : null;
             if (compactSnapshot) {
                 liveMessages = (sourceArr ??
                     (source.slice(
@@ -1697,16 +1912,22 @@ export function createReviewTranscriptView(
             const curLen = sourceArr
                 ? sourceArr.length
                 : (source as StructuredMessageSource).length;
-            if (wasAtNewest || curLen < previousTotal) {
+            if (!reading && (wasAtNewest || curLen < previousTotal)) {
                 currentStart = newestStart;
             } else {
                 currentStart = Math.min(currentStart, newestStart);
             }
-            const snap = snapScroll();
             rebuildStructuredWindow({
                 appendPartial: partial,
                 partialStreaming: partial !== '',
             });
+            if (options.interactive) {
+                following = !reading;
+                if (restore) restore();
+                else transcript.scrollTop = transcript.scrollHeight;
+                syncJumpButton();
+                return;
+            }
             const delta = transcript.scrollHeight - snap.preHeight;
             applyScrollAnchor(snap, delta);
             const effectiveLen = compactSnapshot
@@ -1797,10 +2018,31 @@ export function createReviewTranscriptView(
                 appendPartial: latestPartial,
                 partialStreaming: latestPartial !== '',
             });
-            const target = transcript.querySelector<HTMLElement>(
+            let target = transcript.querySelector<HTMLElement>(
                 `[data-pi-message-index="${result.combinedIndex}"]`,
             );
             if (!target) return false;
+            if (result.toolCallId && options.interactive) {
+                const tool = Array.from(
+                    target.querySelectorAll<HTMLElement>('[data-tool-id]'),
+                ).find((el) => el.dataset.toolId === result.toolCallId);
+                if (!tool) return false;
+                tool.querySelector<HTMLElement>(
+                    '[aria-expanded="false"]',
+                )?.click();
+                target = tool;
+                const query = activeSearch?.query.toLowerCase();
+                if (query) {
+                    const match = Array.from(
+                        tool.querySelectorAll<HTMLElement>(
+                            '.tool-output > div, .tool-output pre, .tool-diff > div',
+                        ),
+                    ).find((line) =>
+                        line.textContent?.toLowerCase().includes(query),
+                    );
+                    if (match) target = match;
+                }
+            }
             const targetRect = target.getBoundingClientRect();
             const transcriptRect = transcript.getBoundingClientRect();
             transcript.scrollTop = Math.max(
@@ -1854,6 +2096,7 @@ export function createReviewTranscriptView(
             invalidateSearchIndexes();
         },
         clearCompactSnapshot() {
+            expandedTools?.clear();
             compactSnapshot = null;
             liveMessages = null;
             cache.clear();
@@ -2022,22 +2265,25 @@ export function createReviewTranscriptView(
             const newStart = Math.max(0, currentStart - count);
             if (newStart === currentStart) return false;
             const preHeight = transcript.scrollHeight;
+            const restore = options.interactive ? captureReader() : null;
             currentStart = newStart;
             rebuildStructuredWindow({
                 appendPartial: latestPartial,
                 partialStreaming: latestPartial !== '',
             });
             const delta = transcript.scrollHeight - preHeight;
-            transcript.scrollTop = Math.max(0, transcript.scrollTop + delta);
+            if (restore) restore();
+            else
+                transcript.scrollTop = Math.max(
+                    0,
+                    transcript.scrollTop + delta,
+                );
             syncJumpButton();
             return true;
         },
         appendNewer(count) {
             if (count <= 0) return false;
-            const newestStart = Math.max(
-                0,
-                structuredMessages.length - windowSize,
-            );
+            const newestStart = getNewestStart();
             if (currentStart >= newestStart) return false;
             const newStart = Math.min(newestStart, currentStart + count);
             if (newStart === currentStart) return false;

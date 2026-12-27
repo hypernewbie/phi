@@ -15,12 +15,68 @@ import { escapeHtml } from '../util.js';
 
 export type BashStatus = 'pending' | 'success' | 'error';
 
+export interface ToolDisclosure {
+    expanded: Set<string>;
+    messageIndex: number;
+    cancelled: boolean;
+}
+
 export interface BashCallInput {
+    disclosure?: ToolDisclosure;
     id: string;
     command: string;
     output?: string;
     status: BashStatus;
     details?: unknown;
+}
+
+// Static exports keep the upstream preview. Interactive calls have a
+// single disclosure for the entire result, including diffs and exit status.
+export function bindToolHeader(
+    header: HTMLElement,
+    input: Pick<BashCallInput, 'id' | 'status' | 'disclosure'>,
+    preview: () => void,
+) {
+    const { disclosure, id, status } = input;
+    let toggle = preview;
+    if (disclosure) {
+        const row = header.parentElement!;
+        const key = `${disclosure.messageIndex}:${id}`;
+        row.dataset.toolId = id;
+        row.dataset.toolKey = key;
+        const label = document.createElement('span');
+        label.className = 'tool-summary';
+        label.append(...header.childNodes);
+        const outcome = document.createElement('span');
+        outcome.className = 'tool-outcome';
+        outcome.textContent = disclosure.cancelled
+            ? 'Cancelled'
+            : status === 'error'
+              ? 'Failed'
+              : status === 'success'
+                ? 'Done'
+                : 'No result yet';
+        header.append(label, outcome);
+        const show = (open: boolean) => {
+            row.classList.toggle('folded', !open);
+            header.setAttribute('aria-expanded', String(open));
+        };
+        show(disclosure.expanded.has(key));
+        toggle = () => {
+            const open = !disclosure.expanded.delete(key);
+            if (open) disclosure.expanded.add(key);
+            show(open);
+        };
+    }
+    header.setAttribute('role', 'button');
+    header.tabIndex = 0;
+    header.addEventListener('click', toggle);
+    header.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            toggle();
+        }
+    });
 }
 
 const PREVIEW_LINES = 20;
@@ -141,20 +197,14 @@ export function renderBashExecution(input: BashCallInput): HTMLElement {
         target.classList.toggle('expanded');
         syncHints();
     };
-    head.setAttribute('role', 'button');
-    head.setAttribute('tabindex', '0');
-    head.addEventListener('click', toggle);
-    head.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            toggle();
-        }
-    });
+    bindToolHeader(head, input, toggle);
 
     if (status === 'pending' && (!output || output.trim() === '')) {
         const running = document.createElement('div');
         running.className = 'tool-output';
-        running.textContent = 'running…';
+        running.textContent = input.disclosure
+            ? 'No result received.'
+            : 'running…';
         wrapper.appendChild(running);
         return wrapper;
     }
@@ -167,7 +217,7 @@ export function renderBashExecution(input: BashCallInput): HTMLElement {
         // `.output-full` structure.
         const inner = expandableOutputElement(
             output.trim(),
-            PREVIEW_LINES,
+            input.disclosure ? Infinity : PREVIEW_LINES,
             true,
         );
         if (inner) wrapper.appendChild(inner);
