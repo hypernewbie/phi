@@ -118,6 +118,7 @@ export interface TopicsProvider {
     requestCount: () => number;
     bodies: () => string[];
     resultChecked: () => boolean;
+    subscribeEpochs: () => string[];
     deliveryChecked: () => boolean;
     deliveryCount: () => number;
     error: () => string;
@@ -140,6 +141,7 @@ export async function startTopicsProvider(
     let deliveries = 0;
     let error = '';
     const bodies: string[] = [];
+    const subscribeEpochs: string[] = [];
     const changes = new EventEmitter();
     async function waitUntil(ready: () => boolean, timeoutMs = 30_000) {
         const signal = AbortSignal.timeout(timeoutMs);
@@ -229,6 +231,7 @@ export async function startTopicsProvider(
                         throw new Error(
                             'subscribe result did not identify the topic and epoch',
                         );
+                    else subscribeEpochs.push(result['epoch']);
                     resultChecked = true;
                     if (options.holdSecond && !secondReleased) {
                         res.writeHead(200, SSE_HEADERS);
@@ -322,6 +325,7 @@ export async function startTopicsProvider(
                         throw new Error(
                             'second subscribe result did not identify the topic and epoch',
                         );
+                    subscribeEpochs.push(result['epoch']);
                     res.writeHead(200, SSE_HEADERS);
                     res.end(events(TOPICS_MODEL, { type: 'text' }));
                     return;
@@ -351,6 +355,7 @@ export async function startTopicsProvider(
         requestCount: () => requests,
         bodies: () => [...bodies],
         resultChecked: () => resultChecked,
+        subscribeEpochs: () => [...subscribeEpochs],
         deliveryChecked: () => deliveryChecked,
         deliveryCount: () => deliveries,
         error: () => error,

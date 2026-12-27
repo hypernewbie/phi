@@ -412,6 +412,48 @@ func recvTopicRetired(t *testing.T, stream pibridgepb.Integration_ConnectClient)
 	return nil
 }
 
+func TestSyncTopicLeaseGenerationPinsRuntimeAndSession(t *testing.T) {
+	s, sock, cleanup := testServer(t)
+	defer cleanup()
+	s.EnableSyncboardTopics(true)
+	s.SetSyncboardTopicEpoch("epoch-1")
+	const pane = "pane-identity"
+	stream, proc, token, cancel := openLeaseStream(t, s, sock, pane, CapabilityLifecycle, CapabilitySyncboardTopics)
+	defer cancel()
+	owner, binding, err := s.BindSyncboardTopic(proc, "epoch-1")
+	if err != nil || owner.RuntimeID == "" || owner.SessionID == "" {
+		t.Fatalf("initial binding missing identity: %v", err)
+	}
+	s.SetSyncboardTopicEpoch("epoch-2")
+	if recvTopicRetired(t, stream).GetThroughBindingSeq() != binding {
+		t.Fatal("epoch change did not retire the original binding")
+	}
+	for _, field := range []string{"runtime", "session"} {
+		t.Run(field, func(t *testing.T) {
+			candidate, closeCandidate := openStream(t, sock, pane, proc, token)
+			defer closeCandidate()
+			hello := testHello(pane, proc, owner.Generation, CapabilityLifecycle, CapabilitySyncboardTopics)
+			if field == "runtime" {
+				hello.GetHello().RuntimeId += "-other"
+			} else {
+				hello.GetHello().SessionId += "-other"
+				hello.GetHello().GetCurrentState().SessionId = hello.GetHello().SessionId
+			}
+			if err := candidate.Send(hello); err != nil {
+				t.Fatal(err)
+			}
+			frame, err := candidate.Recv()
+			if err != nil || frame.GetProtocolError().GetCode() != pibridgepb.ProtocolErrorCode_PROTOCOL_ERROR_DUPLICATE_RUNTIME {
+				t.Fatalf("conflicting %s did not get a duplicate-runtime refusal: %v", field, err)
+			}
+		})
+	}
+	current, next, err := s.BindSyncboardTopic(proc, "epoch-2")
+	if err != nil || current != owner || next <= binding {
+		t.Fatalf("expected a new binding on the same owner: %v", err)
+	}
+}
+
 func TestSyncTopicRetirementMarkerReplaysOnSameOwnerReconnect(t *testing.T) {
 	s, sock, cleanup := testServer(t)
 	defer cleanup()
@@ -469,8 +511,8 @@ func TestSyncTopicRetirementMarkerReplaysOnSameOwnerReconnect(t *testing.T) {
 	if err != nil || next <= second.GetThroughBindingSeq() {
 		t.Fatalf("fresh epoch bind = %d, %v; retired through %d", next, err, second.GetThroughBindingSeq())
 	}
-	if replacement.Generation != owner.Generation {
-		t.Fatalf("unchanged owner generation = %d, want %d", replacement.Generation, owner.Generation)
+	if replacement != owner {
+		t.Fatal("same-generation reconnect changed the native owner")
 	}
 	if err := s.SendSyncboardTopic(SyncboardTopicPush{
 		Owner: replacement, Seq: 1, Topic: "topic", Epoch: "epoch-2",
