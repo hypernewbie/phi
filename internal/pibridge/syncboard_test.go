@@ -76,6 +76,20 @@ func TestSyncboardRequestValidation(t *testing.T) {
 	}
 }
 
+func TestSyncboardSubscribeRefusalUsesRequestID(t *testing.T) {
+	req := &pibridgepb.SyncboardRequest{Operation: pibridgepb.SyncboardOperation_SYNCBOARD_OPERATION_SUBSCRIBE, Key: "topic"}
+	res := &pibridgepb.SyncboardResponse{
+		RequestId: "99", Outcome: pibridgepb.SyncboardOutcome_SYNCBOARD_OUTCOME_NOT_SENT,
+		HttpStatus: 503, Reason: SyncboardReasonCapacity,
+		Refusal: pibridgepb.SyncboardRefusal_SYNCBOARD_REFUSAL_CAPACITY,
+	}
+	got := normalizeSyncboardResponse("2", req, res)
+	if got.GetRequestId() != "2" || got.GetOutcome() != res.Outcome || got.GetHttpStatus() != res.HttpStatus ||
+		got.GetReason() != res.Reason || got.GetRefusal() != res.Refusal || res.GetRequestId() != "99" {
+		t.Fatalf("normalized refusal = %v", got)
+	}
+}
+
 func TestSyncboardResponseOperationSemantics(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -157,7 +171,13 @@ func TestSyncboardResponseOperationSemantics(t *testing.T) {
 	for _, item := range cases {
 		t.Run(item.name, func(t *testing.T) {
 			got := normalizeSyncboardResponse("1", item.request, item.response)
+			if got.GetRequestId() != "1" {
+				t.Fatalf("response ID = %q, want original request ID 1", got.GetRequestId())
+			}
 			if item.valid {
+				if got.GetCoordinatorEpoch() != item.response.GetCoordinatorEpoch() || got.GetTopicBindingSeq() != item.response.GetTopicBindingSeq() {
+					t.Fatalf("normalized response lost its binding: %v", got)
+				}
 				if got.GetOutcome() != pibridgepb.SyncboardOutcome_SYNCBOARD_OUTCOME_HTTP_RESPONSE || got.GetHttpStatus() != item.status || string(got.GetBodyJson()) != item.body {
 					t.Fatalf("normalized response = %v", got)
 				}

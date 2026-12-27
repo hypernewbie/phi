@@ -7,6 +7,7 @@ import type {
 import { SyncboardOperation, SyncboardOutcome } from './gen/bridge.js';
 import {
     createSyncboardToolManager,
+    parseSyncboardResponse,
     validateSyncboardInput,
     type SyncboardRuntime,
 } from './syncboard.js';
@@ -117,8 +118,7 @@ describe('Syncboard tool validation', () => {
 });
 
 describe('Syncboard operation results', () => {
-    it('maps get/delete responses and not-found statuses to stable results', async () => {
-        const registered: ToolDefinition[] = [];
+    it('maps get/delete responses and not-found statuses to stable results', () => {
         const responses = [
             {
                 requestId: '1',
@@ -151,16 +151,6 @@ describe('Syncboard operation results', () => {
                 reason: '',
             },
         ];
-        const request = vi.fn(async () => responses.shift()!);
-        const manager = createSyncboardToolManager(fakeApi(registered), {
-            currentRuntime: () => ({ requestSyncboard: request }),
-            disabled: () => false,
-            isOwned: () => true,
-            setOwned: () => {},
-        });
-        expect(manager.prepare()).toBe(true);
-        manager.setAvailable(true);
-        const tool = registered.at(-1)!;
         const cases = [
             {
                 params: { operation: 'get', key: 'card-a' },
@@ -193,19 +183,14 @@ describe('Syncboard operation results', () => {
             },
         ];
         for (const item of cases) {
-            const result = await tool.execute(
-                'call',
-                item.params,
-                undefined,
-                undefined,
-                {} as ExtensionToolContext,
-            );
-            const content = result.content[0];
-            if (!content || content.type !== 'text')
-                throw new Error('missing tool text result');
-            expect(JSON.parse(content.text)).toEqual(item.expected);
+            expect(
+                parseSyncboardResponse(
+                    responses.shift()!,
+                    validateSyncboardInput(item.params),
+                ),
+            ).toEqual(item.expected);
         }
-        expect(request).toHaveBeenCalledTimes(4);
+        expect(responses).toHaveLength(0);
     });
 });
 
@@ -229,35 +214,33 @@ describe('Syncboard mutation errors', () => {
             });
             manager.prepare();
             manager.setAvailable(true);
-            const tool = registered.at(-1)!;
-            for (const params of [
-                { operation: 'upsert', key: 'card-a', value: null },
-                { operation: 'delete', key: 'card-a' },
-            ]) {
-                await expect(
-                    tool.execute(
-                        'mutation',
-                        params,
-                        undefined,
-                        undefined,
-                        {} as ExtensionToolContext,
-                    ),
-                ).rejects.toThrow(
-                    `Syncboard returned HTTP ${httpStatus} (http-error). ${uncertaintyMessage}`,
-                );
-            }
+            const publish = registered.at(-2)!;
             await expect(
-                tool.execute(
-                    'read',
-                    { operation: 'get', key: 'card-a' },
+                publish.execute(
+                    'mutation',
+                    { topic: 'card-a', value: null },
                     undefined,
                     undefined,
                     {} as ExtensionToolContext,
                 ),
             ).rejects.toThrow(
-                `Syncboard returned HTTP ${httpStatus} (http-error).`,
+                `Syncboard returned HTTP ${httpStatus} (http-error). ${uncertaintyMessage}`,
             );
-            expect(request).toHaveBeenCalledTimes(3);
+            expect(request).toHaveBeenCalledTimes(1);
+            const response = await request.mock.results[0]!.value;
+            for (const operation of ['delete', 'get']) {
+                const call = validateSyncboardInput({
+                    operation,
+                    key: 'card-a',
+                });
+                const warning =
+                    operation === 'delete' ? ` ${uncertaintyMessage}` : '';
+                expect(() => parseSyncboardResponse(response, call)).toThrow(
+                    new Error(
+                        `Syncboard returned HTTP ${httpStatus} (http-error).${warning}`,
+                    ),
+                );
+            }
         },
     );
 });
@@ -270,7 +253,9 @@ describe('Syncboard tool registration', () => {
             requestId: '1',
             outcome: SyncboardOutcome.SYNCBOARD_OUTCOME_HTTP_RESPONSE,
             httpStatus: 200,
-            bodyJson: Buffer.from('[]'),
+            bodyJson: Buffer.from('{"topic":"alerts"}'),
+            coordinatorEpoch: 'epoch',
+            topicBindingSeq: 1n,
             reason: '',
         }));
         let disabled = false;
@@ -295,19 +280,38 @@ describe('Syncboard tool registration', () => {
         const tool = registered.at(-1)!;
         const result = await tool.execute(
             'call-1',
-            { operation: 'list' },
+            { topic: 'alerts' },
             undefined,
             undefined,
             {} as ExtensionToolContext,
         );
         expect(call).toHaveBeenCalledWith(
-            SyncboardOperation.SYNCBOARD_OPERATION_LIST,
-            '',
+            SyncboardOperation.SYNCBOARD_OPERATION_SUBSCRIBE,
+            'alerts',
             undefined,
             undefined,
         );
-        expect(result.content).toEqual([{ type: 'text', text: '[]' }]);
+        expect(result.content).toEqual([
+            {
+                type: 'text',
+                text: JSON.stringify(
+                    { subscribed: 'alerts', epoch: 'epoch' },
+                    null,
+                    2,
+                ),
+            },
+        ]);
         manager.setAvailable(false);
+        await expect(
+            tool.execute(
+                'withdrawn',
+                { topic: 'alerts' },
+                undefined,
+                undefined,
+                {} as ExtensionToolContext,
+            ),
+        ).rejects.toThrow('not connected');
+        expect(call).toHaveBeenCalledTimes(1);
         expect(registered.at(-1)?.exposure).toBe('hidden');
     });
 
@@ -342,12 +346,11 @@ describe('Syncboard tool registration', () => {
         });
         expect(manager.prepare()).toBe(true);
         manager.setAvailable(true);
-        const tool = registered.at(-1)!;
+        const tool = registered.at(-2)!;
         for (const params of [
-            { operation: 'upsert', key: 'card-a' },
+            { topic: 'card-a' },
             {
-                operation: 'upsert',
-                key: 'card-a',
+                topic: 'card-a',
                 value: 'x'.repeat(64 * 1024),
             },
         ]) {
@@ -364,18 +367,21 @@ describe('Syncboard tool registration', () => {
         expect(request).not.toHaveBeenCalled();
     });
 
-    it('does not replace another extension tool with the same name', () => {
-        const registered: ToolDefinition[] = [];
-        const api = fakeApi(registered, ['syncboard']);
-        const manager = createSyncboardToolManager(api, {
-            currentRuntime: () => null,
-            disabled: () => false,
-            isOwned: () => false,
-            setOwned: () => {},
-        });
-        expect(manager.prepare()).toBe(false);
-        expect(registered).toEqual([]);
-    });
+    it.each(['syncboard_publish', 'syncboard_subscribe'])(
+        'does not replace another extension’s %s',
+        (name) => {
+            const registered: ToolDefinition[] = [];
+            const api = fakeApi(registered, [name]);
+            const manager = createSyncboardToolManager(api, {
+                currentRuntime: () => null,
+                disabled: () => false,
+                isOwned: () => false,
+                setOwned: () => {},
+            });
+            expect(manager.prepare()).toBe(false);
+            expect(registered).toEqual([]);
+        },
+    );
 
     it('surfaces uncertainty without retrying an admitted mutation', async () => {
         const registered: ToolDefinition[] = [];
@@ -391,13 +397,12 @@ describe('Syncboard tool registration', () => {
         });
         expect(manager.prepare()).toBe(true);
         manager.setAvailable(true);
-        const tool = registered.at(-1)!;
+        const tool = registered.at(-2)!;
         await expect(
             tool.execute(
                 'call-2',
                 {
-                    operation: 'upsert',
-                    key: 'card-a',
+                    topic: 'card-a',
                     value: { state: 'ready' },
                 },
                 undefined,
@@ -461,7 +466,7 @@ describe('Syncboard tool registration', () => {
         await expect(
             tool.execute(
                 'call-3',
-                { operation: 'list' },
+                { topic: 'alerts' },
                 undefined,
                 undefined,
                 {} as ExtensionToolContext,

@@ -4800,6 +4800,24 @@ describe('Runtime reload dispatch', () => {
 });
 
 describe('Runtime Syncboard', () => {
+    it('keeps the topic tools hidden with only the native wire capability', async () => {
+        const ch = mockChannel();
+        ch.acceptedCaps = [CAPABILITY_SYNCBOARD];
+        const availability: boolean[] = [];
+        const rt = new Runtime({
+            creds: CREDS,
+            generation: 1n,
+            compactState: freshCompactLatch(),
+            syncboardEnabled: true,
+            injectSyncboardMessage: () => {},
+            onSyncboardAvailability: (value) => availability.push(value),
+            makeChannel: wired(ch),
+        });
+        rt.start(ctx());
+        await vi.waitFor(() => expect(availability).toEqual([false]));
+        rt.shutdown();
+        expect(availability).not.toContain(true);
+    });
     it('advertises the capability and correlates one response', async () => {
         const ch = mockChannel();
         const availability: boolean[] = [];
@@ -4808,13 +4826,13 @@ describe('Runtime Syncboard', () => {
             generation: 1n,
             compactState: freshCompactLatch(),
             syncboardEnabled: true,
+            injectSyncboardMessage: () => {},
             onSyncboardAvailability: (value) => availability.push(value),
             makeChannel: wired(ch),
         });
         rt.start(ctx());
-        await sleep(10);
+        await vi.waitFor(() => expect(availability).toEqual([true]));
         expect(helloCaps(ch)).toContain(CAPABILITY_SYNCBOARD);
-        expect(availability).toEqual([true]);
 
         const result = rt.requestSyncboard(
             SyncboardOperation.SYNCBOARD_OPERATION_LIST,
@@ -4991,11 +5009,12 @@ describe('Runtime Syncboard', () => {
             syncboardEnabled: true,
             backoffBaseMs: 1,
             backoffMaxMs: 1,
+            injectSyncboardMessage: () => {},
             onSyncboardAvailability: (value) => availability.push(value),
             makeChannel: wired(ch),
         });
         rt.start(ctx());
-        await sleep(10);
+        await vi.waitFor(() => expect(availability).toEqual([true]));
         vi.useFakeTimers();
         try {
             const mutation = rt.requestSyncboard(
@@ -5086,11 +5105,12 @@ describe('Runtime Syncboard', () => {
             syncboardEnabled: true,
             backoffBaseMs: 1,
             backoffMaxMs: 1,
+            injectSyncboardMessage: () => {},
             onSyncboardAvailability: (value) => availability.push(value),
             makeChannel: wired(ch),
         });
         rt.start(ctx());
-        await sleep(10);
+        await vi.waitFor(() => expect(availability).toEqual([true]));
         const controller = new AbortController();
         const result = rt.requestSyncboard(
             SyncboardOperation.SYNCBOARD_OPERATION_UPSERT,

@@ -168,7 +168,9 @@ func run() error {
 		return err
 	}
 	srv := pibridge.NewServer()
-	syncboard := newTestSyncboard()
+	srv.EnableSyncboardTopics(true)
+	srv.SetSyncboardTopicEpoch("host-test")
+	syncboard := newTestSyncboard(srv)
 	srv.SetSyncboardHandler(syncboard.handle)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.GRPCServer().Serve(lis) }()

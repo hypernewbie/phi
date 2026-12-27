@@ -104,13 +104,22 @@ for (const mobile of [false, true]) {
                     .poll(() => provider.resultChecks(), { timeout: 30_000 })
                     .toMatchObject({
                         upsert: true,
-                        list: true,
                         error: '',
                     });
                 await expect
                     .poll(bridge, { timeout: 30_000 })
                     .toMatchObject({ connected: true, running: false });
-                expect(provider.requestCount()).toBe(3);
+                expect(provider.requestCount()).toBe(2);
+                const rows = await request.get(
+                    `${owner.url}/api/sync/messages`,
+                );
+                expect(rows.status()).toBe(200);
+                expect(await rows.json()).toEqual([
+                    expect.objectContaining({
+                        key: SYNCBOARD_KEY,
+                        value: JSON.stringify(SYNCBOARD_VALUE),
+                    }),
+                ]);
                 const board = await request.get(
                     `${owner.url}/api/sync/messages/${SYNCBOARD_KEY}`,
                 );
@@ -141,7 +150,7 @@ for (const mobile of [false, true]) {
                 await page.reload();
                 await expect(page.locator('#attach-input-btn')).toBeVisible();
                 await expect(page.locator('#input-textarea')).toHaveValue('');
-                expect(provider.requestCount()).toBe(3);
+                expect(provider.requestCount()).toBe(2);
                 expect(records()).toHaveLength(1);
                 expect(
                     await page.evaluate(

@@ -1,6 +1,5 @@
-// Real-Pi fixture for Syncboard routing. The provider is loopback-only and
-// emits two native calls: upsert, then list. It checks each returned result
-// before it emits the final assistant reply.
+// Real-Pi fixture for native publish routing. Legacy reads and deletes use REST.
+import { expect, type APIRequestContext } from '@playwright/test';
 import { createServer, type Server } from 'node:http';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,20 +23,16 @@ const SSE_HEADERS = {
 export interface SyncboardProviderOptions {
     key?: string;
     value?: unknown;
-    expectUnknownUpsert?: boolean;
+    expectUnknownUpsert?: 'disconnect' | 'timeout';
     expectImage?: boolean;
     firstTurn?: readonly SyncboardFollowupStep[];
 }
 
 export interface SyncboardFollowupStep {
-    operation: 'list' | 'get' | 'upsert' | 'delete';
-    key?: string;
-    value?: unknown;
+    operation: 'subscribe' | 'publish';
     expectedKey: string;
-    expectedValue?: unknown;
-    expectedFound?: boolean;
-    expectedAlreadyAbsent?: boolean;
-    expectedNotSent?: 'invalid-config';
+    value?: unknown;
+    expectedNotSent?: 'invalid-config' | 'unavailable';
 }
 
 export interface SyncboardProvider {
@@ -45,11 +40,9 @@ export interface SyncboardProvider {
     requestCount: () => number;
     resultChecks: () => {
         upsert: boolean;
-        list: boolean;
         unknownUpsert: boolean;
         error: string;
         upsertResult: unknown;
-        listResult: unknown;
         followup: boolean[];
     };
     queueFollowup: (steps: readonly SyncboardFollowupStep[]) => void;
@@ -85,10 +78,7 @@ function events(model: string, body: unknown): string {
                 content_block: {
                     type: 'tool_use',
                     id: String(body['id']),
-                    name:
-                        typeof body['name'] === 'string'
-                            ? body['name']
-                            : 'syncboard',
+                    name: String(body['name']),
                     input: {},
                 },
             },
@@ -146,52 +136,38 @@ function events(model: string, body: unknown): string {
         .join('');
 }
 
+export async function checkSyncboardReadsAndDeletes(
+    request: APIRequestContext,
+    url: string,
+    key: string,
+    value: unknown,
+) {
+    const row = `${url}/api/sync/messages/${encodeURIComponent(key)}`;
+    const saved = await request.get(row);
+    expect(saved.status()).toBe(200);
+    expect(await saved.json()).toMatchObject({
+        key,
+        value: JSON.stringify(value),
+    });
+    expect((await request.get(`${row}-missing`)).status()).toBe(404);
+    expect((await request.delete(row)).status()).toBe(200);
+    expect((await request.delete(row)).status()).toBe(404);
+}
+
 function validateFollowupResult(
     raw: string,
     step: SyncboardFollowupStep,
 ): void {
     if (step.expectedNotSent) {
-        if (raw !== `Syncboard request not sent (${step.expectedNotSent}).`)
+        const action = step.operation === 'subscribe' ? 'subscribe' : 'request';
+        if (raw !== `Syncboard ${action} not sent (${step.expectedNotSent}).`)
             throw new Error(
                 `follow-up ${step.operation} was not refused before sending`,
             );
         return;
     }
     const result = JSON.parse(raw) as unknown;
-    if (step.operation === 'delete') {
-        if (
-            !isRecord(result) ||
-            result['deleted'] !== true ||
-            result['key'] !== step.expectedKey ||
-            result['already_absent'] !== (step.expectedAlreadyAbsent ?? false)
-        )
-            throw new Error(
-                'follow-up delete result did not match the expected state',
-            );
-        return;
-    }
-    if (step.operation === 'get' && step.expectedFound === false) {
-        if (
-            !isRecord(result) ||
-            result['found'] !== false ||
-            result['key'] !== step.expectedKey
-        )
-            throw new Error('follow-up get did not report the missing key');
-        return;
-    }
-    const expectedValue = JSON.stringify(step.expectedValue);
-    if (step.operation === 'list') {
-        if (!Array.isArray(result))
-            throw new Error('follow-up list result was not an array');
-        const entry = result.find(
-            (item) => isRecord(item) && item['key'] === step.expectedKey,
-        );
-        if (!isRecord(entry) || entry['value'] !== expectedValue)
-            throw new Error(
-                'follow-up list did not contain the expected key and value',
-            );
-        return;
-    }
+    const expectedValue = JSON.stringify(step.value);
     if (
         !isRecord(result) ||
         result['key'] !== step.expectedKey ||
@@ -206,15 +182,8 @@ function followupToolCall(step: SyncboardFollowupStep, index: number): unknown {
     return {
         type: 'tool_use',
         id: `toolu_syncboard_followup_${index + 1}`,
-        input:
-            step.operation === 'list'
-                ? { operation: 'list' }
-                : step.operation === 'upsert'
-                  ? { operation: 'upsert', key: step.key, value: step.value }
-                  : {
-                        operation: step.operation,
-                        key: step.key ?? step.expectedKey,
-                    },
+        name: `syncboard_${step.operation}`,
+        input: { topic: step.expectedKey, value: step.value },
     };
 }
 
@@ -228,10 +197,8 @@ export async function startSyncboardProvider(
     const valueJson = JSON.stringify(value);
     let requests = 0;
     let upsertChecked = false;
-    let listChecked = false;
     let unknownUpsertChecked = false;
     let upsertResult: unknown = null;
-    let listResult: unknown = null;
     let error = '';
     let seenResultCount = 0;
     let followup: {
@@ -267,15 +234,20 @@ export async function startSyncboardProvider(
                 const tools = Array.isArray(request['tools'])
                     ? request['tools']
                     : [];
+                const names = tools
+                    .filter(isRecord)
+                    .map((tool) => tool['name']);
+                const connected = !(
+                    requests === 2 &&
+                    options.expectUnknownUpsert === 'disconnect'
+                );
                 if (
-                    requests === 1 &&
-                    !tools.some(
-                        (tool) =>
-                            isRecord(tool) && tool['name'] === 'syncboard',
-                    )
+                    names.includes('syncboard') ||
+                    names.includes('syncboard_publish') !== connected ||
+                    names.includes('syncboard_subscribe') !== connected
                 )
                     throw new Error(
-                        'provider request did not declare native syncboard',
+                        `unexpected Syncboard tools for connected=${connected}: ${names.filter((name) => String(name).startsWith('syncboard')).join(',')}`,
                     );
                 if (requests === 1 && options.expectImage) {
                     const messages = request['messages'];
@@ -331,12 +303,9 @@ export async function startSyncboardProvider(
                 } else if (results.length === 0) {
                     reply = {
                         type: 'tool_use',
-                        id: 'toolu_syncboard_upsert',
-                        input: {
-                            operation: 'upsert',
-                            key: SYNCBOARD_KEY,
-                            value,
-                        },
+                        id: 'toolu_syncboard_publish',
+                        name: 'syncboard_publish',
+                        input: { topic: key, value },
                     };
                 } else if (
                     results.length === 1 &&
@@ -359,24 +328,6 @@ export async function startSyncboardProvider(
                         );
                     upsertChecked = true;
                     upsertResult = result;
-                    reply = {
-                        type: 'tool_use',
-                        id: 'toolu_syncboard_list',
-                        input: { operation: 'list' },
-                    };
-                } else if (results.length === 2) {
-                    const result = JSON.parse(results[1] ?? 'null') as unknown;
-                    if (!Array.isArray(result))
-                        throw new Error('list tool result was not an array');
-                    const entry = result.find(
-                        (item) => isRecord(item) && item['key'] === key,
-                    );
-                    if (!isRecord(entry) || entry['value'] !== valueJson)
-                        throw new Error(
-                            'list tool result did not contain the expected key and value',
-                        );
-                    listChecked = true;
-                    listResult = result;
                     reply = { type: 'text' };
                 } else {
                     throw new Error(
@@ -410,17 +361,15 @@ export async function startSyncboardProvider(
         requestCount: () => requests,
         resultChecks: () => ({
             upsert: upsertChecked,
-            list: listChecked,
             unknownUpsert: unknownUpsertChecked,
             error,
             upsertResult,
-            listResult,
             followup: [...followupChecks],
         }),
         queueFollowup: (steps) => {
             const initialComplete = options.expectUnknownUpsert
                 ? unknownUpsertChecked
-                : upsertChecked && listChecked;
+                : upsertChecked;
             if (followup || !initialComplete || steps.length === 0)
                 throw new Error(
                     'follow-up requires a completed initial Syncboard turn',
@@ -499,7 +448,12 @@ export async function startBuiltinReadProvider(
                     if (
                         tools.some(
                             (tool) =>
-                                isRecord(tool) && tool['name'] === 'syncboard',
+                                isRecord(tool) &&
+                                [
+                                    'syncboard',
+                                    'syncboard_publish',
+                                    'syncboard_subscribe',
+                                ].includes(String(tool['name'])),
                         )
                     )
                         throw new Error(
@@ -739,7 +693,8 @@ export function seedSyncboardPi(
             `    const timer = setInterval(() => {\n` +
             `      attempts += 1;\n` +
             `      try {\n` +
-            `        const active = pi.getActiveTools().includes('syncboard');\n` +
+            `        const tools = pi.getActiveTools();\n` +
+            `        const active = tools.includes('syncboard_publish') && tools.includes('syncboard_subscribe') && !tools.includes('syncboard');\n` +
             `        if (active !== previous) {\n` +
             `          fs.appendFileSync(${JSON.stringify(observerPath)}, JSON.stringify({ available: active, at: Date.now() }) + '\\n');\n` +
             `          previous = active;\n` +

@@ -779,14 +779,22 @@ describe('native Syncboard tool', () => {
         expect(tools.map((tool) => tool.name)).toEqual([
             'syncboard_publish',
             'syncboard_subscribe',
-            'syncboard',
         ]);
-        expect(tools[0]?.exposure).toBe('hidden');
+        expect(tools.map((tool) => tool.exposure)).toEqual([
+            'hidden',
+            'hidden',
+        ]);
 
         availability?.(true);
-        expect(tools.at(-1)?.exposure).toBe('direct');
+        expect(tools.slice(-2).map((tool) => tool.exposure)).toEqual([
+            'direct',
+            'direct',
+        ]);
         availability?.(false);
-        expect(tools.at(-1)?.exposure).toBe('hidden');
+        expect(tools.slice(-2).map((tool) => tool.exposure)).toEqual([
+            'hidden',
+            'hidden',
+        ]);
     });
 
     it('does not advertise when the host lacks native tool APIs', () => {

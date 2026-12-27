@@ -177,6 +177,10 @@ export async function startTopicsProvider(
                     .filter(isRecord)
                     .map((tool) => tool['name']);
                 if (requests === 1) {
+                    if (names.includes('syncboard'))
+                        throw new Error(
+                            'provider request still declared the legacy syncboard tool',
+                        );
                     if (!names.includes('syncboard_subscribe'))
                         throw new Error(
                             'provider request did not declare syncboard_subscribe',

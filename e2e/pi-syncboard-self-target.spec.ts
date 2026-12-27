@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { startPhi, type PhiServer } from './_server.js';
 import {
+    checkSyncboardReadsAndDeletes,
     readSyncboardObserver,
     seedSyncboardPi,
     startSyncboardProvider,
@@ -53,7 +54,7 @@ async function spawnPi(
     return ((await response.json()) as { pane_id: string }).pane_id;
 }
 
-test('unset coordinator keeps real Pi Syncboard CRUD on the owning Phi store', async ({
+test('unset coordinator keeps Pi publish and REST reads and deletes on the owning Phi store', async ({
     request,
 }) => {
     test.setTimeout(150_000);
@@ -102,15 +103,15 @@ test('unset coordinator keeps real Pi Syncboard CRUD on the owning Phi store', a
             `${owner.url}/api/terminals/${paneID}/input`,
             {
                 data: {
-                    text: `Add ${SYNCBOARD_KEY} to Syncboard, then read the board.`,
+                    text: `Publish ${SYNCBOARD_KEY} to Syncboard.`,
                 },
             },
         );
         expect(firstPrompt.status()).toBe(204);
-        await provider.waitForRequestCount(3, 30_000);
+        await provider.waitForRequestCount(2, 30_000);
         await expect
             .poll(() => provider!.resultChecks(), { timeout: 10_000 })
-            .toMatchObject({ upsert: true, list: true, error: '' });
+            .toMatchObject({ upsert: true, error: '' });
 
         const localAfterUpsertResponse = await request.get(
             `${owner.url}/api/sync/messages`,
@@ -130,45 +131,13 @@ test('unset coordinator keeps real Pi Syncboard CRUD on the owning Phi store', a
             },
         ]);
 
-        provider.queueFollowup([
-            {
-                operation: 'get',
-                key: SYNCBOARD_KEY,
-                expectedKey: SYNCBOARD_KEY,
-                expectedValue: LOCAL_VALUE,
-            },
-            {
-                operation: 'get',
-                key: `${SYNCBOARD_KEY}-missing`,
-                expectedKey: `${SYNCBOARD_KEY}-missing`,
-                expectedFound: false,
-            },
-            {
-                operation: 'delete',
-                key: SYNCBOARD_KEY,
-                expectedKey: SYNCBOARD_KEY,
-                expectedAlreadyAbsent: false,
-            },
-            {
-                operation: 'delete',
-                key: SYNCBOARD_KEY,
-                expectedKey: SYNCBOARD_KEY,
-                expectedAlreadyAbsent: true,
-            },
-        ]);
-        const secondPrompt = await request.post(
-            `${owner.url}/api/terminals/${paneID}/input`,
-            {
-                data: {
-                    text: 'Get the saved key, check one missing key, then delete the saved key twice.',
-                },
-            },
+        await checkSyncboardReadsAndDeletes(
+            request,
+            owner.url,
+            SYNCBOARD_KEY,
+            LOCAL_VALUE,
         );
-        expect(secondPrompt.status()).toBe(204);
-        await provider.waitForRequestCount(8, 30_000);
-        await expect
-            .poll(() => provider!.resultChecks(), { timeout: 10_000 })
-            .toMatchObject({ followup: [true, true, true, true], error: '' });
+        expect(provider.requestCount()).toBe(2);
 
         const localAfterDeleteResponse = await request.get(
             `${owner.url}/api/sync/messages`,

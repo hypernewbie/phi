@@ -91,7 +91,11 @@ function syncboardToolUse(body: string): boolean {
                     typeof block === 'object' &&
                     block !== null &&
                     (block as { type?: string }).type === 'tool_use' &&
-                    (block as { name?: string }).name === 'syncboard',
+                    [
+                        'syncboard',
+                        'syncboard_publish',
+                        'syncboard_subscribe',
+                    ].includes(String((block as { name?: string }).name)),
             ),
     );
 }

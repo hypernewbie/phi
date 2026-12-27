@@ -136,14 +136,6 @@ async function assertReconnectAndRead(
     paneID: string,
     generation: string,
 ): Promise<void> {
-    provider.queueFollowup([
-        {
-            operation: 'get',
-            key: SYNCBOARD_KEY,
-            expectedKey: SYNCBOARD_KEY,
-            expectedValue: SYNCBOARD_VALUE,
-        },
-    ]);
     await proxy.resume();
     await expect
         .poll(
@@ -158,16 +150,16 @@ async function assertReconnectAndRead(
             { timeout: 30_000 },
         )
         .toBe(true);
-    await sendPrompt(
-        request,
-        owner,
-        paneID,
-        'Read the Syncboard key to confirm its saved value.',
+    const saved = await request.get(
+        `${owner.url}/api/sync/messages/${SYNCBOARD_KEY}`,
     );
-    await provider.waitForRequestCount(4, 30_000);
-    await expect
-        .poll(() => provider.resultChecks(), { timeout: 10_000 })
-        .toMatchObject({ followup: [true], error: '' });
+    expect(saved.status()).toBe(200);
+    expect(await saved.json()).toMatchObject({
+        key: SYNCBOARD_KEY,
+        value: JSON.stringify(SYNCBOARD_VALUE),
+    });
+    expect(provider.requestCount()).toBe(2);
+    expect(provider.resultChecks().error).toBe('');
     expect(coordinator.requestCount()).toBe(2);
     expect(coordinator.mutationCount()).toBe(1);
     expect(coordinator.message(SYNCBOARD_KEY)).toMatchObject({
@@ -185,7 +177,9 @@ test('committed upsert reports unknown after bridge loss and is not replayed', a
     let owner: PhiServer | undefined;
     let proxy: BridgeProxy | undefined;
     try {
-        provider = await startSyncboardProvider({ expectUnknownUpsert: true });
+        provider = await startSyncboardProvider({
+            expectUnknownUpsert: 'disconnect',
+        });
         coordinator = await startHeldSyncboardCoordinator();
         const fixture = await startOwner(request, provider, coordinator);
         owner = fixture.owner;
@@ -200,7 +194,7 @@ test('committed upsert reports unknown after bridge loss and is not replayed', a
             request,
             owner,
             fixture.paneID,
-            `Upsert ${SYNCBOARD_KEY} to Syncboard.`,
+            `Publish ${SYNCBOARD_KEY} to Syncboard.`,
         );
         await coordinator.waitForAppliedMutation();
         expect(coordinator.mutationCount()).toBe(1);
@@ -249,7 +243,9 @@ test('remote HTTP deadline settles as unknown within the caller budget and is no
     let owner: PhiServer | undefined;
     let proxy: BridgeProxy | undefined;
     try {
-        provider = await startSyncboardProvider({ expectUnknownUpsert: true });
+        provider = await startSyncboardProvider({
+            expectUnknownUpsert: 'timeout',
+        });
         coordinator = await startHeldSyncboardCoordinator();
         const fixture = await startOwner(request, provider, coordinator);
         owner = fixture.owner;
@@ -264,7 +260,7 @@ test('remote HTTP deadline settles as unknown within the caller budget and is no
             request,
             owner,
             fixture.paneID,
-            `Upsert ${SYNCBOARD_KEY} to Syncboard.`,
+            `Publish ${SYNCBOARD_KEY} to Syncboard.`,
         );
         await coordinator.waitForAppliedMutation();
 

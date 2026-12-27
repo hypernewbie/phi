@@ -1435,7 +1435,8 @@ export class Runtime {
         // apply.
         if (this.opts.injectSyncboardMessage) {
             caps.push(CAPABILITY_SYNCBOARD_PUSH);
-            caps.push(CAPABILITY_SYNCBOARD_TOPICS);
+            if (this.opts.syncboardEnabled)
+                caps.push(CAPABILITY_SYNCBOARD_TOPICS);
         }
         if (this.attachmentApi)
             caps.push(CAPABILITY_ATTACHMENTS, CAPABILITY_STATE);
@@ -1540,16 +1541,17 @@ export class Runtime {
                     accepted.capabilities.includes(CAPABILITY_RELOAD);
                 this.skillsAccepted =
                     accepted.capabilities.includes(CAPABILITY_SKILLS);
-                this.setSyncboardAccepted(
-                    this.opts.syncboardEnabled === true &&
-                        accepted.capabilities.includes(CAPABILITY_SYNCBOARD),
-                );
                 this.syncboardPushAccepted =
                     this.opts.injectSyncboardMessage !== undefined &&
                     accepted.capabilities.includes(CAPABILITY_SYNCBOARD_PUSH);
+                const nativeSyncboard =
+                    this.opts.syncboardEnabled === true &&
+                    accepted.capabilities.includes(CAPABILITY_SYNCBOARD);
                 this.syncboardTopicAccepted =
+                    nativeSyncboard &&
                     this.opts.injectSyncboardMessage !== undefined &&
                     accepted.capabilities.includes(CAPABILITY_SYNCBOARD_TOPICS);
+                this.setSyncboardAccepted(nativeSyncboard);
                 this.attachmentsAccepted = accepted.capabilities.includes(
                     CAPABILITY_ATTACHMENTS,
                 );
@@ -1997,7 +1999,9 @@ export class Runtime {
         this.syncboardAccepted = available;
         if (!available) this.failSyncboardPending('transport-error');
         try {
-            this.opts.onSyncboardAvailability?.(available);
+            this.opts.onSyncboardAvailability?.(
+                available && this.syncboardTopicAccepted,
+            );
         } catch {
             // Syncboard registration errors must not disturb the bridge.
         }

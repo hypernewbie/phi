@@ -107,7 +107,7 @@ function hostAnthropicEvents(model, body) {
                 content_block: {
                     type: 'tool_use',
                     id: body.id,
-                    name: 'syncboard',
+                    name: body.name,
                     input: {},
                 },
             },
@@ -177,8 +177,13 @@ function respondToHostSyncboard(res, raw) {
             syncboardProviderRequests === 1 ||
             syncboardProviderRequests === 4
         ) {
-            if (!tools.some((tool) => tool && tool.name === 'syncboard'))
-                throw new Error('native Syncboard declaration missing');
+            const names = tools.map((tool) => tool?.name);
+            if (
+                !names.includes('syncboard_publish') ||
+                !names.includes('syncboard_subscribe') ||
+                names.includes('syncboard')
+            )
+                throw new Error('unexpected Syncboard declaration');
             const expectedResults = syncboardProviderRequests === 1 ? 0 : 2;
             if (results.length !== expectedResults)
                 throw new Error(
@@ -189,16 +194,17 @@ function respondToHostSyncboard(res, raw) {
                     ? {
                           type: 'tool_use',
                           id: 'hosts_syncboard_upsert',
+                          name: 'syncboard_publish',
                           input: {
-                              operation: 'upsert',
-                              key: syncboardKey,
+                              topic: syncboardKey,
                               value: syncboardValue,
                           },
                       }
                     : {
                           type: 'tool_use',
-                          id: 'hosts_syncboard_list_after_reconnect',
-                          input: { operation: 'list' },
+                          name: 'syncboard_subscribe',
+                          id: 'hosts_syncboard_subscribe_after_reconnect',
+                          input: { topic: syncboardKey },
                       };
         } else if (syncboardProviderRequests === 2) {
             const result = JSON.parse(results[0] || 'null');
@@ -210,20 +216,17 @@ function respondToHostSyncboard(res, raw) {
                 throw new Error('upsert result mismatch');
             reply = {
                 type: 'tool_use',
-                id: 'hosts_syncboard_list',
-                input: { operation: 'list' },
+                name: 'syncboard_subscribe',
+                id: 'hosts_syncboard_subscribe',
+                input: { topic: syncboardKey },
             };
         } else if (syncboardProviderRequests === 3) {
             const result = JSON.parse(results[1] || 'null');
             if (
-                !Array.isArray(result) ||
-                !result.some(
-                    (item) =>
-                        item.key === syncboardKey &&
-                        item.value === JSON.stringify(syncboardValue),
-                )
+                result?.subscribed !== syncboardKey ||
+                result.epoch !== 'host-test'
             )
-                throw new Error('initial list result mismatch');
+                throw new Error('initial subscribe result mismatch');
             writeFileSync(
                 syncboardStatePath,
                 JSON.stringify({
@@ -235,14 +238,10 @@ function respondToHostSyncboard(res, raw) {
         } else if (syncboardProviderRequests === 5) {
             const result = JSON.parse(results[2] || 'null');
             if (
-                !Array.isArray(result) ||
-                !result.some(
-                    (item) =>
-                        item.key === syncboardKey &&
-                        item.value === JSON.stringify(syncboardValue),
-                )
+                result?.subscribed !== syncboardKey ||
+                result.epoch !== 'host-test'
             )
-                throw new Error('reconnected list result mismatch');
+                throw new Error('reconnected subscribe result mismatch');
             writeFileSync(
                 syncboardStatePath,
                 JSON.stringify({
@@ -434,7 +433,7 @@ writeFileSync(
         `                attempts += 1;\n` +
         `                try {\n` +
         `                    const tools = pi.getActiveTools();\n` +
-        `                    const available = tools.includes('syncboard');\n` +
+        `                    const available = tools.includes('syncboard_publish');\n` +
         `                    if (available !== previous) {\n` +
         `                        fs.appendFileSync(syncLog, JSON.stringify({ available, tools, at: Date.now() }) + '\\n');\n` +
         `                        previous = available;\n` +
@@ -561,14 +560,14 @@ writeFileSync(
         `const settled = (n) => read(process.env.PROBE_LOG).split('\\n').filter((line) => { try { return JSON.parse(line).ev === 'agent_settled'; } catch { return false; } }).length >= n;\n` +
         `async function main() {\n` +
         `    await waitFor(() => fs.existsSync(process.env.SYNCBOARD_READY), 60000, 'bridge readiness');\n` +
-        `    process.stdout.write('Save the item to Syncboard, then list the board.\\r');\n` +
+        `    process.stdout.write('Publish the item to Syncboard, then subscribe to its topic.\\r');\n` +
         `    await waitFor(() => state().roundOne === true && settled(1), 90000, 'first tool turn');\n` +
         `    fs.writeFileSync(process.env.SYNCBOARD_DROP_REQUEST, 'ready');\n` +
         `    await waitFor(() => fs.existsSync(process.env.SYNCBOARD_DROP_DONE), 30000, 'bridge drop');\n` +
         `    await waitFor(() => seq([true, false]), 30000, 'tool withdrawal');\n` +
         `    await waitFor(() => fs.existsSync(process.env.SYNCBOARD_RESUME_DONE), 30000, 'bridge resume');\n` +
         `    await waitFor(() => seq([true, false, true]), 30000, 'tool re-exposure');\n` +
-        `    process.stdout.write('List the saved item from Syncboard.\\r');\n` +
+        `    process.stdout.write('Subscribe to that Syncboard topic again.\\r');\n` +
         `    await waitFor(() => state().roundTwo === true && settled(2), 90000, 'reconnected tool turn');\n` +
         `    fs.writeFileSync(process.env.SYNCBOARD_WRITER_DONE, JSON.stringify({ ok: true }));\n` +
         `    process.stdout.write('\\x03\\x03');\n` +
@@ -1050,7 +1049,7 @@ for (const version of versions) {
         if (!view.runtimeId) fail(version.name, 'runtime id missing');
         if (
             (view.caps || []).join(',') !==
-            'pi.compact.v1,pi.context.v1,pi.lifecycle.v1,pi.models.v1,pi.skills.v1,pi.syncboard.v1,pi.thinking.v1,pi.transcript-search.v2'
+            'pi.compact.v1,pi.context.v1,pi.lifecycle.v1,pi.models.v1,pi.skills.v1,pi.syncboard.topics.v1,pi.syncboard.v1,pi.thinking.v1,pi.transcript-search.v2'
         ) {
             fail(version.name, 'accepted caps', (view.caps || []).join(','));
         }
@@ -1362,8 +1361,14 @@ for (const version of versions) {
                         'Syncboard availability transitions',
                         JSON.stringify(records),
                     );
+                if (
+                    records.some((record) => record.tools.includes('syncboard'))
+                )
+                    fail(
+                        version.name,
+                        'legacy Syncboard tool remained exposed',
+                    );
                 const syncboardTools = [
-                    'syncboard',
                     'syncboard_publish',
                     'syncboard_subscribe',
                 ];
@@ -1759,7 +1764,7 @@ for (const version of versions) {
                 }
                 if (
                     (tuiView.caps || []).join(',') !==
-                    'pi.attachments.v3,pi.compact.v1,pi.context.v1,pi.history.v1,pi.lifecycle.v1,pi.models.v1,pi.reload.v1,pi.skills.v1,pi.state.v2,pi.syncboard.v1,pi.terminal-refresh.v1,pi.thinking.v1,pi.transcript-search.v2'
+                    'pi.attachments.v3,pi.compact.v1,pi.context.v1,pi.history.v1,pi.lifecycle.v1,pi.models.v1,pi.reload.v1,pi.skills.v1,pi.state.v2,pi.syncboard.topics.v1,pi.syncboard.v1,pi.terminal-refresh.v1,pi.thinking.v1,pi.transcript-search.v2'
                 ) {
                     fail(
                         version.name,
@@ -1797,5 +1802,5 @@ if (failures.length > 0) {
 }
 rmSync(tmp, { recursive: true, force: true });
 console.log(
-    'pi-phi-hosts: both pinned hosts load, identify, execute Syncboard, withdraw/re-expose all three Syncboard tools, prove Reload/getBranch/history/repaint, and retain interactive history, Reload and terminal-refresh capabilities, and native image dispatch; fallback runs contained',
+    'pi-phi-hosts: both pinned hosts load, identify, execute Syncboard, withdraw/re-expose both Syncboard topic tools, prove Reload/getBranch/history/repaint, and retain interactive history, Reload and terminal-refresh capabilities, and native image dispatch; fallback runs contained',
 );

@@ -27,6 +27,7 @@ type syncboardGate struct {
 }
 
 type testSyncboard struct {
+	server           *pibridge.Server
 	mu               sync.Mutex
 	messages         map[string]testSyncboardMessage
 	calls            int
@@ -35,8 +36,8 @@ type testSyncboard struct {
 	gate             *syncboardGate
 }
 
-func newTestSyncboard() *testSyncboard {
-	return &testSyncboard{messages: make(map[string]testSyncboardMessage)}
+func newTestSyncboard(server *pibridge.Server) *testSyncboard {
+	return &testSyncboard{server: server, messages: make(map[string]testSyncboardMessage)}
 }
 
 func (s *testSyncboard) holdNext() bool {
@@ -71,14 +72,14 @@ func (s *testSyncboard) inspect(key string) (testSyncboardMessage, bool) {
 	return message, ok
 }
 
-func (s *testSyncboard) handle(ctx context.Context, _ string, req *pibridgepb.SyncboardRequest) *pibridgepb.SyncboardResponse {
+func (s *testSyncboard) handle(ctx context.Context, process string, req *pibridgepb.SyncboardRequest) *pibridgepb.SyncboardResponse {
 	s.mu.Lock()
 	s.calls++
 	gate := s.gate
 	if gate != nil {
 		s.pending++
 	}
-	response := s.respondLocked(req)
+	response := s.respondLocked(process, req)
 	s.mu.Unlock()
 
 	if gate != nil {
@@ -107,7 +108,7 @@ func (s *testSyncboard) handle(ctx context.Context, _ string, req *pibridgepb.Sy
 	return response
 }
 
-func (s *testSyncboard) respondLocked(req *pibridgepb.SyncboardRequest) *pibridgepb.SyncboardResponse {
+func (s *testSyncboard) respondLocked(process string, req *pibridgepb.SyncboardRequest) *pibridgepb.SyncboardResponse {
 	response := func(status int, body []byte) *pibridgepb.SyncboardResponse {
 		return &pibridgepb.SyncboardResponse{
 			Outcome:    pibridgepb.SyncboardOutcome_SYNCBOARD_OUTCOME_HTTP_RESPONSE,
@@ -116,6 +117,16 @@ func (s *testSyncboard) respondLocked(req *pibridgepb.SyncboardRequest) *pibridg
 		}
 	}
 	switch req.GetOperation() {
+	case pibridgepb.SyncboardOperation_SYNCBOARD_OPERATION_SUBSCRIBE:
+		epoch := s.server.SyncboardTopicEpoch()
+		_, seq, err := s.server.BindSyncboardTopic(process, epoch)
+		if err != nil {
+			return &pibridgepb.SyncboardResponse{Outcome: pibridgepb.SyncboardOutcome_SYNCBOARD_OUTCOME_NOT_SENT, Reason: pibridge.SyncboardReasonUnavailable}
+		}
+		body, _ := json.Marshal(map[string]string{"topic": req.GetKey()})
+		res := response(http.StatusOK, body)
+		res.CoordinatorEpoch, res.TopicBindingSeq = epoch, seq
+		return res
 	case pibridgepb.SyncboardOperation_SYNCBOARD_OPERATION_LIST:
 		messages := make([]testSyncboardMessage, 0, len(s.messages))
 		for _, message := range s.messages {

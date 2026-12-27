@@ -130,7 +130,10 @@ func normalizeSyncboardResponse(id string, req *pibridgepb.SyncboardRequest, res
 				!validSyncboardSubscribeRefusal(res, req) {
 				return unknown(SyncboardReasonInvalidResponse)
 			}
-			return res
+			return &pibridgepb.SyncboardResponse{
+				RequestId: id, Outcome: res.GetOutcome(), HttpStatus: res.GetHttpStatus(),
+				Reason: res.GetReason(), Refusal: res.GetRefusal(),
+			}
 		}
 		if res.GetHttpStatus() != 0 || len(res.GetBodyJson()) != 0 || !syncboardReasonAllowed(res.GetReason()) ||
 			res.GetCoordinatorEpoch() != "" || res.GetRefusal() != pibridgepb.SyncboardRefusal_SYNCBOARD_REFUSAL_UNSPECIFIED || res.GetTopicBindingSeq() != 0 {
@@ -164,7 +167,11 @@ func normalizeSyncboardResponse(id string, req *pibridgepb.SyncboardRequest, res
 				res.GetTopicBindingSeq() == 0 || !validSyncboardSubscribeBody(req, res.GetBodyJson()) {
 				return unknown(SyncboardReasonInvalidResponse)
 			}
-			return res
+			return &pibridgepb.SyncboardResponse{
+				RequestId: id, Outcome: res.GetOutcome(), HttpStatus: status,
+				BodyJson:         append([]byte(nil), res.GetBodyJson()...),
+				CoordinatorEpoch: res.GetCoordinatorEpoch(), TopicBindingSeq: res.GetTopicBindingSeq(),
+			}
 		}
 		if res.GetCoordinatorEpoch() != "" || res.GetRefusal() != pibridgepb.SyncboardRefusal_SYNCBOARD_REFUSAL_UNSPECIFIED || res.GetTopicBindingSeq() != 0 {
 			return unknown(SyncboardReasonInvalidResponse)

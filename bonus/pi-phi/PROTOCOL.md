@@ -80,7 +80,7 @@ Runtime identity binds `(generation, runtime_id, session_id)`:
 | `pi.compact.v1`   | Native compaction on explicit user action        |
 | `pi.reload.v1`    | Native `/reload` dispatch from an interactive editor |
 | `pi.skills.v1`    | On-demand skill list and skill invocation        |
-| `pi.syncboard.v1` | Direct Pi tool for the owning Phi Syncboard      |
+| `pi.syncboard.v1` | Native Syncboard requests to the owning Phi      |
 | `pi.attachments.v3` | Explicit user-triggered attachment prompt dispatch |
 | `pi.state.v2` | Read-only live identity and readiness refresh |
 | `pi.terminal-refresh.v1` | Live TUI repaint without a history replay |
@@ -222,32 +222,28 @@ admission, drop, and timeout semantics match history
 reads; Phi shows the picker only while the capability is live and
 shows nothing at all without it.
 
-## Native Syncboard tool
+## Native Syncboard tools
 
-`pi.syncboard.v1` is advertised only when the Phi extension owns the legacy
-`syncboard` tool registration. `pi.syncboard.topics.v1` is advertised only
-when the host has a configured topic engine. Phi negotiates each capability
-only when its own feature is available. Pi keeps the tool hidden until Phi accepts
-the capability, withdraws it when the stream loses availability, and checks
-availability again before each call. Without the bridge or capability, Pi
-keeps its existing tools and behavior.
+`syncboard_publish` and `syncboard_subscribe` replace the `syncboard` tool.
+Pi advertises `pi.syncboard.v1` only if the extension can register both
+names. `pi.syncboard.topics.v1` also requires the host message API.
+Pi exposes the pair only after Phi accepts both capabilities. It withdraws
+both tools on disconnect and checks availability again before dispatch.
 
 Pi sends `SyncboardRequest` (field 26) with a canonical positive decimal
 request ID. Phi answers `SyncboardResponse` (field 23) with the same ID.
 The request contains only an operation and operation data. It never names
 a coordinator URL. Phi reads its own current `sync_coordinator` setting for
-each call. A changed setting takes effect on the next call. An unset setting
+each call. A target change requires a Phi restart. An unset setting
 uses the owning Phi store directly. Phi also dispatches directly when a
 configured root `http` URL uses a literal IP address and port equal to the
 published listener address. It does not resolve hostnames. HTTPS, hostnames,
 path prefixes, wildcard listeners, other ports, and other addresses keep the
 HTTP path.
 
-The tool supports `list`, `get`, `upsert`, and `delete`. List returns board
-messages. Get returns the message or `{found:false,key}` for HTTP 404. Upsert
-stores the JSON value as the message value and returns the message. Delete
-returns `{deleted:true,key,already_absent:false}` for HTTP 200 and
-`{deleted:true,key,already_absent:true}` for HTTP 404. Phi rejects invalid
+The native wire protocol retains `list`, `get`, `upsert`, and `delete`.
+Publish uses `upsert`. The model has no list, get, or delete tool.
+Use REST to inspect or delete a row. Phi rejects invalid
 input before dispatch. The caller must not retry a mutation when the outcome
 is unknown. Read the key after reconnection before deciding what to do.
 

@@ -4,6 +4,7 @@ import { createConnection, createServer } from 'node:net';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { startPhi, type PhiServer } from './_server.js';
 import {
+    checkSyncboardReadsAndDeletes,
     readSyncboardObserver,
     seedSyncboardPi,
     startSyncboardProvider,
@@ -209,26 +210,26 @@ test('real Pi routes to its own coordinator; switching requires a Phi restart', 
 
         const [promptA, promptB] = await Promise.all([
             request.post(`${ownerA.url}/api/terminals/${paneA}/input`, {
-                data: { text: `Upsert ${SYNCBOARD_KEY}, then list Syncboard.` },
+                data: { text: `Publish ${SYNCBOARD_KEY} to Syncboard.` },
             }),
             request.post(`${ownerB.url}/api/terminals/${paneB}/input`, {
-                data: { text: `Upsert ${SYNCBOARD_KEY}, then list Syncboard.` },
+                data: { text: `Publish ${SYNCBOARD_KEY} to Syncboard.` },
             }),
         ]);
         expect(promptA.status()).toBe(204);
         expect(promptB.status()).toBe(204);
         await Promise.all([
-            providerA.waitForRequestCount(3, 30_000),
-            providerB.waitForRequestCount(3, 30_000),
+            providerA.waitForRequestCount(2, 30_000),
+            providerB.waitForRequestCount(2, 30_000),
         ]);
         await expect
             .poll(() => providerA.resultChecks(), { timeout: 10_000 })
-            .toMatchObject({ upsert: true, list: true, error: '' });
+            .toMatchObject({ upsert: true, error: '' });
         await expect
             .poll(() => providerB.resultChecks(), { timeout: 10_000 })
-            .toMatchObject({ upsert: true, list: true, error: '' });
-        expect(providerA.requestCount()).toBe(3);
-        expect(providerB.requestCount()).toBe(3);
+            .toMatchObject({ upsert: true, error: '' });
+        expect(providerA.requestCount()).toBe(2);
+        expect(providerB.requestCount()).toBe(2);
 
         const changedKey = 'pi-native-syncboard-owner-a-after-switch';
         const changedValue = {
@@ -268,13 +269,12 @@ test('real Pi routes to its own coordinator; switching requires a Phi restart', 
         };
         const refusedSteps: SyncboardFollowupStep[] = [
             {
-                operation: 'list',
+                operation: 'subscribe',
                 expectedKey: SYNCBOARD_KEY,
-                expectedNotSent: 'invalid-config',
+                expectedNotSent: 'unavailable',
             },
             {
-                operation: 'upsert',
-                key: changedKey,
+                operation: 'publish',
                 value: changedValue,
                 expectedKey: changedKey,
                 expectedNotSent: 'invalid-config',
@@ -299,7 +299,7 @@ test('real Pi routes to its own coordinator; switching requires a Phi restart', 
                 `${ownerA.url}/api/terminals/${paneA}/input`,
                 {
                     data: {
-                        text: 'List Syncboard, then upsert the new owner key.',
+                        text: 'Subscribe to the first topic, then publish the new owner key.',
                     },
                 },
             );
@@ -318,40 +318,9 @@ test('real Pi routes to its own coordinator; switching requires a Phi restart', 
 
         const restartSteps: SyncboardFollowupStep[] = [
             {
-                operation: 'list',
-                expectedKey: SYNCBOARD_KEY,
-                expectedValue: OWNER_B_VALUE,
-            },
-            {
-                operation: 'upsert',
-                key: changedKey,
+                operation: 'publish',
+                expectedKey: changedKey,
                 value: changedValue,
-                expectedKey: changedKey,
-                expectedValue: changedValue,
-            },
-            {
-                operation: 'get',
-                key: changedKey,
-                expectedKey: changedKey,
-                expectedValue: changedValue,
-            },
-            {
-                operation: 'get',
-                key: `${changedKey}-missing`,
-                expectedKey: `${changedKey}-missing`,
-                expectedFound: false,
-            },
-            {
-                operation: 'delete',
-                key: changedKey,
-                expectedKey: changedKey,
-                expectedAlreadyAbsent: false,
-            },
-            {
-                operation: 'delete',
-                key: changedKey,
-                expectedKey: changedKey,
-                expectedAlreadyAbsent: true,
             },
         ];
         const providerAfterRestart = await startSyncboardProvider({
@@ -382,11 +351,16 @@ test('real Pi routes to its own coordinator; switching requires a Phi restart', 
             fixtureA.observerPath,
             observerOffset,
         );
+        const afterRestart = await request.get(
+            `${ownerA.url}/api/sync/messages`,
+        );
+        expect(afterRestart.status()).toBe(200);
+        expect(await afterRestart.json()).toEqual(boardB);
         const restartedPrompt = await request.post(
             `${ownerA.url}/api/terminals/${restartedPane}/input`,
             {
                 data: {
-                    text: 'List Syncboard, then upsert, read, and delete the new owner key.',
+                    text: 'Publish the new owner key.',
                 },
             },
         );
@@ -403,7 +377,13 @@ test('real Pi routes to its own coordinator; switching requires a Phi restart', 
             1 + restartSteps.length,
         );
         expect(relayB.connections()).toBeGreaterThan(contactsBeforeRestart);
-        expect(providerB.requestCount()).toBe(3);
+        await checkSyncboardReadsAndDeletes(
+            request,
+            ownerA.url,
+            changedKey,
+            changedValue,
+        );
+        expect(providerB.requestCount()).toBe(2);
         const [configBResponse, bridgeBAfterSwitch] = await Promise.all([
             request.get(`${ownerB.url}/api/config`),
             paneBridge(request, ownerB.url, paneB),
