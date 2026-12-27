@@ -577,6 +577,11 @@ func (c *syncTopicPeerClient) RetireOwner(owner pibridge.SyncboardOwner, epoch s
 	if c.pending != nil && c.pending.action == "register" && c.pending.owner == wire {
 		c.pending.retired = true
 	}
+	for id, owner := range c.batches {
+		if owner == wire {
+			delete(c.batches, id)
+		}
+	}
 	for intentKey, intent := range c.intents {
 		if intent.owner == wire {
 			delete(c.intents, intentKey)
@@ -705,7 +710,14 @@ func (c *syncTopicPeerClient) handleBatch(frame *syncTopicPeerFrame) {
 		c.mu.Unlock()
 		return
 	}
-	if len(c.batches) >= maxSyncTopicPeerBatches {
+	// Retrying a charged head needs no new slot. Never reassign its ACK
+	// route to a different owner.
+	if owner, exists := c.batches[frame.BatchID]; exists {
+		if owner != *frame.Owner {
+			c.mu.Unlock()
+			return
+		}
+	} else if len(c.batches) >= maxSyncTopicPeerBatches {
 		c.mu.Unlock()
 		return
 	}

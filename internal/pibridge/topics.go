@@ -59,6 +59,7 @@ type SyncboardTopicPush struct {
 type pendingTopic struct {
 	notification *pibridgepb.SyncboardNotification
 	sentTo       *peer
+	inFlight     bool // queued or being written on sentTo
 }
 
 // EnableSyncboardTopics allows the topic subscription capability to be
@@ -126,7 +127,7 @@ func (s *Server) fenceSyncboardTopicEpoch(epoch, reason string, permanent bool) 
 		}
 		l.mu.Unlock()
 		if p != nil {
-			l.flushPendingTopics(p)
+			l.flushPendingTopics(p, nil)
 		}
 	}
 	return retirements
@@ -295,7 +296,13 @@ func (s *Server) SendSyncboardTopic(push SyncboardTopicPush) error {
 	if l.pendingTopics == nil {
 		l.pendingTopics = make(map[string]*pendingTopic, maxPendingTopics)
 	}
-	if _, exists := l.pendingTopics[push.BatchID]; !exists {
+	if entry := l.pendingTopics[push.BatchID]; entry != nil {
+		// Only a coordinator reoffer can retry a completed write. Keep the
+		// original notification and accept its ACK even if a retry cannot fit.
+		if entry.sentTo == p && !entry.inFlight {
+			entry.inFlight = sendTopicPush(p, l.paneID, l.processID, l.maxGen, entry.notification)
+		}
+	} else {
 		if len(l.pendingTopicOrder) >= maxPendingTopics {
 			l.mu.Unlock()
 			return ErrTopicBacklogFull
@@ -308,7 +315,7 @@ func (s *Server) SendSyncboardTopic(push SyncboardTopicPush) error {
 		l.pendingTopicOrder = append(l.pendingTopicOrder, push.BatchID)
 	}
 	l.mu.Unlock()
-	l.flushPendingTopics(p)
+	l.flushPendingTopics(p, nil)
 	return nil
 }
 
@@ -347,17 +354,22 @@ func (s *Server) RetireSyncboardTopics(owner SyncboardOwner, epoch, reason strin
 	p := l.peer
 	l.mu.Unlock()
 	if p != nil {
-		l.flushPendingTopics(p)
+		l.flushPendingTopics(p, nil)
 	}
 	return nil
 }
 
-func (l *lease) flushPendingTopics(p *peer) {
+func (l *lease) flushPendingTopics(p *peer, written *pibridgepb.SyncboardNotification) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if p == nil || l.peer != p || l.state != leaseLive ||
 		!slices.Contains(l.caps, CapabilitySyncboardTopics) {
 		return
+	}
+	if written != nil && written.GetTopic() != "" {
+		if entry := l.pendingTopics[written.GetMessageId()]; entry != nil && entry.notification == written && entry.sentTo == p {
+			entry.inFlight = false
+		}
 	}
 	if l.topicRetired != nil && l.topicRetiredSentTo != p {
 		if !sendTopicRetired(p, l.paneID, l.processID, l.maxGen, l.topicRetired) {
@@ -374,6 +386,7 @@ func (l *lease) flushPendingTopics(p *peer) {
 			return
 		}
 		entry.sentTo = p
+		entry.inFlight = true
 	}
 }
 
@@ -392,8 +405,6 @@ func sendTopicRetired(p *peer, pane, proc string, gen uint64, retired *pibridgep
 }
 
 func (s *Server) deliverSyncboardTopicAck(l *lease, p *peer, ack *pibridgepb.SyncboardPushAck) {
-	l.notifyMu.Lock()
-	defer l.notifyMu.Unlock()
 	l.mu.Lock()
 	if l.peer != p || l.state != leaseLive || p.generation != l.maxGen ||
 		!slices.Contains(l.caps, CapabilitySyncboardTopics) {

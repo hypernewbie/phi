@@ -71,7 +71,7 @@ type peer struct {
 
 	writerDone chan struct{}
 	// Installed before runWriter; called without the peer lock after progress.
-	onWritable func()
+	onWritable func(*pibridgepb.PhiToPi)
 }
 
 func newPeer(generation uint64, sessionID string, stream connectStream) *peer {
@@ -220,7 +220,7 @@ func (p *peer) runWriter() {
 				return
 			}
 			if p.onWritable != nil {
-				p.onWritable()
+				p.onWritable(msg)
 			}
 		case <-p.stream.Context().Done():
 			p.closeWith(codes.Canceled, "stream context done")

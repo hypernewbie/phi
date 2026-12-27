@@ -6,15 +6,11 @@ import type {
 /** Custom entry type for one topic batch. The host renders and models this. */
 export const SYNCBOARD_TOPIC_CUSTOM_TYPE = 'phi-syncboard-topic';
 
-/** Bound on remembered batch ids for duplicate replay suppression. */
-export const MAX_REMEMBERED_TOPIC_IDS = 1024;
-
 export interface SyncboardTopicState {
     activeEpoch: string;
     highestBinding: bigint;
     retiredThrough: bigint;
     lastSeq: bigint;
-    readonly seen: Set<string>;
 }
 
 export function freshSyncboardTopicState(): SyncboardTopicState {
@@ -23,7 +19,6 @@ export function freshSyncboardTopicState(): SyncboardTopicState {
         highestBinding: 0n,
         retiredThrough: 0n,
         lastSeq: 0n,
-        seen: new Set(),
     };
 }
 
@@ -37,10 +32,7 @@ export function activateSyncboardTopic(
     if (binding < state.highestBinding) return false;
     if (binding === state.highestBinding && epoch !== state.activeEpoch)
         return false;
-    if (epoch !== state.activeEpoch) {
-        state.lastSeq = 0n;
-        state.seen.clear();
-    }
+    if (epoch !== state.activeEpoch) state.lastSeq = 0n;
     state.activeEpoch = epoch;
     state.highestBinding = binding;
     return true;
@@ -78,27 +70,17 @@ export function createSyncboardTopicHandler(
     options: SyncboardTopicHandlerOptions,
 ): SyncboardTopicHandler {
     const { state } = options;
-    const remember = (id: string): void => {
-        state.seen.add(id);
-        if (state.seen.size > MAX_REMEMBERED_TOPIC_IDS) {
-            const oldest = state.seen.values().next().value;
-            if (oldest !== undefined) state.seen.delete(oldest);
-        }
-    };
     return {
         accept(notification: SyncboardNotification): void {
             const id = notification.messageId;
             const epoch = notification.coordinatorEpoch;
             const seq = notification.seq ?? 0n;
-            if (!id || !notification.topic || !epoch) return;
-            if (state.seen.has(id)) {
-                options.ack(seq, id, epoch);
-                return;
-            }
+            if (!id || !notification.topic || seq <= 0n) return;
             if (!state.activeEpoch || epoch !== state.activeEpoch) return;
             if (state.highestBinding <= state.retiredThrough) return;
+            // Only the FIFO head can be in flight. Within this binding the
+            // admitted sequence covers every retry, however late it arrives.
             if (seq <= state.lastSeq) {
-                remember(id);
                 options.ack(seq, id, epoch);
                 return;
             }
@@ -118,7 +100,6 @@ export function createSyncboardTopicHandler(
                 return;
             }
             state.lastSeq = seq;
-            remember(id);
             options.ack(seq, id, epoch);
         },
     };

@@ -641,7 +641,10 @@ func (s *Server) Connect(stream pibridgepb.Integration_ConnectServer) error {
 	}
 	oldPeer := l.peer
 	p := newPeer(gen, hello.GetSessionId(), stream)
-	p.onWritable = func() { l.flushPendingPushes(p); l.flushPendingTopics(p) }
+	p.onWritable = func(msg *pibridgepb.PhiToPi) {
+		l.flushPendingPushes(p)
+		l.flushPendingTopics(p, msg.GetSyncboardNotification())
+	}
 	l.peer = p
 	l.caps = l.caps[:0]
 	for c := range caps {
@@ -721,7 +724,7 @@ func (s *Server) Connect(stream pibridgepb.Integration_ConnectServer) error {
 	// The read loop starts after this, so no acknowledgement can arrive before
 	// the replay is queued and clear work ahead of its notification.
 	l.flushPendingPushes(p)
-	l.flushPendingTopics(p)
+	l.flushPendingTopics(p, nil)
 
 	for {
 		msg, err := p.recv()

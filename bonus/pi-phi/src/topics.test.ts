@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-    SyncboardNotification,
-    SyncboardTopicRetired,
-} from './gen/bridge.js';
+import { SyncboardNotification, SyncboardTopicRetired } from './gen/bridge.js';
 import {
     SYNCBOARD_TOPIC_CUSTOM_TYPE,
     activateSyncboardTopic,
@@ -126,6 +123,58 @@ describe('Syncboard topic binding', () => {
 });
 
 describe('Syncboard topic epoch dedupe', () => {
+    it('keeps the high-water mark through resubscribe and a delayed duplicate', () => {
+        const state = freshSyncboardTopicState();
+        const injected: string[] = [];
+        const acks: bigint[] = [];
+        const handler = createSyncboardTopicHandler({
+            state,
+            inject: (_type, text) => injected.push(text),
+            ack: (seq) => acks.push(seq),
+        });
+        activateSyncboardTopic(state, 'e1', 1n);
+        const first = 2n ** 53n;
+        const batch = (seq: bigint) =>
+            note(seq, `batch-${seq}`, 'e1', Buffer.from(String(seq)));
+        for (let i = 0n; i <= 257n; i++) handler.accept(batch(first + i));
+        expect(activateSyncboardTopic(state, 'e1', 1n)).toBe(true);
+        handler.accept(batch(first));
+        expect(injected).toHaveLength(258);
+        expect(injected.at(-1)).toBe(String(first + 257n));
+        expect(acks).toHaveLength(259);
+        expect(acks.at(-1)).toBe(first);
+        expect(state.lastSeq).toBe(first + 257n);
+    });
+
+    it('never ACKs a seen ID after retirement or under a different epoch', () => {
+        const state = freshSyncboardTopicState();
+        const injected: string[] = [];
+        const acks: string[] = [];
+        const handler = createSyncboardTopicHandler({
+            state,
+            inject: (_type, text) => injected.push(text),
+            ack: (_seq, _id, epoch) => acks.push(epoch),
+        });
+        activateSyncboardTopic(state, 'e1', 1n);
+        const old = note(1n, 'batch', 'e1', Buffer.from('old'));
+        handler.accept(old);
+        // The first marker and the next subscribe response were lost.
+        const marker = SyncboardTopicRetired.create({
+            retiredEpoch: 'e2',
+            throughBindingSeq: 2n,
+        });
+        retireSyncboardTopics(state, marker);
+        handler.accept(old);
+        expect(activateSyncboardTopic(state, 'e2', 2n)).toBe(false);
+        expect(activateSyncboardTopic(state, 'e3', 3n)).toBe(true);
+        retireSyncboardTopics(state, marker);
+        handler.accept(note(1n, 'batch', 'e3', Buffer.from('new')));
+        handler.accept(old);
+        handler.accept(note(0n, 'zero', 'e3', Buffer.from('invalid')));
+        expect(injected).toEqual(['old', 'new']);
+        expect(acks).toEqual(['e1', 'e3']);
+    });
+
     it('does not treat a reused batch id as a duplicate across an epoch change', () => {
         const state = freshSyncboardTopicState();
         activateSyncboardTopic(state, 'e1', 1n);
@@ -136,13 +185,9 @@ describe('Syncboard topic epoch dedupe', () => {
             inject: (_type, content) => injected.push(content),
             ack: (seq, id, epoch) => acks.push([seq, id, epoch]),
         });
-        handler.accept(
-            note(1n, 'batch-1', 'e1', Buffer.from('old')),
-        );
+        handler.accept(note(1n, 'batch-1', 'e1', Buffer.from('old')));
         activateSyncboardTopic(state, 'e2', 2n);
-        handler.accept(
-            note(1n, 'batch-1', 'e2', Buffer.from('new')),
-        );
+        handler.accept(note(1n, 'batch-1', 'e2', Buffer.from('new')));
         expect(injected).toEqual(['old', 'new']);
         expect(acks).toHaveLength(2);
     });

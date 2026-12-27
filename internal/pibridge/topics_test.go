@@ -6,6 +6,7 @@ import (
 	"time"
 
 	pibridgepb "github.com/hypernewbie/phi/internal/pibridge/pb"
+	"google.golang.org/grpc/codes"
 )
 
 func TestCoordinatorEpochChangeFencesExistingBindings(t *testing.T) {
@@ -85,10 +86,11 @@ func TestSyncTopicRetainsUnderTransportQueuePressure(t *testing.T) {
 		}
 	}
 	owner := SyncboardOwner{PaneID: "pane", ProcessID: "proc", RuntimeID: "rt", SessionID: "s", Generation: 1}
-	if err := s.SendSyncboardTopic(SyncboardTopicPush{
+	push := SyncboardTopicPush{
 		Owner: owner, Seq: 1, Topic: "alerts", Epoch: "epoch-1",
 		Value: []byte("complete"), BatchID: "batch-1",
-	}); err != nil {
+	}
+	if err := s.SendSyncboardTopic(push); err != nil {
 		t.Fatalf("queue pressure dropped the retained topic: %v", err)
 	}
 	if got := l.pendingTopicCount(); got != 1 {
@@ -100,28 +102,54 @@ func TestSyncTopicRetainsUnderTransportQueuePressure(t *testing.T) {
 	if sent != nil {
 		t.Fatal("topic was marked sent while the transport queue was full")
 	}
-	// Drain the queue, then the retained head must flush without a new post.
-	go p.runWriter()
-	close(bs.release)
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		p.mu.Lock()
-		outstanding := p.outstanding
-		p.mu.Unlock()
-		if outstanding == 0 {
-			break
+	// Writer progress must flush the retained head without a new post.
+	written := make(chan *pibridgepb.SyncboardNotification)
+	resume := make(chan struct{})
+	p.onWritable = func(msg *pibridgepb.PhiToPi) {
+		n := msg.GetSyncboardNotification()
+		l.flushPendingTopics(p, n)
+		if n != nil {
+			select {
+			case written <- n:
+			case <-p.done:
+			}
+			select {
+			case <-resume:
+			case <-p.done:
+			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("transport queue did not drain")
-		}
-		time.Sleep(time.Millisecond)
 	}
-	l.flushPendingTopics(p)
-	l.mu.Lock()
-	sent = l.pendingTopics["batch-1"].sentTo
-	l.mu.Unlock()
-	if sent != p {
-		t.Fatal("retained topic did not flush after transport pressure cleared")
+	go p.runWriter()
+	defer func() { p.closeWith(codes.Canceled, "test done"); <-p.writerDone }()
+	close(bs.release)
+	receive := func() *pibridgepb.SyncboardNotification {
+		t.Helper()
+		select {
+		case n := <-written:
+			return n
+		case <-time.After(2 * time.Second):
+			t.Fatal("retained topic was not written")
+			return nil
+		}
+	}
+	first := receive()
+	if len(p.sendCh) != 0 {
+		t.Fatal("writer progress alone queued a duplicate")
+	}
+	// The writer is paused. Two reoffers must use one queue slot and
+	// resend the original retained bytes, not the new caller's slice.
+	push.Value[0] = 'X'
+	for range 2 {
+		if err := s.SendSyncboardTopic(push); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(p.sendCh) != 1 || l.pendingTopicCount() != 1 {
+		t.Fatal("reoffers did not coalesce into one retained retry")
+	}
+	close(resume)
+	if n := receive(); n != first || string(n.GetValue()) != "complete" {
+		t.Fatal("retry changed the original notification")
 	}
 }
 
@@ -260,6 +288,10 @@ func TestSyncTopicDeliveryWaitsForHostACKAndDeduplicates(t *testing.T) {
 	defer cleanup()
 	s.EnableSyncboardTopics(true)
 	s.SetSyncboardTopicEpoch("epoch-1")
+	acked := make(chan bool, 1)
+	s.SetSyncboardTopicAckHandler(func(owner SyncboardOwner, epoch string, seq uint64, id string) {
+		acked <- epoch == "epoch-1" && seq == 9 && id == "batch-1" && owner.PaneID == "pane-topic"
+	})
 	stream, proc, _, cancel := openLeaseStream(t, s, sock, "pane-topic", CapabilityLifecycle, CapabilitySyncboardTopics)
 	defer cancel()
 	owner, seq, err := s.BindSyncboardTopic(proc, "epoch-1")
@@ -312,14 +344,43 @@ func TestSyncTopicDeliveryWaitsForHostACKAndDeduplicates(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if leaseFor(t, s, "pane-topic").pendingTopicCount() == 0 {
-			return
+	select {
+	case valid := <-acked:
+		if !valid || leaseFor(t, s, "pane-topic").pendingTopicCount() != 0 {
+			t.Fatal("only the matching host ACK may release the topic batch")
 		}
-		time.Sleep(5 * time.Millisecond)
+	case <-time.After(2 * time.Second):
+		t.Fatal("matching host ACK did not release the topic batch")
 	}
-	t.Fatal("matching host ACK did not release the topic batch")
+}
+
+func TestSyncTopicAckCallbackRunsOutsideBridgeLocks(t *testing.T) {
+	s, l, owner := topicAdmissionFixture()
+	p := newPeer(owner.Generation, owner.SessionID, nil)
+	l.peer = p
+	push := SyncboardTopicPush{Owner: owner, Seq: 1, Topic: "alerts", Epoch: "epoch", BatchID: "batch"}
+	if err := s.SendSyncboardTopic(push); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	s.SetSyncboardTopicAckHandler(func(got SyncboardOwner, epoch string, seq uint64, id string) {
+		called = true
+		if got != owner || epoch != push.Epoch || seq != push.Seq || id != push.BatchID {
+			t.Fatal("ACK lost its captured identity")
+		}
+		if !l.notifyMu.TryLock() {
+			t.Fatal("ACK callback holds the notification lock")
+		}
+		l.notifyMu.Unlock()
+		if !l.mu.TryLock() {
+			t.Fatal("ACK callback holds the lease lock")
+		}
+		l.mu.Unlock()
+	})
+	s.deliverSyncboardTopicAck(l, p, &pibridgepb.SyncboardPushAck{Seq: push.Seq, MessageId: push.BatchID, CoordinatorEpoch: push.Epoch})
+	if !called {
+		t.Fatal("matching ACK was not published")
+	}
 }
 
 func recvTopicRetired(t *testing.T, stream pibridgepb.Integration_ConnectClient) *pibridgepb.SyncboardTopicRetired {

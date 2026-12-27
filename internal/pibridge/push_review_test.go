@@ -30,7 +30,7 @@ func TestPushWriterProgressDrainsBacklogWithoutReconnect(t *testing.T) {
 	p := newPeer(1, "session", stream)
 	l := &lease{paneID: "pane", processID: "process", state: leaseLive, peer: p,
 		maxGen: 1, caps: []string{CapabilitySyncboardPush}}
-	p.onWritable = func() { l.flushPendingPushes(p) }
+	p.onWritable = func(*pibridgepb.PhiToPi) { l.flushPendingPushes(p) }
 	s := &Server{reg: newRegistry()}
 	s.reg.byPane["pane"] = l
 	for i := 0; i < maxPendingPushes; i++ {
