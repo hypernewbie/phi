@@ -94,6 +94,8 @@ type registry struct {
 	mu        sync.Mutex
 	byProcess map[string]*lease
 	byPane    map[string]*lease
+	// Leases with an issued binding, including marker-only leases.
+	topicOwners int
 }
 
 func newRegistry() *registry {
@@ -161,6 +163,9 @@ func (r *registry) revoke(processID string) *SyncboardTopicRetirement {
 	}
 	l.mu.Lock()
 	delete(r.byProcess, processID)
+	if l.topicNextBinding != 0 {
+		r.topicOwners--
+	}
 	if cur, paneOK := r.byPane[l.paneID]; paneOK && cur == l {
 		delete(r.byPane, l.paneID)
 	}

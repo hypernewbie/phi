@@ -135,6 +135,34 @@ func (n syncTopicNativeFixture) assertFencedFor(t *testing.T, app *Server, bindi
 	}
 }
 
+func TestSyncTopicSupersededSubscribeCannotReportSuccess(t *testing.T) {
+	withTempConfig(t)
+	app := testServer
+	native := startSyncTopicNative(t, app)
+	app.bridge.SetSyncboardTopicSubscriber(func(pibridge.SyncboardOwner, string) error {
+		// The registration completed, but its result has not reached the writer.
+		app.bridge.SetSyncboardTopicEpoch("replacement")
+		return nil
+	})
+	native.send(t, &pibridgepb.PiToPhi{Payload: &pibridgepb.PiToPhi_SyncboardRequest{SyncboardRequest: &pibridgepb.SyncboardRequest{
+		RequestId: "1", Operation: pibridgepb.SyncboardOperation_SYNCBOARD_OPERATION_SUBSCRIBE, Key: "alerts",
+	}}})
+	frame, err := native.stream.Recv()
+	if err != nil || frame.GetSyncboardTopicRetired().GetThroughBindingSeq() != 1 {
+		t.Fatal("missing retirement marker before the superseded result")
+	}
+	frame, err = native.stream.Recv()
+	result := frame.GetSyncboardResponse()
+	if err != nil || result.GetRequestId() != "1" || result.GetOutcome() != pibridgepb.SyncboardOutcome_SYNCBOARD_OUTCOME_UNKNOWN ||
+		result.GetHttpStatus() != 0 || result.GetCoordinatorEpoch() != "" || result.GetTopicBindingSeq() != 0 || len(result.GetBodyJson()) != 0 {
+		t.Fatal("superseded subscribe did not return an unbound unknown outcome")
+	}
+	fresh := native.subscribe(t, "2")
+	if fresh.GetHttpStatus() != 200 || fresh.GetCoordinatorEpoch() != "replacement" || fresh.GetTopicBindingSeq() != 2 {
+		t.Fatal("unchanged owner could not explicitly subscribe in the new epoch")
+	}
+}
+
 func TestSyncTopicLiveRoleChangeFencesNativeBinding(t *testing.T) {
 	withTempConfig(t)
 	app := testServer

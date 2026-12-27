@@ -20,6 +20,7 @@ var (
 
 const (
 	CapabilitySyncboardTopics = "pi.syncboard.topics.v1"
+	maxTopicOwners            = 1024
 	maxPendingTopics          = 32
 	maxTopicIDBytes           = 128
 )
@@ -199,9 +200,20 @@ func (s *Server) BindSyncboardTopic(processID, epoch string) (SyncboardOwner, ui
 		RuntimeID: l.runtimeID, SessionID: l.sessionID,
 		Generation: l.maxGen,
 	}
+	if !l.queueTopicRetirementLocked(l.peer) {
+		return SyncboardOwner{}, 0, ErrTopicUnavailable
+	}
 	if l.topicEpoch != epoch {
 		if l.topicNextBinding == math.MaxUint64 {
 			return SyncboardOwner{}, 0, ErrTopicBacklogFull
+		}
+		// The process keeps its slot across epochs and reconnects. Only
+		// revoking the lease releases the counter and cumulative marker.
+		if l.topicNextBinding == 0 {
+			if s.reg.topicOwners >= maxTopicOwners {
+				return SyncboardOwner{}, 0, ErrTopicBacklogFull
+			}
+			s.reg.topicOwners++
 		}
 		l.topicNextBinding++
 		l.topicBinding = l.topicNextBinding
@@ -332,13 +344,15 @@ func (s *Server) RetireSyncboardTopics(owner SyncboardOwner, epoch, reason strin
 		return ErrTopicUnavailable
 	}
 	l.mu.Lock()
-	if l.processID != owner.ProcessID {
+	if l.processID != owner.ProcessID || through > l.topicNextBinding {
 		l.mu.Unlock()
 		return ErrTopicUnavailable
 	}
-	if through > l.topicRetiredThrough {
-		l.topicRetiredThrough = through
+	if through <= l.topicRetiredThrough {
+		l.mu.Unlock()
+		return nil
 	}
+	l.topicRetiredThrough = through
 	// A delayed marker may only cancel work covered by its binding. A newer
 	// explicit subscribe keeps its pending batches. The binding itself stays
 	// recorded so the same native generation cannot resubscribe in this epoch;
@@ -359,6 +373,18 @@ func (s *Server) RetireSyncboardTopics(owner SyncboardOwner, epoch, reason strin
 	return nil
 }
 
+// Order the cumulative marker before new bindings and their notifications.
+func (l *lease) queueTopicRetirementLocked(p *peer) bool {
+	if l.topicRetired == nil || l.topicRetiredSentTo == p {
+		return true
+	}
+	if !sendTopicRetired(p, l.paneID, l.processID, l.maxGen, l.topicRetired) {
+		return false
+	}
+	l.topicRetiredSentTo = p
+	return true
+}
+
 func (l *lease) flushPendingTopics(p *peer, written *pibridgepb.SyncboardNotification) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -371,11 +397,8 @@ func (l *lease) flushPendingTopics(p *peer, written *pibridgepb.SyncboardNotific
 			entry.inFlight = false
 		}
 	}
-	if l.topicRetired != nil && l.topicRetiredSentTo != p {
-		if !sendTopicRetired(p, l.paneID, l.processID, l.maxGen, l.topicRetired) {
-			return
-		}
-		l.topicRetiredSentTo = p
+	if !l.queueTopicRetirementLocked(p) {
+		return
 	}
 	for _, id := range l.pendingTopicOrder {
 		entry := l.pendingTopics[id]

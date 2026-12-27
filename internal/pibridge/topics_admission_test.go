@@ -12,6 +12,7 @@ func topicAdmissionFixture() (*Server, *lease, SyncboardOwner) {
 		topicEpoch: "epoch", topicBinding: 1, topicNextBinding: 1, peer: &peer{},
 	}
 	s := &Server{reg: newRegistry(), syncboardTopicEpoch: "epoch"}
+	s.reg.topicOwners = 1
 	s.reg.byPane[l.paneID], s.reg.byProcess[l.processID] = l, l
 	owner := SyncboardOwner{PaneID: l.paneID, ProcessID: l.processID, RuntimeID: l.runtimeID, SessionID: l.sessionID, Generation: l.maxGen}
 	return s, l, owner

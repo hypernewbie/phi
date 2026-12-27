@@ -292,10 +292,11 @@ epoch.
 
 The host sends `SyncboardNotification` field 27 with `topic` field 7,
 `coordinator_epoch` field 8, a positive batch sequence, a batch ID, and the
-complete immutable batch text. Pi injects the text once, after the host
-acknowledges admission. It answers `SyncboardPushAck` field 29 with
-`coordinator_epoch` field 3, the same batch ID and sequence. A duplicate is
-acked without a second injection. A refusal, a replacement owner, a retired
+complete immutable batch text. Pi sends `SyncboardPushAck` field 29 only
+after the host accepts the input. The ACK includes `coordinator_epoch`
+field 3, the same batch ID and sequence. Phi retries an unacknowledged
+batch on the same stream without queuing a second copy during a write.
+Pi acknowledges a duplicate without a second injection. A refusal, a replacement owner, a retired
 binding, or an old epoch drops the batch without an ACK.
 
 `SyncboardTopicRetired` field 29 carries the retired epoch, a cumulative
@@ -303,6 +304,13 @@ binding, or an old epoch drops the batch without an ACK.
 sequence per owner and drops late batches and late results for retired
 bindings. A coordinator epoch change fences every old binding with a
 cumulative marker; a later explicit subscribe can bind the new epoch.
+Phi queues the marker before it issues a new binding. If the queue is full,
+Phi refuses the subscribe request. If retirement occurs before Phi queues
+a successful response, Phi reports an unknown outcome without a binding.
+
+Each Phi reserves at most 1024 native topic-owner slots. A process lease
+keeps its slot across reconnects and epoch changes, even when only the
+marker remains. Revoking the lease releases the slot.
 
 Topic limits: key 256 bytes, stored value 128 KiB, encoded batch text 64 KiB,
 native/peer frame 256 KiB, 1024 coordinator subscriptions, 1024 pending

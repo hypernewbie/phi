@@ -285,8 +285,20 @@ func (s *Server) receiveSyncboard(ctx context.Context, l *lease, p *peer, req *p
 			return
 		}
 		result := normalizeSyncboardResponse(req.GetRequestId(), validated, handler(work, process, validated))
-		if p.ctx.Err() != nil || !s.syncboardPeerCurrent(l, p) {
+		// Serialize the last binding check and bounded enqueue with native
+		// retirement. A completed registration can be superseded while the
+		// handler is running; it is no longer a usable subscription.
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if p.ctx.Err() != nil || l.peer != p || l.maxGen != generation || l.state == leaseRevoked {
 			return
+		}
+		if seq := result.GetTopicBindingSeq(); seq != 0 && (l.topicBinding != seq ||
+			l.topicEpoch != result.GetCoordinatorEpoch() || seq <= l.topicRetiredThrough) {
+			result = &pibridgepb.SyncboardResponse{
+				RequestId: req.GetRequestId(), Outcome: pibridgepb.SyncboardOutcome_SYNCBOARD_OUTCOME_UNKNOWN,
+				Reason: SyncboardReasonUnavailable,
+			}
 		}
 		p.sendSyncboardNonfatal(syncboardEnvelope(pane, process, generation, result))
 	}()
