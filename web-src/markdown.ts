@@ -4,6 +4,7 @@ import type { AppLike } from './types.js';
 import { relativeToCwd, escapeHtml } from './util.js';
 import {
     renderMarkdownSafe,
+    resolveRelative,
     rewriteRelativeImages,
     highlightCodeIn,
 } from './md-render.js';
@@ -105,11 +106,7 @@ export class MarkdownManager {
     _observedStore: any;
     _observedCwd: string;
     _listController: AbortController | null;
-    _listDeadlineTimer: ReturnType<typeof setTimeout> | null;
-    _listScopeAbort: (() => void) | null;
     _previewController: AbortController | null;
-    _previewDeadlineTimer: ReturnType<typeof setTimeout> | null;
-    _previewScopeAbort: (() => void) | null;
     _attention: Set<string>;
     _pathState: Map<
         string,
@@ -191,11 +188,7 @@ export class MarkdownManager {
         this._observedStore = (this.app as any)?.getActiveStore?.() ?? null;
         this._observedCwd = app.sessionsManager?.activeCWD || '';
         this._listController = null;
-        this._listDeadlineTimer = null;
-        this._listScopeAbort = null;
         this._previewController = null;
-        this._previewDeadlineTimer = null;
-        this._previewScopeAbort = null;
         this._attention = new Set();
         this._pathState = new Map();
         this._baselineReady = new Set();
@@ -497,15 +490,18 @@ export class MarkdownManager {
         const dirsKey = JSON.stringify(dirs);
         const contextGeneration = this._contextGeneration;
         if (scope?.aborted) return;
-        this._syncConfiguredDirs(dirs);
+        if (this._syncConfiguredDirs(dirs) && this._acceptedFiles) {
+            // A slow rescan must not leave removed groups actionable.
+            this._renderFileList(this._acceptedFiles, {
+                error: this._listError || undefined,
+            });
+        }
 
         const requestId = ++this.refreshRequestId;
         this._abortListing();
         const controller = new AbortController();
         this._listController = controller;
         const read = this._startReadDeadline(controller, scope);
-        this._listDeadlineTimer = read.timer;
-        this._listScopeAbort = read.detach;
 
         if (!silent && !this._acceptedFiles) {
             this._renderListStatus('loading', 'Scanning...');
@@ -534,7 +530,6 @@ export class MarkdownManager {
             try {
                 parsed = await res.json();
             } catch (error: any) {
-                if (read.elapsed()) throw new Error('Request timed out');
                 if (error?.name === 'AbortError') throw error;
                 throw new Error('Invalid markdown list response');
             }
@@ -557,10 +552,10 @@ export class MarkdownManager {
             this._renderFileList(files);
         } catch (e: any) {
             if (isStale()) return;
-            if (scope?.aborted) return;
             if (!read.elapsed() && e?.name === 'AbortError') return;
-            const message =
-                (e as Error)?.message || 'Failed to load markdown files';
+            const message = read.elapsed()
+                ? 'Request timed out'
+                : e?.message || 'Failed to load markdown files';
             this._listError = message;
             if (this._acceptedFiles) {
                 this._renderFileList(this._acceptedFiles, { error: message });
@@ -573,10 +568,6 @@ export class MarkdownManager {
             }
         } finally {
             read.detach();
-            if (this._listDeadlineTimer === read.timer)
-                this._listDeadlineTimer = null;
-            if (this._listScopeAbort === read.detach)
-                this._listScopeAbort = null;
             if (this._listController === controller)
                 this._listController = null;
         }
@@ -629,7 +620,6 @@ export class MarkdownManager {
         controller: AbortController,
         scope: any,
     ): {
-        timer: ReturnType<typeof setTimeout>;
         detach: () => void;
         elapsed: () => boolean;
     } {
@@ -640,22 +630,14 @@ export class MarkdownManager {
         }, MD_READ_DEADLINE_MS);
         const onScopeAbort = () => controller.abort();
         const signal = scope?.signal;
-        if (signal && typeof signal.addEventListener === 'function') {
-            signal.addEventListener('abort', onScopeAbort);
-        }
-        return {
-            timer,
-            detach: () => {
-                if (
-                    signal &&
-                    typeof signal.removeEventListener === 'function'
-                ) {
-                    signal.removeEventListener('abort', onScopeAbort);
-                }
-                clearTimeout(timer);
-            },
-            elapsed: () => elapsed,
+        const detach = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', onScopeAbort);
+            controller.signal.removeEventListener('abort', detach);
         };
+        signal?.addEventListener('abort', onScopeAbort);
+        controller.signal.addEventListener('abort', detach);
+        return { detach, elapsed: () => elapsed };
     }
 
     _scopedHeaders(scope: any): Record<string, string> {
@@ -665,33 +647,13 @@ export class MarkdownManager {
     }
 
     _abortListing(): void {
-        if (this._listController) {
-            this._listController.abort();
-            this._listController = null;
-        }
-        if (this._listDeadlineTimer) {
-            clearTimeout(this._listDeadlineTimer);
-            this._listDeadlineTimer = null;
-        }
-        if (this._listScopeAbort) {
-            this._listScopeAbort();
-            this._listScopeAbort = null;
-        }
+        this._listController?.abort();
+        this._listController = null;
     }
 
     _abortPreview(): void {
-        if (this._previewController) {
-            this._previewController.abort();
-            this._previewController = null;
-        }
-        if (this._previewDeadlineTimer) {
-            clearTimeout(this._previewDeadlineTimer);
-            this._previewDeadlineTimer = null;
-        }
-        if (this._previewScopeAbort) {
-            this._previewScopeAbort();
-            this._previewScopeAbort = null;
-        }
+        this._previewController?.abort();
+        this._previewController = null;
     }
 
     _readSortMode(): MDSortMode {
@@ -821,7 +783,7 @@ export class MarkdownManager {
             : (file.mod_time ?? null);
     }
 
-    _syncConfiguredDirs(dirs: string[]): void {
+    _syncConfiguredDirs(dirs: string[]): boolean {
         const next = new Set(dirs);
         let removed = false;
         for (const dir of this._knownDirs) {
@@ -833,10 +795,13 @@ export class MarkdownManager {
             this._lastRenderedKey = '';
             // Directory aliases can share a server-reported path. Retire its
             // version only when no configured group still contains it.
+            if (this._acceptedFiles) {
+                this._acceptedFiles = this._acceptedFiles.filter((file) =>
+                    next.has(file.dir),
+                );
+            }
             const retainedPaths = new Set(
-                (this._acceptedFiles || [])
-                    .filter((file) => next.has(file.dir))
-                    .map((file) => file.path),
+                this._acceptedFiles?.map((file) => file.path),
             );
             for (const path of this._pathState.keys()) {
                 if (retainedPaths.has(path)) continue;
@@ -845,10 +810,10 @@ export class MarkdownManager {
             }
         }
         this._knownDirs = next;
+        return removed;
     }
 
     _applyListState(files: MDFileEntry[], dirs: string[]): void {
-        this._syncConfiguredDirs(dirs);
         const filesByPath = new Map<string, MDFileEntry>();
         const observedDirs = new Set<string>(dirs);
         for (const file of files) {
@@ -1005,52 +970,42 @@ export class MarkdownManager {
     // scanning placeholder: stale files must never survive a switch,
     // not even for the frames before the background refresh lands.
     paintFromStore(): boolean {
-        const contextChanged = this.syncContext();
+        this.syncContext();
         // Invalidate an old-profile request before it can paint over this
         // switch while the new backend's active-config fetch is in flight.
         this.refreshRequestId++;
-        const app = this.app as any;
-        const store = app?.getActiveStore?.() ?? null;
+        const store = this.app.getActiveStore?.();
         const cwd = this.app.sessionsManager.activeCWD || '';
         const dirs = [...(this.app.markdownDirs || [])];
         const dirsKey = JSON.stringify(dirs);
         this._syncConfiguredDirs(dirs);
         const url = `/api/markdown/files?cwd=${encodeURIComponent(cwd)}`;
         const raw = store?.responses?.get(url);
-        let files: any = null;
+        let valid: MDFileEntry[] | null = null;
         if (typeof raw === 'string') {
             try {
-                files = JSON.parse(raw);
+                valid = this._validEntries(JSON.parse(raw));
             } catch {
-                files = null;
+                // A malformed cache entry is a cache miss.
             }
         }
-        const valid = this._validEntries(files);
-        if (!valid) {
-            if (contextChanged || !this._acceptedFiles) {
+        if (!this._acceptedFiles) {
+            if (!valid) {
                 this._renderListStatus('loading', 'Scanning...');
                 this._lastRenderedKey = '';
                 return false;
             }
-            this._renderFileList(this._acceptedFiles, {
-                error: this._listError || undefined,
-            });
-            return false;
+            // The cache is keyed by cwd, not configuration. A backend can lose
+            // a directory before a successful rescan updates the cached response.
+            const files = valid.filter((file) => this._knownDirs.has(file.dir));
+            this._lastRenderedKey = `${cwd}\n${dirsKey}\n${JSON.stringify(files)}`;
+            this._acceptedFiles = files;
+            this._applyListState(files, dirs);
         }
-        // The key must describe the retained rows, not a stale cache entry.
-        const nextFiles =
-            contextChanged || !this._acceptedFiles
-                ? valid
-                : this._acceptedFiles;
-        if (contextChanged || !this._acceptedFiles) {
-            this._lastRenderedKey = `${cwd}\n${dirsKey}\n${JSON.stringify(nextFiles)}`;
-            this._acceptedFiles = valid;
-            this._applyListState(valid, dirs);
-        }
-        this._renderFileList(nextFiles, {
+        this._renderFileList(this._acceptedFiles, {
             error: this._listError || undefined,
         });
-        return true;
+        return valid !== null;
     }
 
     // onExternalChange handles a 0x07 md-changed push. N open tabs mean N
@@ -1059,18 +1014,16 @@ export class MarkdownManager {
     onExternalChange(data: { dir?: string } = {}): void {
         const cwd = this.app.sessionsManager.activeCWD || '';
         if (data.dir && cwd) {
-            const dirs = (this.app.markdownDirs || []).map((d: string) => {
-                if (d === '.' || d === './') return cwd;
-                if (d.startsWith('/') || /^[A-Za-z]:[\\/]/.test(d)) return d;
-                return `${cwd.replace(/\/+$/, '')}/${d.replace(/^\.\//, '')}`;
+            // Compare resolved paths like filepath.Join, but keep the configured
+            // spelling as the group identity (aliases can share a watcher).
+            const watched = resolveRelative('', normalizePath(data.dir));
+            const base = normalizePath(cwd);
+            const matches = this.app.markdownDirs?.some((dir) => {
+                const path = normalizePath(dir);
+                const absolute = path.startsWith('/') || /^[a-z]:\//.test(path);
+                return resolveRelative(absolute ? '' : base, path) === watched;
             });
-            if (
-                !dirs.some(
-                    (d: string) =>
-                        normalizePath(d) === normalizePath(data.dir!),
-                )
-            )
-                return;
+            if (!matches) return;
         }
         if (this._externalDebounce) clearTimeout(this._externalDebounce);
         this._externalDebounce = setTimeout(() => {
@@ -1182,6 +1135,7 @@ export class MarkdownManager {
         anchor: HTMLElement,
         focus: 'selected' | 'first' | 'last' = 'selected',
     ): void {
+        this._hideContextMenu();
         this._renderSortMenu();
         this._sortMenuEl.classList.remove('hidden');
         anchor.setAttribute('aria-expanded', 'true');
@@ -1275,6 +1229,10 @@ export class MarkdownManager {
         } else if (e.key === 'End') {
             e.preventDefault();
             items[items.length - 1].focus({ preventScroll: true });
+        } else if (e.key === 'Tab') {
+            // Resume native Tab / Shift+Tab order at the trigger, not the
+            // menu appended to the end of the document.
+            this._hideSortMenu(true);
         } else if (e.key === 'Escape') {
             e.preventDefault();
             e.stopPropagation();
@@ -1321,6 +1279,8 @@ export class MarkdownManager {
                       .closest('.md-file-row')
                       ?.getAttribute('data-path') ?? null)
                 : null;
+        const activeDir =
+            activeEl?.closest<HTMLElement>('.md-file-group')?.dataset.dir;
         const restoreFocus =
             activeEl?.tagName === 'BUTTON' &&
             this.fileListEl.contains(activeEl);
@@ -1363,6 +1323,7 @@ export class MarkdownManager {
             for (const [dir, dirFiles] of groups) {
                 const group = document.createElement('div');
                 group.className = 'md-file-group';
+                group.dataset.dir = dir;
 
                 const dirLabel = document.createElement('div');
                 dirLabel.className = 'md-dir-label';
@@ -1500,6 +1461,8 @@ export class MarkdownManager {
                     button.id === activeEl.id &&
                     button.className === activeEl.className &&
                     button.title === activeEl.title &&
+                    button.closest<HTMLElement>('.md-file-group')?.dataset
+                        .dir === activeDir &&
                     (button
                         .closest('.md-file-row')
                         ?.getAttribute('data-path') ?? null) === activePath,
@@ -1568,8 +1531,6 @@ export class MarkdownManager {
         const controller = new AbortController();
         this._previewController = controller;
         const read = this._startReadDeadline(controller, scope);
-        this._previewDeadlineTimer = read.timer;
-        this._previewScopeAbort = read.detach;
 
         try {
             const res = await fetch(requestUrl, {
@@ -1605,10 +1566,6 @@ export class MarkdownManager {
             this.modalBody.innerHTML = `<div class="md-list-error">Failed to load: ${escapeHtml(message)}</div>`;
         } finally {
             read.detach();
-            if (this._previewDeadlineTimer === read.timer)
-                this._previewDeadlineTimer = null;
-            if (this._previewScopeAbort === read.detach)
-                this._previewScopeAbort = null;
             if (this._previewController === controller)
                 this._previewController = null;
         }
@@ -2270,6 +2227,7 @@ export class MarkdownManager {
 
     _showContextMenu(file: any, anchorEl: HTMLElement): void {
         if (!this.contextMenuEl) return;
+        this._hideSortMenu(false);
         this.contextMenuEl.innerHTML = '';
 
         const actions = [

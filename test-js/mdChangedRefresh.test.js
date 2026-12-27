@@ -140,6 +140,24 @@ describe('MarkdownManager silent refresh', () => {
         expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+        ['/w', './docs/.', '/w/docs'],
+        ['/w/src', '../docs', '/w/docs'],
+        ['C:\\work', '.\\docs\\.', 'C:\\work\\docs'],
+    ])(
+        'refreshes %s + %s on a clean watcher event for %s',
+        async (activeCWD, dir, watched) => {
+            const { mm } = makeMm({ activeCWD, markdownDirs: [dir] });
+            const refresh = vi.spyOn(mm, 'refreshFiles').mockResolvedValue();
+            mm.onExternalChange({ dir: watched });
+            await vi.advanceTimersByTimeAsync(250);
+            expect(refresh).toHaveBeenCalledWith({
+                force: false,
+                silent: true,
+            });
+        },
+    );
+
     it('no-placeholder: a silent refresh never writes the Scanning... placeholder', async () => {
         const fetchMock = vi.fn(async () => ({
             ok: true,
@@ -248,32 +266,33 @@ describe('MarkdownManager silent refresh', () => {
         expect(cached).toBe(JSON.stringify(newFiles));
     });
 
-    it('turns a stalled response body into a visible Retry state within ten seconds', async () => {
-        const fetchMock = vi.fn((_url, options) =>
-            Promise.resolve({
-                ok: true,
-                json: () =>
-                    new Promise((_resolve, reject) => {
-                        options.signal.addEventListener('abort', () => {
-                            const error = new Error('aborted');
-                            error.name = 'AbortError';
-                            reject(error);
-                        });
-                    }),
-                text: async () => '',
-            }),
-        );
-        vi.stubGlobal('fetch', fetchMock);
+    it.each(['headers', 'body'])(
+        'shows a timeout and Retry when listing %s stall',
+        async (stage) => {
+            const fetchMock = vi.fn(async (_url, { signal }) => {
+                const stalled = new Promise((_resolve, reject) => {
+                    signal.addEventListener('abort', () =>
+                        reject(signal.reason),
+                    );
+                });
+                return stage === 'headers'
+                    ? stalled
+                    : { ok: true, json: () => stalled };
+            });
+            vi.stubGlobal('fetch', fetchMock);
 
-        const { mm } = makeMm({ markdownDirs: ['./research'] });
-        const pending = mm.refreshFiles({ force: true });
-        await vi.advanceTimersByTimeAsync(10_000);
-        await pending;
+            const { mm } = makeMm({ markdownDirs: ['./research'] });
+            const pending = mm.refreshFiles({ force: true });
+            await vi.advanceTimersByTimeAsync(10_000);
+            await pending;
 
-        expect(mm.fileListEl.textContent).toContain('Request timed out');
-        expect(mm.fileListEl.querySelector('.md-list-retry')).not.toBeNull();
-        expect(mm.fileListEl.textContent).not.toContain('Scanning');
-    });
+            expect(mm.fileListEl.textContent).toContain('Request timed out');
+            expect(
+                mm.fileListEl.querySelector('.md-list-retry'),
+            ).not.toBeNull();
+            expect(mm.fileListEl.textContent).not.toContain('Scanning');
+        },
+    );
 
     it('resets a hidden cwd round-trip without fetching and drops late results', async () => {
         const scopeA = {

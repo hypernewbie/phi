@@ -479,9 +479,10 @@ test('directory baselines and unread preference', async ({
         { label: './first', names: ['bravo.md', 'alpha.md'] },
         { label: './second', names: ['delta.md', 'charlie.md'] },
     ];
+    const added = './added/.';
     const withAdded = (groups: GroupView[]) => [
         ...groups,
-        { label: './added', names: ['added-b.md', 'added-a.md'] },
+        { label: added, names: ['added-b.md', 'added-a.md'] },
     ];
     await expect
         .poll(async () => readGroups(page), { timeout: 20_000 })
@@ -490,7 +491,7 @@ test('directory baselines and unread preference', async ({
     const addedListing = listingResponse(page, fixtureCwd);
     await page.locator('.md-manage-btn', { hasText: '+ Add Dir' }).click();
     await expect(page.locator('.config-editor-overlay')).toBeVisible();
-    await page.locator('#config-editor-dir').fill('./added');
+    await page.locator('#config-editor-dir').fill(added);
     await page.locator('.config-editor-footer .btn-accent').click();
     await addedListing;
     await expect
@@ -579,7 +580,12 @@ test('directory baselines and unread preference', async ({
         page.locator('#markdown-file-list .md-file-row.has-attention'),
     ).toHaveCount(4);
 
-    const removedAliasListing = listingResponse(page, fixtureCwd);
+    // The config change succeeds but the following rescan fails. Only
+    // retained groups and their unread markers may survive in the list.
+    const listingRoute = '**/api/markdown/files?*';
+    await page.route(listingRoute, (route) =>
+        route.fulfill({ status: 503, body: 'rescan unavailable' }),
+    );
     page.once('dialog', (dialog) => void dialog.accept());
     await page
         .locator('.md-file-group')
@@ -588,7 +594,14 @@ test('directory baselines and unread preference', async ({
         })
         .locator('.md-dir-del-btn')
         .click();
-    await removedAliasListing;
+    await expect(page.locator('.md-list-error')).toContainText(
+        'rescan unavailable',
+    );
+    expect(await readGroups(page)).toEqual(unreadGroups);
+    await expect(page.locator('.md-file-row.has-attention')).toHaveCount(2);
+    await page.unroute(listingRoute);
+    await page.locator('.md-list-retry').click();
+    await expect(page.locator('.md-list-error')).toHaveCount(0);
     await expect
         .poll(() => readGroups(page), { timeout: 20_000 })
         .toEqual(unreadGroups);
@@ -617,7 +630,7 @@ test('directory baselines and unread preference', async ({
     await page.locator('.md-sort-option[data-sort="name"]').click();
     const nameWithAdded = [
         ...nameOrder,
-        { label: './added', names: ['added-a.md', 'added-b.md'] },
+        { label: added, names: ['added-a.md', 'added-b.md'] },
     ];
     await expect
         .poll(async () => readGroups(page), { timeout: 20_000 })
@@ -678,6 +691,12 @@ test('directory baselines and unread preference', async ({
     await expect(
         page.locator('#markdown-file-list .md-file-row.has-attention'),
     ).toHaveCount(0);
+
+    // The watcher reports the clean directory path, not the './added/.' spelling.
+    writeFileSync(join(addedDir, 'added-a.md'), '# updated after reload\n');
+    await expect
+        .poll(() => readGroups(page), { timeout: 20_000 })
+        .toEqual([...plainModified.slice(0, 2), nameWithAdded[2]]);
 
     await page.locator('.md-sort-btn').click();
     await expect(highlight).toHaveAttribute('aria-checked', 'false');
@@ -962,6 +981,21 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
     await waitForSortMenu(page);
     await page.keyboard.press('Escape');
     await expect(sortButton).toBeFocused();
+    const actions = fileRow(page, 'delta.md').locator('.md-file-action-btn');
+    const fileMenu = page.locator(
+        '.md-context-menu .md-context-action.insert-path',
+    );
+    await actions.click();
+    await expect(fileMenu).toBeVisible();
+    await sortButton.click();
+    await expect(fileMenu).toBeHidden();
+    await actions.click();
+    await expect(fileMenu).toBeVisible();
+    await expect(sortButton).toHaveAttribute('aria-expanded', 'false');
+    await sortButton.click();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#refresh-diff-btn')).toBeFocused();
+    await expect(page.locator('.md-sort-menu')).toBeHidden();
     await sortButton.click();
     await waitForSortMenu(page);
     await page.locator('.diff-tab-btn[data-tab="files"]').click();

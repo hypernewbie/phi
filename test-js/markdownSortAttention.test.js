@@ -146,6 +146,10 @@ describe('markdown sort menu', () => {
         expect(rowNames(mm)).toEqual(['mid.md', 'new.md', 'old.md']);
 
         mm._setSortMode('modified');
+        const firstRow = mm.fileListEl.querySelector('.md-file-row');
+        await mm.refreshFiles({ force: false, silent: true });
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(mm.fileListEl.querySelector('.md-file-row')).toBe(firstRow);
         expect(rowNames(mm)).toEqual(['new.md', 'mid.md', 'old.md']);
 
         const url = '/api/markdown/files?cwd=%2Fw';
@@ -222,14 +226,14 @@ describe('markdown sort menu', () => {
     it('restores a saved choice and survives unavailable storage', async () => {
         localStorage.setItem('phi-md-sort', 'modified');
         const raw = [
-            file('old.md', './docs', '2024-01-01T00:00:00Z'),
-            file('new.md', './docs', '2024-03-01T00:00:00Z'),
+            file('a.md', './docs', '2024-01-01T00:00:00Z'),
+            file('b.md', './docs', '2024-03-01T00:00:00Z'),
         ];
         vi.stubGlobal('fetch', jsonFetch(raw));
         const first = makeMm();
         await first.mm.refreshFiles({ force: true });
         expect(first.mm.sortMode).toBe('modified');
-        expect(rowNames(first.mm)).toEqual(['new.md', 'old.md']);
+        expect(rowNames(first.mm)).toEqual(['b.md', 'a.md']);
 
         localStorage.setItem('phi-md-sort', 'nonsense');
         const second = makeMm();
@@ -248,40 +252,21 @@ describe('markdown sort menu', () => {
         expect(third.mm.sortMode).toBe('modified');
     });
 
-    it('keeps the chosen order across an identical silent response', async () => {
-        const raw = [
-            file('old.md', './docs', '2024-01-01T00:00:00Z'),
-            file('new.md', './docs', '2024-03-01T00:00:00Z'),
-        ];
-        const fetchMock = jsonFetch(raw);
-        vi.stubGlobal('fetch', fetchMock);
-
-        const { mm } = makeMm();
-        await mm.refreshFiles({ force: true });
-        mm._setSortMode('modified');
-        const renderSpy = vi.spyOn(mm, '_renderFileList');
-        renderSpy.mockClear();
-
-        await mm.refreshFiles({ force: false, silent: true });
-
-        expect(renderSpy).not.toHaveBeenCalled();
-        expect(fetchMock).toHaveBeenCalledTimes(2);
-        expect(rowNames(mm)).toEqual(['new.md', 'old.md']);
-    });
-
     it.each([
         '.md-sort-btn',
         '.md-dir-del-btn',
         '.md-file-item',
         '.md-file-action-btn',
+        '.md-file-group:nth-child(2) .md-file-action-btn',
         '#md-paste-btn',
         '.md-manage-row > button:last-child',
     ])(
         'preserves keyboard focus on %s through a changed silent listing',
         async (selector) => {
-            const first = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
+            const a = file('a.md', './docs', '2024-01-01T00:00:00Z');
+            const first = [a, { ...a, dir: './docs/.' }];
             routeFetch({ list: first });
-            const { mm } = makeMm();
+            const { mm } = makeMm({ markdownDirs: ['./docs', './docs/.'] });
             await mm.refreshFiles();
             document.querySelector(selector).focus();
             routeFetch({
@@ -947,7 +932,11 @@ describe('markdown changed-file attention', () => {
 
         storeB.responses.set(
             '/api/markdown/files?cwd=%2Fw-b',
-            JSON.stringify([file('b.md', './docs', '2024-05-01T00:00:00Z')]),
+            JSON.stringify([
+                file('b.md', './docs', '2024-05-01T00:00:00Z'),
+                // The response predates a directory removal on this backend.
+                file('stale.md', './removed', '2024-05-01T00:00:00Z'),
+            ]),
         );
         app.sessionsManager.activeCWD = '/w-b';
         app.scope = scopeB;
@@ -1061,7 +1050,7 @@ describe('markdown changed-file attention', () => {
         expect(attentionPaths(mm)).toEqual([]);
 
         routeFetch({
-            list: [file('a.md', './docs', '2024-02-01T00:00:00Z')],
+            list: [file('a.md', './docs', '2024-02-01T00:00:00Z'), ...added],
         });
         await mm.refreshFiles({ silent: true });
         expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
@@ -1076,9 +1065,9 @@ describe('markdown changed-file attention', () => {
             })),
         );
         await mm.refreshFiles({ silent: true });
-        expect(mm._baselineReady.has('./added')).toBe(false);
-        expect(mm._pathState.has('./added/b.md')).toBe(false);
-        expect(mm._attention.has('./docs/a.md')).toBe(true);
+        expect(groupLabels(mm)).toEqual(['./docs']);
+        expect(rowNames(mm)).toEqual(['a.md']);
+        expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
         expect(mm.fileListEl.textContent).toContain('down');
 
         app.markdownDirs = ['./docs', './added'];
@@ -1217,6 +1206,8 @@ describe('markdown changed-file attention', () => {
 
         app.markdownDirs = [];
         mm.paintFromStore();
+        expect(groupLabels(mm)).toEqual([]);
+        expect(rowNames(mm)).toEqual([]);
         app.markdownDirs = ['./docs'];
         await mm.refreshFiles({ silent: true });
 
