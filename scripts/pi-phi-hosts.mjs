@@ -1362,10 +1362,29 @@ for (const version of versions) {
                         'Syncboard availability transitions',
                         JSON.stringify(records),
                     );
+                const syncboardTools = [
+                    'syncboard',
+                    'syncboard_publish',
+                    'syncboard_subscribe',
+                ];
+                if (
+                    records.some((record) =>
+                        syncboardTools.some(
+                            (name) =>
+                                record.tools.includes(name) !==
+                                record.available,
+                        ),
+                    )
+                )
+                    fail(
+                        version.name,
+                        'Syncboard tools did not withdraw and return together',
+                        JSON.stringify(records),
+                    );
                 const ordinaryTools = records.map((record) =>
                     JSON.stringify(
-                        (record.tools || [])
-                            .filter((name) => name !== 'syncboard')
+                        record.tools
+                            .filter((name) => !syncboardTools.includes(name))
                             .sort(),
                     ),
                 );
@@ -1778,5 +1797,5 @@ if (failures.length > 0) {
 }
 rmSync(tmp, { recursive: true, force: true });
 console.log(
-    'pi-phi-hosts: both pinned hosts load, identify, execute Syncboard, withdraw/re-expose its tool, prove Reload/getBranch/history/repaint, and retain interactive history, Reload and terminal-refresh capabilities, and native image dispatch; fallback runs contained',
+    'pi-phi-hosts: both pinned hosts load, identify, execute Syncboard, withdraw/re-expose all three Syncboard tools, prove Reload/getBranch/history/repaint, and retain interactive history, Reload and terminal-refresh capabilities, and native image dispatch; fallback runs contained',
 );
