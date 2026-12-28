@@ -49,6 +49,67 @@ describe('savePiRpcTabs', () => {
         vi.clearAllMocks();
     });
 
+    it('restores each agent once without rewriting partially restored lists', () => {
+        const tm = makeTm();
+        const path = '/w/test.jsonl';
+        const psi = {
+            paneId: `psi-rpc:session:${encodeURIComponent(path)}`,
+            cwd: '/w',
+            sessionPath: path,
+        };
+        const pi = { paneId: 'pi-rpc:existing', cwd: '/w', sessionPath: null };
+        localStorage.setItem('phi_pi_rpc_tabs', JSON.stringify([pi, psi]));
+        localStorage.setItem(
+            'phi_psi_rpc_tabs',
+            JSON.stringify([null, pi, { ...psi, sessionPath: '/wrong' }, psi]),
+        );
+        tm.createTab = vi.fn(
+            (
+                paneId,
+                _,
+                title,
+                coder,
+                workspace,
+                cwd,
+                _pinned,
+                _marked,
+                _cmd,
+                sessionPath,
+                _mode,
+                _bridge,
+                options,
+            ) => {
+                tm.tabs.set(paneId, {
+                    paneId,
+                    title,
+                    coder,
+                    cwd,
+                    workspace,
+                    sessionPath,
+                    piMode: options?.piMode,
+                    termContainer: document.createElement('div'),
+                });
+                tm.savePiRpcTabs();
+                expect(savedTabs()).toHaveLength(2);
+            },
+        );
+        tm.restorePiRpcTabs();
+        tm.restorePiRpcTabs();
+        expect(mountRpcChat).toHaveBeenCalledTimes(2);
+        expect(mountRpcChat).toHaveBeenCalledWith(
+            psi.paneId,
+            tm.tabs.get(psi.paneId).termContainer,
+            '/w',
+            path,
+            'psi',
+        );
+        tm.savePiRpcTabs();
+        expect(savedTabs()).toEqual([expect.objectContaining(pi)]);
+        expect(JSON.parse(localStorage.getItem('phi_psi_rpc_tabs'))).toEqual([
+            expect.objectContaining(psi),
+        ]);
+    });
+
     it('saves a random fresh pane with its durable stored session path', () => {
         const tm = makeTm();
         tm.tabs.set('pi-rpc:9c1f0e11-1111', {

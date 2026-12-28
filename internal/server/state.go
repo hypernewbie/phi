@@ -24,6 +24,7 @@ import (
 	"github.com/hypernewbie/phi/pkg/prompt_history"
 	"github.com/hypernewbie/phi/pkg/pty"
 	"github.com/hypernewbie/phi/pkg/rpc"
+	"github.com/hypernewbie/phi/pkg/session"
 	"github.com/hypernewbie/phi/pkg/system"
 	"github.com/hypernewbie/phi/pkg/update"
 	"github.com/hypernewbie/phi/pkg/ws"
@@ -75,6 +76,7 @@ type Server struct {
 	cpu                                *system.Sampler
 	fleet                              *fleet.Poller
 	port                               int
+	claims                             session.PiClaims
 	rpc                                *rpc.Manager
 	titles                             *PiTerminalTitleService
 	version, commit, date, buildSource string
@@ -127,6 +129,8 @@ func New(options Options) *Server {
 		cpu: system.NewSampler(), fleet: fleet.NewPoller(), rpc: rpc.NewManager(),
 		syncStore: make(map[string]*SyncMessage),
 	}
+	app.rpc.Claims = &app.claims
+	app.rpc.ResolvePsi = app.psiRPCLaunch
 	app.accessManager = access.NewManager(app.configStore, func() *ws.Hub { return app.hub })
 	app.pi = piapp.NewAPI(func() *piapp.Bridge { return app.bridge }, func() *attachments.AttachmentStore { return app.attachmentStore }, func() *pty.Manager { return app.pty })
 	app.git = gitapi.New(func() string { return app.activeCWD }, func() *pty.Manager { return app.pty }, func() []string { return app.workspaceRoots(app.loadConfig()) })

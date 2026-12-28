@@ -341,10 +341,16 @@ function validThinkingLevels(value) {
         throw new Error('Pi thinking level list is malformed');
     return [...levels];
 }
-function invokeControl(client, op, sid, args, timeoutMs) {
-    return client.call(op, sid, args, timeoutMs ? { timeoutMs } : undefined);
-}
-export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () => { }, onControlChange = () => { }, onFleetChange = () => { }, onQueueRecovery = () => { }) {
+export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () => { }, onControlChange = () => { }, onFleetChange = () => { }, onQueueRecovery = () => { }, agent = 'pi', remount) {
+    const psi = agent === 'psi';
+    const label = psi ? 'Psi' : 'Pi';
+    const matchesAgent = (state, expectedSid) => psi
+        ? !!sessionPath &&
+            isCanonicalState(state, expectedSid) &&
+            state.agent === agent &&
+            state.cwd === cwd &&
+            state.sessionPath === sessionPath
+        : state?.agent == null || state.agent === 'pi';
     const wire = client;
     const buffer = new MessageBuffer();
     const localStatus = { cwd };
@@ -379,6 +385,22 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
     let activePrompt = null;
     let abortInFlight = false;
     let hydrateInFlight = false;
+    let missedSeq = 0;
+    function invokeControl(client, op, target, args, timeoutMs) {
+        if (psi && target) {
+            if (op !== 'hydrate' &&
+                (!ready ||
+                    exited ||
+                    destroyed ||
+                    streamBroken ||
+                    hydrateInFlight))
+                return Promise.reject(Object.assign(new Error('Psi is not ready'), {
+                    notSent: true,
+                }));
+            return client.call(op, target, args, { timeoutMs, noOutbox: true });
+        }
+        return client.call(op, target, args, timeoutMs ? { timeoutMs } : undefined);
+    }
     let pendingSaveTimer = null;
     let pendingImmediateSave = false;
     let hydrateGeneration = 0;
@@ -445,8 +467,8 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
                     // working row hides and the "Retrying · attempt N of
                     // M" label cannot persist past the turn boundary.
                     retryState = null;
-                    syncActiveTurn();
                 }
+                syncActiveTurn();
             }
             if (typeof source.queueDepth === 'number' &&
                 Number.isFinite(source.queueDepth) &&
@@ -458,6 +480,7 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
         }
         if (canonical && source?.status === 'exited')
             enterExited();
+        client.watchTurn?.(busy && !exited ? sid : null);
         if (statusChanged)
             notifyStatus();
         if (controlsChanged)
@@ -469,6 +492,7 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
         exited = false;
         bootstrapFailed = true;
         status.textContent = `Error: ${String(message ?? 'unknown')}`;
+        notice(status.textContent, psi);
         notifyControls();
     };
     // Paint is microtask-coalesced: multiple text_delta events in the same
@@ -507,14 +531,32 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
         skills: [],
     });
     const view = createReviewTranscriptView(root, {
-        title: 'Pi RPC',
+        title: `${label} RPC`,
+        agent,
         coder: cwd,
         status: 'Spawning…',
         mode: 'structured',
+        interactive: true,
         windowSize: 100,
         pageSize: 50,
     });
     const status = view.status;
+    const connection = document.createElement('div');
+    connection.className = 'input-restriction hidden';
+    connection.setAttribute('role', 'status');
+    root.append(connection);
+    function notice(text, retry = false) {
+        connection.textContent = text;
+        connection.classList.toggle('hidden', !text);
+        if (retry && remount && !streamBroken) {
+            const button = document.createElement('button');
+            button.className = 'preset-btn';
+            button.type = 'button';
+            button.textContent = `Reopen ${label} RPC`;
+            button.onclick = remount;
+            connection.append(' ', button);
+        }
+    }
     // Pi renders the pending queue between the transcript and the composer
     // (interactive-mode.js mount order: transcript, pendingMessages, editor).
     // The pane root ends above the shared input bar, so appending here lands
@@ -571,7 +613,10 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
         // readiness after the pane is terminal.
         activeHydrate = null;
         hydrateInFlight = false;
-        status.textContent = 'Pi exited';
+        client.watchTurn?.(null);
+        syncActiveTurn();
+        status.textContent = `${label} exited`;
+        notice(status.textContent);
         lastFleet = undefined;
         onFleetChange(undefined);
         subagentViewer.destroy();
@@ -631,35 +676,37 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
     // took, must not show "Pi is working" or the interrupt hint.
     const promptIsWorking = (state) => state === 'sending' || (state !== 'queued' && sessionActive);
     const syncActiveTurn = () => {
-        const base = activePrompt
-            ? {
-                active: promptIsWorking(activePrompt.state),
-                promptText: activePrompt.text,
-                promptOrigin: activePrompt.origin,
-                stateLabel: promptLabel(activePrompt.state),
-                outgoing: outgoing.map((item) => ({
-                    text: item.text,
-                    stateLabel: promptLabel(item.state),
-                })),
-            }
-            : null;
-        // Retry alone (no activePrompt) keeps the working row visible
-        // with the retry label. promptText is required by the type so
-        // retry-only states pass '' — a UI-only value, never rendered
-        // when active is false.
-        if (!base && retryState) {
-            view.setActiveTurn({
-                active: false,
-                promptText: '',
-                promptOrigin: 'optimistic',
-                stateLabel: 'Sending',
-                retry: retryState,
-            });
+        if (exited || streamBroken) {
+            view.setActiveTurn(null);
             return;
         }
-        view.setActiveTurn(base
-            ? { ...base, ...(retryState ? { retry: retryState } : {}) }
-            : null);
+        // Psi has no optimistic prompt. A Pi turn restored from a snapshot
+        // or started by another client may not have one either.
+        if (!activePrompt) {
+            view.setActiveTurn(busy || retryState
+                ? {
+                    active: busy,
+                    promptText: '',
+                    promptOrigin: 'optimistic',
+                    stateLabel: `${label} is working`,
+                    ...(retryState ? { retry: retryState } : {}),
+                }
+                : null);
+            return;
+        }
+        const base = {
+            active: promptIsWorking(activePrompt.state),
+            promptText: activePrompt.text,
+            promptOrigin: activePrompt.origin,
+            stateLabel: promptLabel(activePrompt.state),
+            outgoing: outgoing.map((item) => ({
+                text: item.text,
+                stateLabel: promptLabel(item.state),
+            })),
+        };
+        if (retryState)
+            base.retry = retryState;
+        view.setActiveTurn(base);
     };
     const cancelPendingSave = () => {
         if (pendingSaveTimer !== null)
@@ -700,12 +747,16 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
         cancelPendingSave();
         persistIfCurrent(sid);
     };
-    const requestHydrate = (forReset = false) => {
+    const requestHydrate = (forReset = false, catchUp = false) => {
         if (destroyed || !sid)
             return;
         if (forReset && activeHydrate?.reset && activeHydrate.sid === sid)
             return;
         hydrateInFlight = true;
+        if (psi) {
+            ready = false;
+            notifyControls();
+        }
         cancelPendingSave();
         const currentSid = sid;
         const generation = ++hydrateGeneration;
@@ -717,6 +768,20 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
                 currentSid !== sid)
                 return;
             const wasReset = activeHydrate.reset;
+            if (psi) {
+                if (!isSnapshot(data) ||
+                    !matchesAgent(data.state, sid) ||
+                    data.lastSeq < buffer.getLastSeq())
+                    throw new Error('Invalid Psi session snapshot');
+                if (data.lastSeq < missedSeq) {
+                    if (catchUp)
+                        throw new Error('Psi history is still behind');
+                    activeHydrate = null;
+                    requestHydrate(wasReset, true);
+                    return;
+                }
+                missedSeq = 0;
+            }
             activeHydrate = null;
             if (!isSnapshot(data)) {
                 hydrateInFlight = false;
@@ -738,8 +803,11 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
                     notifyControls();
                 return;
             }
+            notice('');
             buffer.applySnapshot(data);
             hydrated = true;
+            if (psi)
+                ready = !streamBroken && !exited;
             // A snapshot that replaced the transcript rebases every record:
             // the rows it counted are gone. Then reconcile the new rows
             // before state retires the records they belong to.
@@ -776,7 +844,8 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
             activeHydrate = null;
             hydrateInFlight = false;
             status.textContent = `Error: ${String(error)}`;
-            if (!wasReset) {
+            notice(status.textContent, psi);
+            if (!wasReset || psi) {
                 ready = false;
                 notifyControls();
             }
@@ -909,6 +978,7 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
             }
             else if (retain('unconfirmed') && currentSid === sid) {
                 status.textContent = 'Error: prompt was not accepted';
+                notice(status.textContent);
             }
             syncActiveTurn();
             flushQueue();
@@ -948,6 +1018,8 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
      * steering into it. Pi demotes a follow-up to a normal prompt when idle,
      * so the flag only changes the queued delivery mode. */
     const send = (text, options) => {
+        if (psi)
+            return false;
         // No sid will ever arrive for a failed bootstrap, and a stream that
         // failed a protocol check cannot send at all: keep the draft in the
         // composer instead of queueing it into a dead pane.
@@ -987,19 +1059,19 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
     };
     const getModels = () => {
         if (!sid || !ready || exited)
-            return rejected('Pi RPC is not ready');
+            return rejected(`${label} RPC is not ready`);
         const currentSid = sid;
         return invokeControl(wire, 'getAvailableModels', currentSid, {}).then(validModels);
     };
     const getThinkingLevels = () => {
         if (!sid || !ready || exited)
-            return rejected('Pi RPC is not ready');
+            return rejected(`${label} RPC is not ready`);
         const currentSid = sid;
         return invokeControl(wire, 'getAvailableThinkingLevels', currentSid, {}).then(validThinkingLevels);
     };
     const setModel = (provider, modelId) => {
         if (!sid || !ready || exited)
-            return rejected('Pi RPC is not ready');
+            return rejected(`${label} RPC is not ready`);
         const currentSid = sid;
         // Live metadata comes from sequenced stateChanged events. The
         // operation response carries no version, so it must not overwrite
@@ -1011,7 +1083,7 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
     };
     const setThinking = (level) => {
         if (!sid || !ready || exited)
-            return rejected('Pi RPC is not ready');
+            return rejected(`${label} RPC is not ready`);
         const currentSid = sid;
         return invokeControl(wire, 'setThinking', currentSid, { level });
     };
@@ -1232,9 +1304,9 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
     };
     const interrupt = () => {
         if (!sid || !ready || exited || !sessionActive)
-            return rejected('Pi RPC is not active');
+            return rejected(`${label} RPC is not active`);
         if (abortInFlight)
-            return rejected('Pi interrupt is already pending');
+            return rejected(`${label} interrupt is already pending`);
         // Capture the in-flight prompt texts BEFORE the abort request:
         // applyState() clears activePrompt/outgoing on the busy=false state
         // change, which lands before the abort response resolves.
@@ -1242,6 +1314,7 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
             .map((item) => item.text)
             .filter((text) => text !== '');
         abortInFlight = true;
+        notice(`Interrupting ${label}…`);
         const currentSid = sid;
         return invokeControl(wire, 'abort', currentSid, {})
             .then((data) => ({
@@ -1249,54 +1322,61 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
             restored,
         }))
             .catch((error) => {
-            if (!destroyed && currentSid === sid)
+            if (!destroyed && currentSid === sid) {
                 status.textContent = `Error: ${String(error)}`;
+                notice(status.textContent);
+            }
             throw error;
         })
             .finally(() => {
+            if (connection.textContent === `Interrupting ${label}…`)
+                notice('');
             abortInFlight = false;
         });
     };
     const compact = () => {
         if (!sid || !ready || exited)
-            return rejected('Pi RPC is not ready');
+            return rejected(`${label} RPC is not ready`);
         if (busy || queueDepth > 0)
-            return rejected('Pi RPC is busy');
+            return rejected(`${label} RPC is busy`);
         if (compactInFlight)
-            return rejected('Pi compaction is already pending');
-        try {
-            const snapMessages = view.getStructuredMessages?.() ??
-                buffer.getMessages?.() ??
-                [];
-            const snapForView = (() => {
-                if (!compactSnapshot)
-                    return snapMessages;
-                const existingIds = compactSnapshot.ids;
-                return snapMessages.filter((m) => !m?.id || !existingIds.has(m.id));
-            })();
-            compactSnapshot = {
-                messages: JSON.parse(JSON.stringify(snapMessages)),
-                at: Date.now(),
-                ids: new Set(snapMessages
-                    .map((m) => m.id)
-                    .filter(Boolean)),
-            };
-            const v2 = view;
-            if (v2.setCompactSnapshot) {
-                const from = snapForView.length;
-                v2.setCompactSnapshot({
-                    messages: JSON.parse(JSON.stringify(snapForView)),
-                    ids: new Set(snapForView
+            return rejected(`${label} compaction is already pending`);
+        // Psi can reject admission after the browser last observed idle.
+        // Only stage Pi's provisional history; Psi keeps its live history.
+        if (!psi)
+            try {
+                const snapMessages = view.getStructuredMessages?.() ??
+                    buffer.getMessages?.() ??
+                    [];
+                const snapForView = (() => {
+                    if (!compactSnapshot)
+                        return snapMessages;
+                    const existingIds = compactSnapshot.ids;
+                    return snapMessages.filter((m) => !m?.id || !existingIds.has(m.id));
+                })();
+                compactSnapshot = {
+                    messages: JSON.parse(JSON.stringify(snapMessages)),
+                    at: Date.now(),
+                    ids: new Set(snapMessages
                         .map((m) => m.id)
                         .filter(Boolean)),
-                    from,
-                    kept: null,
-                    summary: null,
-                    at: Date.now(),
-                });
+                };
+                const v2 = view;
+                if (v2.setCompactSnapshot) {
+                    const from = snapForView.length;
+                    v2.setCompactSnapshot({
+                        messages: JSON.parse(JSON.stringify(snapForView)),
+                        ids: new Set(snapForView
+                            .map((m) => m.id)
+                            .filter(Boolean)),
+                        from,
+                        kept: null,
+                        summary: null,
+                        at: Date.now(),
+                    });
+                }
             }
-        }
-        catch { }
+            catch { }
         compactInFlight = true;
         notifyControls();
         const currentSid = sid;
@@ -1323,6 +1403,8 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
         });
     };
     const resetChat = () => {
+        if (psi)
+            return rejected('Reset is unavailable in Psi RPC');
         if (!sid || !ready || exited)
             return rejected('Pi RPC is not ready');
         if (busy || queueDepth > 0)
@@ -1374,6 +1456,8 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
             return rejected('name is required');
         if (!sid)
             return rejected('Pi RPC is not ready');
+        if (psi)
+            return rejected('Rename is unavailable in Psi RPC');
         return invokeControl(wire, 'setSessionName', sid, { name: trimmed });
     };
     const off = client.onMessage((env) => {
@@ -1381,19 +1465,32 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
             return;
         if (env?.t !== 'evt' || env?.sid !== sid)
             return;
+        if (psi && hydrateInFlight && env.seq > buffer.getLastSeq()) {
+            missedSeq = Math.max(missedSeq, env.seq);
+            if (env.evt !== 'transcriptReset')
+                return;
+        }
         const result = buffer.applyEvent({
             seq: env.seq,
             evt: env.evt,
             data: env.data,
         });
         if (!result.applied) {
-            if (result.gap && sid)
-                requestHydrate(false);
+            if (result.gap && sid) {
+                if (psi)
+                    missedSeq = Math.max(missedSeq, env.seq);
+                notice('Restoring conversation…');
+                requestHydrate(env.evt === 'transcriptReset');
+            }
             return;
         }
         if (env.evt === 'stateChanged') {
-            if (env.data?.error)
-                status.textContent = `pi: ${String(env.data.error)}`;
+            if (env.data?.error) {
+                status.textContent = `${label}: ${String(env.data.error)}`;
+                notice(status.textContent);
+            }
+            else if (env.data?.busy && ready)
+                notice('');
             applyState(env.data);
         }
         if (env.evt === 'queueChanged') {
@@ -1451,7 +1548,8 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
                 const errMsg = typeof data?.errorMessage === 'string' && data.errorMessage
                     ? data.errorMessage
                     : 'summarization retry scheduled';
-                status.textContent = `pi: ${errMsg}`;
+                status.textContent = `${agent}: ${errMsg}`;
+                notice(status.textContent);
             }
         }
         if (env.evt === 'autoRetryEnd' ||
@@ -1465,12 +1563,14 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
                     status.textContent = `Retry failed after ${String(data.attempt ?? '?')} attempt${(data.attempt ?? 0) === 1
                         ? ''
                         : 's'}: ${String(data.finalError ?? 'Unknown error')}`;
+                    notice(status.textContent);
                 }
             }
         }
         if (env.evt === 'extensionError') {
             const data = env.data;
-            status.textContent = `pi extension error: ${String(data?.error ?? 'unknown')}`;
+            status.textContent = `${agent} extension error: ${String(data?.error ?? 'unknown')}`;
+            notice(status.textContent);
         }
         if (env.evt === 'compactionEnd') {
             const data = env.data;
@@ -1505,7 +1605,7 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
                 // so successful manual /compact (no errorMessage per
                 // rpc.md) does not render a spurious "pi: compaction
                 // error" line.
-                status.textContent = `pi: ${errorMessage}`;
+                status.textContent = `${agent}: ${errorMessage}`;
                 view.clearCompactSnapshot?.();
                 compactSnapshot = null;
             }
@@ -1616,18 +1716,21 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
     const spawnArgs = { cwd };
     if (sessionPath)
         spawnArgs.sessionPath = sessionPath;
-    void invokeControl(wire, 'spawn', undefined, spawnArgs)
+    void invokeControl(wire, psi ? 'spawnPsi' : 'spawn', undefined, spawnArgs)
         .then((data) => {
         if (destroyed)
             return;
         const nextSid = typeof data?.sid === 'string' ? data.sid : '';
-        if (!nextSid || !isSnapshot(data?.snapshot)) {
-            failBootstrap('Pi RPC bootstrap snapshot missing or malformed');
+        if (!nextSid ||
+            !isSnapshot(data?.snapshot) ||
+            !matchesAgent(data.state, nextSid) ||
+            (psi && data.cwd !== cwd)) {
+            failBootstrap(`${label} RPC bootstrap snapshot missing or malformed`);
             return;
         }
         sid = nextSid;
         view.title.textContent =
-            typeof data.title === 'string' ? data.title : 'Pi RPC';
+            typeof data.title === 'string' ? data.title : `${label} RPC`;
         buffer.applySnapshot(data.snapshot);
         // Bootstrap installs the authoritative history the first queued
         // prompt is measured against.
@@ -1635,7 +1738,7 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
         applyState(data.state);
         // A snapshot taken at the exit cursor is terminal: bootstrap must
         // not mark the pane ready because the queued exit event is stale.
-        if (!exited) {
+        if (!exited && !psi) {
             ready = true;
             status.textContent = 'Ready';
         }
@@ -1656,7 +1759,7 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
         // process, so this pane stays closed instead.
         const transport = error?.transport;
         failBootstrap(transport
-            ? 'Pi connection lost before the session opened — reopen the tab'
+            ? `${label} connection lost before the session opened — reopen the tab`
             : error);
     });
     // Reconnect: adopt whatever the dropped stream missed, then release any
@@ -1666,14 +1769,22 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
             if (destroyed || exited)
                 return;
             if (!connected) {
+                activeHydrate = null;
+                hydrateInFlight = false;
+                if (psi) {
+                    ready = false;
+                    notifyControls();
+                }
+                client.watchTurn?.(null);
                 status.textContent = 'Reconnecting…';
+                notice(status.textContent);
                 return;
             }
             if (!sid || bootstrapFailed)
                 return;
             // A failed hydrate during the outage cleared readiness; the
             // retained snapshot is still valid authority to accept input.
-            if (!ready) {
+            if (!ready && !psi) {
                 ready = true;
                 notifyControls();
             }
@@ -1693,6 +1804,7 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
             offState();
             view.cancelSearch();
             client.close();
+            view.dispose();
             subagentViewer.destroy();
             strip.destroy();
             dialogController.destroy();
@@ -1706,9 +1818,33 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
             // Keep the transcript that already rendered; only the ability to
             // send is withdrawn, and the status says why.
             streamBroken = true;
+            syncActiveTurn();
+            activeHydrate = null;
+            notice(message);
             ready = false;
             status.textContent = `Error: ${message}`;
             notifyControls();
+        },
+        async sendPsi(text) {
+            if (!psi ||
+                destroyed ||
+                !sid ||
+                !ready ||
+                exited ||
+                busy ||
+                compactInFlight ||
+                streamBroken ||
+                hydrateInFlight)
+                return false;
+            const dispatch = dispatchComposer(text, 'psi');
+            if (dispatch.kind === 'rejected')
+                return false;
+            const result = await invokeControl(wire, 'prompt', sid, {
+                message: dispatch.message,
+            });
+            if (typeof result?.accepted !== 'boolean')
+                throw new Error('Missing Psi response');
+            return result.accepted;
         },
         send,
         getModels,

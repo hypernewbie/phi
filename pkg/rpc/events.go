@@ -14,6 +14,8 @@ type Event struct {
 	Data any    `json:"data,omitempty"`
 }
 
+const SubscriberCapacity = 256
+
 // SubscriberSet fans out Events; a slow subscriber is dropped (must rehydrate).
 type SubscriberSet struct {
 	mu     sync.Mutex
@@ -23,10 +25,11 @@ type SubscriberSet struct {
 
 // Subscriber is one subscription channel.
 type Subscriber struct {
-	set     *SubscriberSet
-	ch      chan Event
-	drop    atomic.Bool
-	onClose func()
+	set      *SubscriberSet
+	ch       chan Event
+	overflow chan struct{}
+	drop     atomic.Bool
+	onClose  func()
 }
 
 func newSubscriberSet() *SubscriberSet {
@@ -41,7 +44,7 @@ func (s *SubscriberSet) Subscribe() *Subscriber {
 // SubscribeWithCallback registers a subscriber and invokes callback exactly
 // once when its channel closes, including overflow and CloseAll paths.
 func (s *SubscriberSet) SubscribeWithCallback(callback func()) *Subscriber {
-	sub := &Subscriber{set: s, ch: make(chan Event, 256), onClose: callback}
+	sub := &Subscriber{set: s, ch: make(chan Event, SubscriberCapacity), overflow: make(chan struct{}), onClose: callback}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -96,6 +99,7 @@ func (s *SubscriberSet) Broadcast(e Event) {
 		case sub.ch <- e:
 		default:
 			delete(s.subs, sub)
+			close(sub.overflow)
 			dropped = append(dropped, sub)
 		}
 	}
@@ -120,9 +124,8 @@ func (s *SubscriberSet) CloseAll() {
 	}
 }
 
-func (sub *Subscriber) isClosed() bool {
-	return sub == nil || sub.drop.Load()
-}
+// Overflow closes only for a dropped delivery, not for detach or normal exit.
+func (sub *Subscriber) Overflow() <-chan struct{} { return sub.overflow }
 
 // Channel returns the receive side.
 func (sub *Subscriber) Channel() <-chan Event { return sub.ch }

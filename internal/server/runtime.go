@@ -116,6 +116,8 @@ func (app *Server) Run(ctx context.Context) error {
 		log.Printf("[backends] failed to load custom backends: %v", err)
 	}
 	app.rpc = rpc.NewManager()
+	app.rpc.Claims = &app.claims
+	app.rpc.ResolvePsi = app.psiRPCLaunch
 	// Saved tabs are restored as new live processes after the hub exists.
 	// Never deserialize OS process handles or publish nil-PTY ghosts.
 	if err := app.loadSyncStore(); err != nil {

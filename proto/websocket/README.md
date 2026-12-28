@@ -10,7 +10,8 @@ The terminal client frame has raw-byte input (`input=1`), checked resize geometr
 
 | Call (field) | Required arguments | Result variant |
 | --- | --- | --- |
-| `spawn` (10) | optional `cwd`, optional `session_path` | `SpawnResult`: sid, title, cwd, transcript snapshot, state |
+| `spawn` (10) | Pi only: optional `cwd`, optional `session_path` | `SpawnResult`: sid, title, cwd, transcript snapshot, state |
+| `spawn_psi` (37) | Psi only: `cwd`, listed v3 `session_path` | `SpawnResult` on tag 37. Require `state.agent` = `psi`. Never retry as `spawn`. |
 | `list_sessions` (11) | none | `ListSessionsResult`: session summaries |
 | `get_state` (12) | `sid` | `StateResult` |
 | `hydrate` (13), `get_messages` (14) | `sid` | `TranscriptResult`: messages, `last_seq`, state |

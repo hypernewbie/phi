@@ -43,7 +43,7 @@ function setPiRpcControls(paneId, state) {
 function missingPane(paneId) {
     return Promise.reject(new Error(`unknown or destroyed Pi RPC pane: ${paneId}`));
 }
-export function mountRpcChat(paneId, container, cwd, sessionPath) {
+export function mountRpcChat(paneId, container, cwd, sessionPath, agent = 'pi') {
     destroyRpcChat(paneId);
     // The transport can refuse the stream while no call is pending; report
     // that to the mounted chat instead of leaving it looking ready.
@@ -56,6 +56,9 @@ export function mountRpcChat(paneId, container, cwd, sessionPath) {
         document.dispatchEvent(new CustomEvent('phi:pi-queue-recovery', {
             detail: { paneId, recovery },
         }));
+    }, agent, () => {
+        if (chats.get(paneId) === chat)
+            mountRpcChat(paneId, container, cwd, sessionPath, agent);
     });
     reportStreamFailure = (message) => chat.streamFailed(message);
     chats.set(paneId, chat);
@@ -74,6 +77,15 @@ export function syncPiSubagentStrip(paneId) {
  * steering into it; the chat demotes it to a normal prompt while idle. */
 export function rpcChatSend(paneId, payload, options) {
     return chats.get(paneId)?.send(payload, options) ?? false;
+}
+export async function rpcChatSendPsi(paneId, payload) {
+    const chat = chats.get(paneId);
+    if (!chat)
+        return false;
+    const accepted = await chat.sendPsi(payload);
+    if (chat !== chats.get(paneId))
+        throw new Error('Psi pane replaced');
+    return accepted;
 }
 export function rpcChatSearch(paneId, query, onUpdate) {
     return chats.get(paneId)?.searchTranscript(query, onUpdate) ?? null;

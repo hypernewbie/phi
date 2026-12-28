@@ -118,6 +118,14 @@ func lookupSid(mgr *rpc.Manager, sid string) (*rpc.Instance, error) {
 	return mgr.Lookup(sid)
 }
 
+func lookupPiSid(mgr *rpc.Manager, sid string) (*rpc.Instance, error) {
+	inst, err := lookupSid(mgr, sid)
+	if err == nil && inst.Agent() != "pi" {
+		return nil, errors.New("operation unavailable in Psi RPC")
+	}
+	return inst, err
+}
+
 func availableModels(ctx context.Context, inst *rpc.Instance) ([]*wspb.ModelInfo, error) {
 	data, err := inst.Request(ctx, "get_available_models", nil)
 	if err != nil {
@@ -228,16 +236,37 @@ func (s *controlServer) dispatch(ctx context.Context, call *wspb.ControlCall) *w
 
 func (s *controlServer) dispatchResult(ctx context.Context, call *wspb.ControlCall) (*wspb.ControlResponse, error) {
 	switch payload := call.GetCall().(type) {
-	case *wspb.ControlCall_Spawn:
-		cwd := payload.Spawn.GetCwd()
-		if cwd == "" && s.defaultCwd != nil {
+	case *wspb.ControlCall_Spawn, *wspb.ControlCall_SpawnPsi:
+		spawn := call.GetSpawn()
+		psi := call.GetSpawnPsi() != nil
+		if psi {
+			spawn = call.GetSpawnPsi()
+		}
+		cwd := spawn.GetCwd()
+		if !psi && cwd == "" && s.defaultCwd != nil {
 			cwd = s.defaultCwd()
 		}
-		opts, err := piSpawnOptions(cwd, payload.Spawn.GetSessionPath())
-		if err != nil {
-			return nil, err
+		path := spawn.GetSessionPath()
+		opts := rpc.SpawnOptions{Cwd: cwd, SessionPath: path, SpawnID: spawn.GetSpawnId()}
+		if psi {
+			if cwd == "" || path == "" || s.mgr.ResolvePsi == nil || s.mgr.Claims == nil {
+				return nil, errors.New("Psi RPC requires a configured server and saved session")
+			}
+			launch, err := s.mgr.ResolvePsi()
+			if err != nil {
+				return nil, err
+			}
+			opts.Agent, opts.Psi = "psi", launch
 		}
-		opts.SpawnID = payload.Spawn.GetSpawnId()
+		if path != "" {
+			if _, err := session.ResolvePiSessionPath(cwd, path); err != nil {
+				return nil, errors.New("invalid saved session")
+			}
+			opts.LoadHistory = func() ([]rpc.Message, error) {
+				loaded, err := piSpawnOptions(cwd, path)
+				return loaded.InitialMessages, err
+			}
+		}
 		lease, err := s.mgr.BeginSpawn(ctx, opts)
 		if err != nil {
 			return nil, err
@@ -272,38 +301,47 @@ func (s *controlServer) dispatchResult(ctx context.Context, call *wspb.ControlCa
 			// never blocks this response, and never holds the control
 			// gate. Reused leases, hydrate, reconnect, and reset send
 			// no catalog request.
-			go func() {
-				deadline := time.Now().Add(rpc.OptionalCommandsDeadline)
-				data, err := inst.RequestOptional("get_commands", deadline)
-				if err != nil {
-					// Rejection, malformed data, and timeout leave the
-					// chat live without a catalog and without an error
-					// banner.
-					return
-				}
-				catalog, skills, ok := rpc.DecodeCommandsCatalog(data)
-				if !ok {
-					return
-				}
-				inst.PublishCommands(catalog, skills, resetGen, deadline)
-			}()
+			if !psi {
+				go func() {
+					deadline := time.Now().Add(rpc.OptionalCommandsDeadline)
+					data, err := inst.RequestOptional("get_commands", deadline)
+					if err != nil {
+						// Rejection, malformed data, and timeout leave the
+						// chat live without a catalog and without an error
+						// banner.
+						return
+					}
+					catalog, skills, ok := rpc.DecodeCommandsCatalog(data)
+					if !ok {
+						return
+					}
+					inst.PublishCommands(catalog, skills, resetGen, deadline)
+				}()
+			}
 		}
 		snapshot, state := inst.SnapshotStateCopy()
 		wireSnapshot, err := snapshotToWire(snapshot)
 		if err != nil {
 			return nil, err
 		}
-		return &wspb.ControlResponse{Result: &wspb.ControlResponse_Spawn{Spawn: &wspb.SpawnResult{
+		result := &wspb.SpawnResult{
 			Sid:     inst.ID,
 			Title:   state.Title,
 			Cwd:     inst.Cwd,
 			Session: wireSnapshot,
 			State:   stateToWire(state),
-		}}}, nil
+		}
+		if psi {
+			return &wspb.ControlResponse{Result: &wspb.ControlResponse_SpawnPsi{SpawnPsi: result}}, nil
+		}
+		return &wspb.ControlResponse{Result: &wspb.ControlResponse_Spawn{Spawn: result}}, nil
 
 	case *wspb.ControlCall_ListSessions:
 		sessions := []*wspb.SessionSummary{}
 		for _, inst := range s.mgr.List() {
+			if inst.Agent() != "pi" {
+				continue
+			}
 			state := inst.StateCopy()
 			sessions = append(sessions, &wspb.SessionSummary{
 				Sid:    inst.ID,
@@ -356,6 +394,17 @@ func (s *controlServer) dispatchResult(ctx context.Context, call *wspb.ControlCa
 		if err != nil {
 			return nil, err
 		}
+		if inst.Agent() == "psi" {
+			text := strings.TrimSpace(payload.Prompt.Message)
+			accepted := false
+			if text != "" && !strings.HasPrefix(text, "/") && payload.Prompt.StreamingBehavior == nil {
+				accepted, err = inst.PsiPrompt(ctx, payload.Prompt.Message)
+				if err != nil {
+					return nil, err
+				}
+			}
+			return &wspb.ControlResponse{Result: &wspb.ControlResponse_Prompt{Prompt: &wspb.PromptResult{Accepted: accepted}}}, nil
+		}
 		prompt := map[string]any{"type": "prompt", "message": payload.Prompt.GetMessage()}
 		if behavior := payload.Prompt.GetStreamingBehavior(); behavior != "" {
 			prompt["streamingBehavior"] = behavior
@@ -368,7 +417,7 @@ func (s *controlServer) dispatchResult(ctx context.Context, call *wspb.ControlCa
 		}}, nil
 
 	case *wspb.ControlCall_QueueSubmit:
-		inst, err := lookupSid(s.mgr, payload.QueueSubmit.GetSid())
+		inst, err := lookupPiSid(s.mgr, payload.QueueSubmit.GetSid())
 		if err != nil {
 			return nil, err
 		}
@@ -383,7 +432,7 @@ func (s *controlServer) dispatchResult(ctx context.Context, call *wspb.ControlCa
 		}}, nil
 
 	case *wspb.ControlCall_QueueRestore:
-		inst, err := lookupSid(s.mgr, payload.QueueRestore.GetSid())
+		inst, err := lookupPiSid(s.mgr, payload.QueueRestore.GetSid())
 		if err != nil {
 			return nil, err
 		}
@@ -396,7 +445,7 @@ func (s *controlServer) dispatchResult(ctx context.Context, call *wspb.ControlCa
 		}}, nil
 
 	case *wspb.ControlCall_QueueCopy:
-		inst, err := lookupSid(s.mgr, payload.QueueCopy.GetSid())
+		inst, err := lookupPiSid(s.mgr, payload.QueueCopy.GetSid())
 		if err != nil {
 			return nil, err
 		}
@@ -409,7 +458,7 @@ func (s *controlServer) dispatchResult(ctx context.Context, call *wspb.ControlCa
 		}}, nil
 
 	case *wspb.ControlCall_QueueDiscard:
-		inst, err := lookupSid(s.mgr, payload.QueueDiscard.GetSid())
+		inst, err := lookupPiSid(s.mgr, payload.QueueDiscard.GetSid())
 		if err != nil {
 			return nil, err
 		}
@@ -568,7 +617,7 @@ func (s *controlServer) dispatchResult(ctx context.Context, call *wspb.ControlCa
 		}}, nil
 
 	case *wspb.ControlCall_NewSession:
-		inst, err := lookupSid(s.mgr, payload.NewSession.GetSid())
+		inst, err := lookupPiSid(s.mgr, payload.NewSession.GetSid())
 		if err != nil {
 			return nil, err
 		}
@@ -603,7 +652,16 @@ func (s *controlServer) dispatchResult(ctx context.Context, call *wspb.ControlCa
 			return nil, err
 		}
 		var warning string
-		_, err = inst.WithControl(ctx, func(requestCtx context.Context) (any, error) {
+		gate := inst.WithControl
+		if inst.Agent() == "psi" {
+			gate = inst.TryControl
+		}
+		_, err = gate(ctx, func(requestCtx context.Context) (any, error) {
+			if inst.Agent() == "psi" {
+				if err := inst.CheckPsiIdle(requestCtx); err != nil {
+					return nil, err
+				}
+			}
 			if _, requestErr := inst.Request(requestCtx, "compact", nil); requestErr != nil {
 				return nil, requestErr
 			}
@@ -627,7 +685,7 @@ func (s *controlServer) dispatchResult(ctx context.Context, call *wspb.ControlCa
 		if name == "" {
 			return nil, errors.New("name is required")
 		}
-		inst, err := lookupSid(s.mgr, payload.SetSessionName.GetSid())
+		inst, err := lookupPiSid(s.mgr, payload.SetSessionName.GetSid())
 		if err != nil {
 			return nil, err
 		}
@@ -740,6 +798,9 @@ func (c *controlConn) encode(frame *wspb.ControlServerFrame) ([]byte, error) {
 }
 
 func (c *controlConn) writeRaw(data []byte) error {
+	if err := c.conn.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
+		return err
+	}
 	return c.conn.WriteMessage(websocket.BinaryMessage, data)
 }
 
@@ -781,6 +842,26 @@ func (c *controlConn) close(code int, reason string) {
 	})
 }
 
+// forwardSubscription drains a normal exit, but abandons a broken sequence
+// even if the connection's writer is still blocked.
+func forwardSubscription(ctx context.Context, sub *rpc.Subscriber, merge chan<- rpc.Event, overflow func()) {
+	for ev := range sub.Channel() {
+		select {
+		case merge <- ev:
+		case <-ctx.Done():
+			return
+		case <-sub.Overflow():
+			overflow()
+			return
+		}
+	}
+	select {
+	case <-sub.Overflow():
+		overflow()
+	default:
+	}
+}
+
 func runConn(r *http.Request, c *websocket.Conn, mgr *rpc.Manager, defaultCwd func() string, resolver rpc.QueueAttachmentResolver, owner string) {
 	conn := &controlConn{conn: c}
 
@@ -813,7 +894,6 @@ func runConn(r *http.Request, c *websocket.Conn, mgr *rpc.Manager, defaultCwd fu
 	}
 
 	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
 
 	calls := make(chan *wspb.ControlCall, 32)
 	go func() {
@@ -849,17 +929,22 @@ func runConn(r *http.Request, c *websocket.Conn, mgr *rpc.Manager, defaultCwd fu
 		}
 	}()
 
-	merge := make(chan rpc.Event, 256)
+	overflow := func() {
+		conn.close(websocket.CloseTryAgainLater, "control stream fell behind")
+		cancel()
+		_ = c.Close()
+	}
+	merge := make(chan rpc.Event, rpc.SubscriberCapacity)
 	var subMu sync.Mutex
 	subs := map[string]*rpc.Subscriber{}
 	server := &controlServer{mgr: mgr, defaultCwd: defaultCwd, attachmentResolver: resolver, attachmentOwner: owner}
 	server.subscribeInstance = func(inst *rpc.Instance) {
-		if inst == nil || ctx.Err() != nil {
+		if inst == nil {
 			return
 		}
 		sid := inst.ID
 		subMu.Lock()
-		if _, ok := subs[sid]; ok {
+		if _, ok := subs[sid]; ok || ctx.Err() != nil {
 			subMu.Unlock()
 			return
 		}
@@ -870,17 +955,11 @@ func runConn(r *http.Request, c *websocket.Conn, mgr *rpc.Manager, defaultCwd fu
 		}
 		subs[sid] = sub
 		subMu.Unlock()
-		go func() {
-			for ev := range sub.Channel() {
-				select {
-				case merge <- ev:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}()
+		go forwardSubscription(ctx, sub, merge, overflow)
 	}
 	defer func() {
+		// Reject late subscriptions from in-flight spawn/hydrate calls.
+		cancel()
 		subMu.Lock()
 		for _, sub := range subs {
 			sub.CloseThis()
@@ -979,6 +1058,10 @@ func runConn(r *http.Request, c *websocket.Conn, mgr *rpc.Manager, defaultCwd fu
 					}
 					fences[sid] = fence
 				}
+				if fence.latest-fence.nextResponse+1 >= rpc.SubscriberCapacity {
+					overflow()
+					return
+				}
 				fence.latest++
 				epoch = fence.latest
 			}
@@ -1012,6 +1095,10 @@ func runConn(r *http.Request, c *websocket.Conn, mgr *rpc.Manager, defaultCwd fu
 			}
 		case ev := <-merge:
 			if fence := fences[ev.Sid]; fence != nil {
+				if len(fence.queued) >= rpc.SubscriberCapacity {
+					overflow()
+					return
+				}
 				fence.queued = append(fence.queued, ev)
 				continue
 			}

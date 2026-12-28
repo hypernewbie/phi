@@ -4,6 +4,7 @@ import "github.com/hypernewbie/phi/pkg/session"
 
 // titleSources holds the per-instance title inputs. Guarded by Instance.titleMu.
 type titleSources struct {
+	agent       string
 	nativeName  string // latest accepted native name; empty means none
 	promptTitle string // first useful user request
 	seeded      bool   // a native source already established authority
@@ -17,6 +18,9 @@ func (s titleSources) resolve(cwd string) string {
 	}
 	if s.promptTitle != "" {
 		return s.promptTitle
+	}
+	if s.agent == "psi" {
+		return "Psi RPC · " + basename(cwd)
 	}
 	return TitleFor(cwd, "")
 }

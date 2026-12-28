@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"runtime"
@@ -9,11 +10,24 @@ import (
 	"github.com/hypernewbie/phi/pkg/session"
 )
 
-// spawnChild starts `pi --mode rpc` with piped stdio; cwd via cmd.Dir.
+// PsiLaunch is resolved only from the server's validated launch settings.
+type PsiLaunch struct {
+	Command string
+	Args    []string
+	Env     map[string]string
+}
+
+// spawnChild starts the selected agent with piped stdio; cwd via cmd.Dir.
 func spawnChild(opts SpawnOptions) (Cmd, WriteCloser, ReadCloser, error) {
 	if opts.SessionPath != "" {
 		if err := session.RevalidatePiSessionPath(opts.Cwd, opts.SessionPath); err != nil {
 			return nil, nil, nil, err
+		}
+		if opts.Identity.Exists() {
+			key, err := session.PiFileIdentity(opts.Cwd, "", opts.SessionPath)
+			if err != nil || !opts.Identity.SameFile(key) || (opts.Agent == "psi" && key.Version != 3) {
+				return nil, nil, nil, errors.New("saved session changed during launch")
+			}
 		}
 	}
 	args := []string{"--mode", "rpc"}
@@ -24,7 +38,19 @@ func spawnChild(opts SpawnOptions) (Cmd, WriteCloser, ReadCloser, error) {
 		args = append(args, "--session", opts.SessionPath)
 	}
 	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
+	if opts.Agent == "psi" {
+		if opts.Psi.Command == "" || !opts.Identity.Exists() || opts.Identity.Version != 3 {
+			return nil, nil, nil, errors.New("invalid Psi RPC launch")
+		}
+		cmd = exec.Command(opts.Psi.Command, append(args, opts.Psi.Args...)...)
+		cmd.Dir = opts.Cwd
+		cmd.Env = cmd.Environ()
+		for key, value := range opts.Psi.Env {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+	} else if opts.Agent != "" && opts.Agent != "pi" {
+		return nil, nil, nil, errors.New("unsupported RPC agent")
+	} else if runtime.GOOS == "windows" {
 		ps := "powershell"
 		if _, err := exec.LookPath(ps); err == nil {
 			cmd = exec.Command(ps, "-NoLogo", "-NoProfile", "-NonInteractive",
@@ -36,18 +62,28 @@ func spawnChild(opts SpawnOptions) (Cmd, WriteCloser, ReadCloser, error) {
 	}
 	cmd.Dir = opts.Cwd
 	cmd.Stderr = os.Stderr
-	stdin, err := cmd.StdinPipe()
+	return startRPCCommand(cmd)
+}
+
+func startRPCCommand(cmd *exec.Cmd) (Cmd, WriteCloser, ReadCloser, error) {
+	// Wait runs independently of the JSONL reader. StdoutPipe would let
+	// Wait close the reader before it drains the child's final replies.
+	stdout, writer, err := os.Pipe()
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	defer writer.Close()
+	cmd.Stdout = writer
+	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		_ = stdout.Close()
 		return nil, nil, nil, err
 	}
 	if err := cmd.Start(); err != nil {
+		_ = stdout.Close()
 		return nil, nil, nil, err
 	}
-	go func() { _ = cmd.Wait() }()
+	// BeginSpawn owns Wait and releases the session claim after exit.
 	return &osCmd{Cmd: cmd}, stdin, stdout, nil
 }
 

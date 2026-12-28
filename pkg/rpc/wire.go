@@ -73,7 +73,10 @@ func parseGetState(data json.RawMessage, current State) (getStateMetadata, bool)
 	if value.ThinkingLevel != nil {
 		st.Thinking = *value.ThinkingLevel
 	}
-	if value.IsStreaming != nil || value.IsCompacting != nil {
+	// Psi emits agent_settled before releasing its worker. A get_state
+	// reply can still report that worker, with no further idle event.
+	// Use its flags for admission only; lifecycle events own Busy.
+	if st.Agent != "psi" && (value.IsStreaming != nil || value.IsCompacting != nil) {
 		streaming := st.Busy
 		compacting := false
 		if value.IsStreaming != nil {
@@ -295,14 +298,17 @@ func publishPiRejection(inst *Instance, resp piResponse) {
 
 // readLoop parses the child's JSONL stdout into sequenced events until EOF.
 func (m *Manager) readLoop(inst *Instance) {
+	defer inst.stdout.Close()
 	for {
 		line, ok, err := inst.sc.Next()
 		if err != nil {
-			m.handleExit(inst, "readError")
+			// The child may still be running (e.g. an oversized line).
+			// Stop it so Wait can eventually release its writer claim.
+			inst.terminate("readError")
 			return
 		}
 		if !ok {
-			m.handleExit(inst, "exit")
+			inst.OnExit("exit")
 			return
 		}
 		if len(line) == 0 {
@@ -400,6 +406,16 @@ func (m *Manager) handlePiEvent(inst *Instance, line []byte, ev piEvent) {
 		if waiter == nil {
 			return
 		}
+		if inst.Agent() == "psi" {
+			if err := inst.checkPsiReply(line, resp, waiter.command); err != nil {
+				waiter.result <- pendingResult{err: err}
+				return
+			}
+			if resp.Command == "get_session_stats" {
+				waiter.result <- pendingResult{response: resp}
+				return
+			}
+		}
 		if waiter.optional {
 			// An optional waiter owns its metadata: the correlated
 			// response is delivered verbatim, with no read-loop merge
@@ -469,6 +485,16 @@ func (m *Manager) handlePiEvent(inst *Instance, line []byte, ev piEvent) {
 		// after.
 		payload := append([]byte(nil), line...)
 		inst.Emit(EvtCompactionEnd, nil, json.RawMessage(payload))
+		if inst.Agent() == "psi" {
+			// Only a committed Psi compaction carries a result. An abort or
+			// provider failure leaves the original transcript authoritative.
+			var end struct {
+				Result *struct{} `json:"result"`
+			}
+			if json.Unmarshal(line, &end) != nil || end.Result == nil {
+				return
+			}
+		}
 		inst.ResetTranscript()
 	case "auto_retry_start", "auto_retry_end", "extension_error",
 		"summarization_retry_scheduled", "summarization_retry_finished":

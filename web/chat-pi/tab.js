@@ -6,12 +6,14 @@ function applyTerminalFont(container, app) {
         app?.terminalFontFamily || 'JetBrains Mono, monospace';
     container.style.fontSize = `${fontSize}px`;
 }
-export function openPiRpcChatTab(tabManager, cwd, sessionPath, sessionTitle) {
+export function openPiRpcChatTab(tabManager, cwd, sessionPath, sessionTitle, agent = 'pi') {
+    if (agent === 'psi' && !sessionPath)
+        return;
     // Fresh chats get a phi-minted UUID so each "New session" opens a
     // distinct pi --mode rpc child. Resumed chats keep their session-path
     // key so reopening the same session dedupes to the existing tab.
     const paneId = sessionPath
-        ? `pi-rpc:session:${encodeURIComponent(sessionPath)}`
+        ? `${agent}-rpc:session:${encodeURIComponent(sessionPath)}`
         : `pi-rpc:${crypto.randomUUID()}`;
     if (tabManager.tabs.has(paneId)) {
         tabManager.switchTab(paneId);
@@ -19,16 +21,20 @@ export function openPiRpcChatTab(tabManager, cwd, sessionPath, sessionTitle) {
     }
     const title = sessionPath && sessionTitle
         ? sessionTitle
-        : `Pi RPC · ${getLastFolderName(cwd) || cwd}`;
+        : `${agent === 'psi' ? 'Psi' : 'Pi'} RPC · ${getLastFolderName(cwd) || cwd}`;
     const workspace = tabManager.app?.sessionsManager?.activeWorkspace ?? '';
     // The final argument carries the durable resume path: the exact
     // session path for a resumed tab, null for a fresh tab.
-    tabManager.createTab(paneId, '', title, 'pi-rpc', workspace, cwd, true, false, '', sessionPath || null);
+    const options = agent === 'psi' ? [null, null, { piMode: agent }] : [];
+    tabManager.createTab(paneId, '', title, 'pi-rpc', workspace, cwd, true, false, '', sessionPath || null, ...options);
     const tab = tabManager.tabs.get(paneId);
     if (!tab)
         return;
     applyTerminalFont(tab.termContainer, tabManager.app);
-    if (sessionPath) {
+    if (agent === 'psi') {
+        mountRpcChat(paneId, tab.termContainer, cwd, sessionPath, agent);
+    }
+    else if (sessionPath) {
         mountRpcChat(paneId, tab.termContainer, cwd, sessionPath);
     }
     else {

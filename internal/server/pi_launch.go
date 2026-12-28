@@ -10,6 +10,7 @@ import (
 
 	"github.com/hypernewbie/phi/internal/config"
 	"github.com/hypernewbie/phi/pkg/coders"
+	"github.com/hypernewbie/phi/pkg/rpc"
 )
 
 // MaxPiLaunchRevision caps the stored revision at the JS safe integer so a
@@ -121,6 +122,39 @@ func checkExecutable(mode, cmd string) error {
 		return fmt.Errorf("%s executable %q is not available on the Phi server: %w", mode, target, err)
 	}
 	return nil
+}
+
+func (app *Server) psiRPCLaunch() (rpc.PsiLaunch, error) {
+	cfg, err := app.loadConfigWithError()
+	if err != nil {
+		return rpc.PsiLaunch{}, fmt.Errorf("cannot load Psi launch settings")
+	}
+	settings := launchSettingsFor(cfg, piModePsi)
+	if err := validateLaunchFields(piModePsi, settings); err != nil {
+		return rpc.PsiLaunch{}, err
+	}
+	for i := 0; i < len(settings.Args); i++ {
+		switch settings.Args[i] {
+		case "--offline", "--no-approve", "--no-context-files", "--no-skills", "--no-mcp", "--no-tools":
+		case "--provider", "--model", "--thinking", "--tools", "--exclude-tools":
+			i++
+			if i >= len(settings.Args) || strings.TrimSpace(settings.Args[i]) == "" || strings.HasPrefix(settings.Args[i], "-") {
+				return rpc.PsiLaunch{}, fmt.Errorf("missing Psi RPC option value")
+			}
+		default:
+			return rpc.PsiLaunch{}, fmt.Errorf("unsupported Psi RPC option at position %d", i+1)
+		}
+	}
+	for key := range settings.Env {
+		switch strings.ToUpper(key) {
+		case "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "XDG_CONFIG_HOME", "PI_CODING_AGENT_DIR", "PSI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "PSI_CODING_AGENT_SESSION_DIR":
+			return rpc.PsiLaunch{}, fmt.Errorf("Psi RPC cannot override home or session directories")
+		}
+	}
+	if err := checkExecutable(piModePsi, settings.Command); err != nil {
+		return rpc.PsiLaunch{}, fmt.Errorf("Psi executable unavailable on this server")
+	}
+	return rpc.PsiLaunch{Command: effectiveCommand(piModePsi, settings.Command), Args: settings.Args, Env: settings.Env}, nil
 }
 
 // selectPiLaunch applies one launch's mode to the Pi profile and returns the

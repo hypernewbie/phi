@@ -70,6 +70,7 @@ export interface ControlCall {
     | { $case: "queueDiscard"; value: QueueDiscardCall }
     | { $case: "extensionUiResponse"; value: ExtensionUIResponseCall }
     | { $case: "extensionUiCancel"; value: ExtensionUICancelCall }
+    | { $case: "spawnPsi"; value: SpawnCall }
     | undefined;
 }
 
@@ -108,6 +109,7 @@ export interface ControlResponse {
     | { $case: "queueDiscard"; value: QueueDiscardResult }
     | { $case: "extensionUiResponse"; value: ExtensionUIResponseResult }
     | { $case: "extensionUiCancel"; value: ExtensionUICancelResult }
+    | { $case: "spawnPsi"; value: SpawnResult }
     | undefined;
 }
 
@@ -178,6 +180,7 @@ export interface ControlState {
    * successful empty list. Rows are bounded display fields only.
    */
   commandsCatalog?: CommandsCatalog | undefined;
+  agent?: string | undefined;
 }
 
 /**
@@ -1078,6 +1081,9 @@ export const ControlCall: MessageFns<ControlCall> = {
       case "extensionUiCancel":
         ExtensionUICancelCall.encode(message.call.value, writer.uint32(290).fork()).join();
         break;
+      case "spawnPsi":
+        SpawnCall.encode(message.call.value, writer.uint32(298).fork()).join();
+        break;
     }
     return writer;
   },
@@ -1331,6 +1337,14 @@ export const ControlCall: MessageFns<ControlCall> = {
             message.call = { $case: "extensionUiCancel", value: ExtensionUICancelCall.decode(reader, reader.uint32()) };
             continue;
           }
+          case 37: {
+            if (tag !== 298) {
+              break;
+            }
+
+            message.call = { $case: "spawnPsi", value: SpawnCall.decode(reader, reader.uint32()) };
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1518,6 +1532,12 @@ export const ControlCall: MessageFns<ControlCall> = {
         }
         break;
       }
+      case "spawnPsi": {
+        if (object.call?.value !== undefined && object.call?.value !== null) {
+          message.call = { $case: "spawnPsi", value: SpawnCall.fromPartial(object.call.value) };
+        }
+        break;
+      }
     }
     return message;
   },
@@ -1616,6 +1636,9 @@ export const ControlResponse: MessageFns<ControlResponse> = {
         break;
       case "extensionUiCancel":
         ExtensionUICancelResult.encode(message.result.value, writer.uint32(290).fork()).join();
+        break;
+      case "spawnPsi":
+        SpawnResult.encode(message.result.value, writer.uint32(298).fork()).join();
         break;
     }
     return writer;
@@ -1878,6 +1901,14 @@ export const ControlResponse: MessageFns<ControlResponse> = {
             };
             continue;
           }
+          case 37: {
+            if (tag !== 298) {
+              break;
+            }
+
+            message.result = { $case: "spawnPsi", value: SpawnResult.decode(reader, reader.uint32()) };
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2074,6 +2105,12 @@ export const ControlResponse: MessageFns<ControlResponse> = {
             $case: "extensionUiCancel",
             value: ExtensionUICancelResult.fromPartial(object.result.value),
           };
+        }
+        break;
+      }
+      case "spawnPsi": {
+        if (object.result?.value !== undefined && object.result?.value !== null) {
+          message.result = { $case: "spawnPsi", value: SpawnResult.fromPartial(object.result.value) };
         }
         break;
       }
@@ -2547,6 +2584,7 @@ function createBaseControlState(): ControlState {
     sessionPath: undefined,
     cost: undefined,
     commandsCatalog: undefined,
+    agent: undefined,
   };
 }
 
@@ -2623,6 +2661,9 @@ export const ControlState: MessageFns<ControlState> = {
     }
     if (message.commandsCatalog !== undefined) {
       CommandsCatalog.encode(message.commandsCatalog, writer.uint32(146).fork()).join();
+    }
+    if (message.agent !== undefined) {
+      writer.uint32(154).string(message.agent);
     }
     return writer;
   },
@@ -2784,6 +2825,14 @@ export const ControlState: MessageFns<ControlState> = {
             message.commandsCatalog = CommandsCatalog.decode(reader, reader.uint32());
             continue;
           }
+          case 19: {
+            if (tag !== 154) {
+              break;
+            }
+
+            message.agent = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2833,6 +2882,7 @@ export const ControlState: MessageFns<ControlState> = {
     message.commandsCatalog = (object.commandsCatalog !== undefined && object.commandsCatalog !== null)
       ? CommandsCatalog.fromPartial(object.commandsCatalog)
       : undefined;
+    message.agent = object.agent ?? undefined;
     return message;
   },
 };

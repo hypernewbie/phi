@@ -447,6 +447,145 @@ describe('Review Transcript renderer (structured mode)', () => {
         expect(tools[1].id).toBe('tool-call-b');
     });
 
+    it('reveals only the matching parallel result, preserves focus and clears disclosures on reset', async () => {
+        const root = document.createElement('div');
+        document.body.append(root);
+        const view = createReviewTranscriptView(root, {
+            mode: 'structured',
+            interactive: true,
+            title: 'RPC',
+            coder: 'pi',
+        });
+        const messages = [
+            {
+                role: 'assistant',
+                segments: ['bash', 'edit', 'read', 'write', 'edit'].map(
+                    (name, i) => ({
+                        kind: 'toolCall',
+                        id: String(i),
+                        name,
+                        args:
+                            name === 'write'
+                                ? { path: 'p', content: 'new file contents' }
+                                : { path: 'p', command: 'ls' },
+                    }),
+                ),
+            },
+        ];
+        const results = new Map();
+        const add = (toolCallId, text, isError, details) => {
+            messages.push({
+                role: 'toolResult',
+                toolCallId,
+                segments: [{ kind: 'text', text }],
+            });
+            results.set(toolCallId, {
+                isError,
+                message: { role: 'toolResult', content: text, details },
+            });
+            view.setStructuredMessages(messages.slice(), '', results);
+        };
+        add('1', '<img onerror=alert(1)> missing target', true);
+        const header = (i) =>
+            root.querySelector(`[data-tool-id="${i}"] [aria-expanded]`);
+        const reveal = async (query) => {
+            const found = await new Promise((resolve) =>
+                view.searchStructured(query, (update) => {
+                    if (update.complete) resolve(update.results);
+                }),
+            );
+            expect(found).toHaveLength(1);
+            expect(view.revealSearchResult(found[0])).toBe(true);
+        };
+        await reveal('missing target');
+        expect(header(0).getAttribute('aria-expanded')).toBe('false');
+        expect(header(1).getAttribute('aria-expanded')).toBe('true');
+        header(1).focus();
+        add('0', 'file', false);
+        expect(document.activeElement).toBe(header(1));
+        expect(header(1).getAttribute('aria-expanded')).toBe('true');
+        expect(header(1).textContent).toContain('Failed');
+        expect(root.querySelector('img')).toBeNull();
+        expect(
+            root.querySelector('[data-tool-id="1"] pre').textContent,
+        ).toContain('<img');
+        expect(header(2).textContent).toContain('No result');
+        add('4', 'changed one line', false, { diff: '+1 updated' });
+        await reveal('new file contents');
+        expect(header(3).getAttribute('aria-expanded')).toBe('true');
+        expect(header(4).getAttribute('aria-expanded')).toBe('false');
+        await reveal('changed one line');
+        expect(header(4).getAttribute('aria-expanded')).toBe('true');
+        expect(header(4).parentElement.textContent).toContain(
+            'changed one line',
+        );
+        view.clearCompactSnapshot();
+        expect(header(1).getAttribute('aria-expanded')).toBe('false');
+        view.dispose();
+        root.remove();
+    });
+
+    it('keeps a reader and selection through hydrate, hidden updates and a window boundary', () => {
+        const root = document.createElement('div');
+        document.body.append(root);
+        const view = createReviewTranscriptView(root, {
+            title: 'Pi RPC',
+            coder: 'pi',
+            mode: 'structured',
+            interactive: true,
+            windowSize: 100,
+            pageSize: 50,
+        });
+        const el = view.transcript;
+        let height = 300;
+        Object.defineProperties(el, {
+            scrollHeight: { get: () => el.children.length * 30 },
+            clientHeight: { get: () => height },
+            scrollTop: { value: 0, writable: true },
+        });
+        const messages = Array.from({ length: 101 }, (_, i) => ({
+            role: 'assistant',
+            segments: [{ kind: 'text', text: `line ${i}` }],
+        }));
+        const frames = [];
+        vi.stubGlobal('requestAnimationFrame', (fn) => frames.push(fn));
+        try {
+            view.setStructuredMessages(messages.slice(0, 100), '', new Map());
+            el.scrollTop = el.scrollHeight - height;
+            view.setStructuredPartial('writing');
+            el.scrollTop = 500;
+            el.dispatchEvent(new Event('scroll'));
+            while (frames.length) frames.shift()(0);
+            expect(el.scrollTop).toBe(500);
+            const selected = el.querySelector('[data-pi-message-index="16"]');
+            window.getSelection().selectAllChildren(selected);
+            view.setStructuredMessages(
+                structuredClone(messages.slice(0, 100)),
+                '',
+                new Map(),
+            );
+            height = 0;
+            view.setStructuredMessages(messages, 'next', new Map());
+            view.setStructuredPartial('latest');
+            height = 300;
+            expect(window.getSelection().toString()).toBe('line 16');
+            expect(el.scrollTop).toBe(500);
+            expect(el.querySelector('.pi-partial')).toBeNull();
+            expect(view.appendNewer(50)).toBe(true);
+            expect(el.querySelector('.pi-partial').textContent).toBe('latest');
+            const indices = [
+                ...el.querySelectorAll('[data-pi-message-index]'),
+            ].map((row) => Number(row.dataset.piMessageIndex));
+            expect(indices).toEqual(
+                Array.from({ length: 100 }, (_, i) => i + 1),
+            );
+        } finally {
+            vi.unstubAllGlobals();
+            view.dispose();
+            root.remove();
+        }
+    });
+
     it('keeps windowSize and prepends older messages on demand', () => {
         const root = document.createElement('div');
         const view = createReviewTranscriptView(root, {
@@ -1960,6 +2099,53 @@ describe('Review Transcript renderer (live partial path)', () => {
         });
         return { root, view };
     }
+
+    it('keeps completed blocks, bounds UTF-8 live parsing and discards stale paints', () => {
+        const { root, view } = mountStructuredView({ interactive: true });
+        const frames = [];
+        const parse = vi.fn((raw) => `<p>${raw}</p>`);
+        vi.stubGlobal('requestAnimationFrame', (fn) => frames.push(fn));
+        vi.stubGlobal('cancelAnimationFrame', vi.fn());
+        vi.stubGlobal('marked', { parse });
+        vi.stubGlobal('DOMPurify', { sanitize: (html) => html });
+        try {
+            const partial = 'first\n\n```go\n';
+            view.setStructuredPartial(partial);
+            frames.shift()(0);
+            const first = root.querySelector('.pi-partial p');
+            expect(first.textContent).toContain('first');
+            expect(root.querySelector('.pi-live-tail').textContent).toContain(
+                '```go',
+            );
+            const long = partial + '中'.repeat(6000);
+            view.setStructuredPartial(long);
+            frames.shift()(0);
+            expect(root.querySelector('.pi-partial p')).toBe(first);
+            expect(root.querySelector('.pi-live-tail').textContent).toContain(
+                '中'.repeat(6000),
+            );
+            expect(parse).toHaveBeenCalledTimes(1);
+            view.setStructuredPartial(long + 'end');
+            view.setStructuredMessages(
+                [
+                    {
+                        role: 'assistant',
+                        segments: [{ kind: 'text', text: 'done' }],
+                    },
+                ],
+                '',
+                new Map(),
+            );
+            frames.shift()(0);
+            expect(root.querySelector('.pi-streaming')).toBeNull();
+            expect(root.querySelector('.assistant-text').textContent).toBe(
+                'done',
+            );
+        } finally {
+            view.dispose();
+            vi.unstubAllGlobals();
+        }
+    });
 
     it('setStructuredPartial("") on a fresh view is a no-op (no live block exists)', () => {
         const { root, view } = mountStructuredView();

@@ -24,6 +24,7 @@ func newPiScanner(file *os.File) *bufio.Scanner {
 }
 
 type PiSessionHeader struct {
+	Version   int    `json:"version"`
 	Type      string `json:"type"`
 	ID        string `json:"id"`
 	Cwd       string `json:"cwd"`
@@ -423,6 +424,23 @@ const (
 	piRestoreMaxCandidates = 1024
 	piRestoreReadBatch     = 256
 )
+
+// ResolvePiLaunchSession differs from startup restore for an unused profile:
+// a user opening an unsaved ID need not have a sessions directory yet.
+func ResolvePiLaunchSession(ctx context.Context, cwd, reference string) (Session, error) {
+	saved, err := ResolvePiRestoreSession(ctx, cwd, reference, "")
+	if errors.Is(err, os.ErrNotExist) && piRestoreIDBasename(reference) {
+		canonical, project, dirErr := piSessionDirectory(cwd)
+		if dirErr == nil {
+			if info, statErr := os.Stat(canonical); statErr == nil && info.IsDir() {
+				if _, statErr := os.Lstat(filepath.Dir(project)); errors.Is(statErr, os.ErrNotExist) {
+					return Session{}, ErrPiRestoreSessionAbsent
+				}
+			}
+		}
+	}
+	return saved, err
+}
 
 // ResolvePiRestoreSession resolves a saved Pi/Psi restore reference against
 // the default workspace store without the catalog listing or title reader.

@@ -8,6 +8,7 @@ import { providerMarkUrlFor } from '../web/model-icons.js';
 
 vi.mock('../web/chat-pi/controller.js', () => ({
     rpcChatSend: vi.fn(() => true),
+    rpcChatSendPsi: vi.fn(),
     destroyRpcChat: vi.fn(),
     getPiRpcStatus: vi.fn(() => null),
     getPiRpcControls: vi.fn(() => null),
@@ -32,6 +33,7 @@ import {
     rpcChatInterrupt,
     closePiSubagentViewer,
     rpcChatSend,
+    rpcChatSendPsi,
     rpcChatSetModel,
     rpcChatSetThinking,
     rpcChatThinkingLevels,
@@ -218,6 +220,78 @@ function stagedContext(tab) {
     tm._spamScrollToBottom = vi.fn();
     return tm;
 }
+
+describe('Psi RPC send recovery', () => {
+    function setup() {
+        const tab = {
+            paneId: 'psi-rpc:session:%2Fdemo',
+            coder: 'pi-rpc',
+            piMode: 'psi',
+            cwd: '/work',
+        };
+        const tm = stagedContext(tab);
+        tm.tabs = new Map([[tab.paneId, tab]]);
+        getPiRpcControls.mockReturnValue({ ready: true });
+        const reply = Promise.withResolvers();
+        rpcChatSendPsi.mockReset().mockReturnValue(reply.promise);
+        return { tm, tab, reply };
+    }
+    it('only clears the originating unchanged draft after acceptance', async () => {
+        const history = mockFetch();
+        const { tm, tab, reply } = setup();
+        const text = tm.inputTextArea.value;
+        const result = tm.sendPsiDraft(tab, text);
+        expect(tm.loadTabDraft(tab.paneId).psiSend).toMatchObject({
+            text,
+            state: 'uncertain',
+        });
+        tm.inputTextArea.value = 'newer';
+        tm.saveActiveDraft();
+        tm.getActiveTab.mockReturnValue({ paneId: 'other' });
+        tm.inputTextArea.value = 'other pane';
+        reply.resolve(true);
+        await result;
+        expect(tm.inputTextArea.value).toBe('other pane');
+        expect(tm.loadTabDraft(tab.paneId).draft).toBe('newer');
+        expect(tm.loadTabDraft(tab.paneId).psiSend).toBeUndefined();
+        expect(history).toHaveBeenCalledTimes(1);
+    });
+    it('leaves a replacement pane and its draft alone after a late acceptance', async () => {
+        const { tm, tab, reply } = setup();
+        const result = tm.sendPsiDraft(tab, tm.inputTextArea.value);
+        const replacement = { ...tab, draft: 'newer', psiSend: undefined };
+        tm.tabs.set(tab.paneId, replacement);
+        tm.saveTabDraft(replacement);
+        reply.resolve(true);
+        await result;
+        expect(tm.loadTabDraft(tab.paneId).draft).toBe('newer');
+        expect(tab.promptHistory).toBeUndefined();
+    });
+    it('retains uncertainty with an empty editor and blocks replay', async () => {
+        const { tm, tab, reply } = setup();
+        const text = tm.inputTextArea.value;
+        const result = tm.sendPsiDraft(tab, text);
+        tm.inputTextArea.value = '';
+        tm.saveActiveDraft();
+        reply.reject(new Error('lost response'));
+        await result;
+        expect(tm.loadTabDraft(tab.paneId).psiSend).toMatchObject({
+            text,
+            state: 'uncertain',
+        });
+        await tm.sendPsiDraft(tab, 'again');
+        expect(rpcChatSendPsi).toHaveBeenCalledTimes(1);
+    });
+    it('does not write while busy or without a saved recovery copy', async () => {
+        const { tm, tab } = setup();
+        getPiRpcControls.mockReturnValueOnce({ ready: true, busy: true });
+        await tm.sendPsiDraft(tab, 'busy');
+        tm.saveTabDraft = vi.fn(() => false);
+        await tm.sendPsiDraft(tab, 'unsaved');
+        expect(rpcChatSendPsi).not.toHaveBeenCalled();
+        expect(tab._inputRestriction).toMatch(/Cannot save/);
+    });
+});
 
 describe('Pi RPC TabManager boundaries', () => {
     it('has no Send-side Thinking control and keeps the bottom-bar menu', () => {

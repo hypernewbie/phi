@@ -19,10 +19,12 @@ import (
 
 // Manager owns live Instances keyed by ID.
 type Manager struct {
-	mu      sync.RWMutex
-	inst    map[string]*Instance
-	spawnFn func(SpawnOptions) (Cmd, WriteCloser, ReadCloser, error)
-	spawnMu sync.Mutex
+	mu         sync.RWMutex
+	inst       map[string]*Instance
+	spawnFn    func(SpawnOptions) (Cmd, WriteCloser, ReadCloser, error)
+	Claims     *session.PiClaims
+	ResolvePsi func() (PsiLaunch, error)
+	spawnMu    sync.Mutex
 
 	reservations map[string]*spawnReservation
 	spawnKeys    map[string]*spawnReservation
@@ -36,16 +38,18 @@ type Manager struct {
 }
 
 type spawnReservation struct {
-	mu        sync.Mutex
-	path      string
-	spawnIDs  map[string]struct{}
-	cwd       string
-	title     string
-	piOffline bool
-	instance  *Instance
-	err       error
-	done      chan struct{}
-	closed    bool
+	agent         string
+	requestedPath string
+	mu            sync.Mutex
+	path          string
+	spawnIDs      map[string]struct{}
+	cwd           string
+	title         string
+	piOffline     bool
+	instance      *Instance
+	err           error
+	done          chan struct{}
+	closed        bool
 }
 
 // SpawnLease is the creator/reuser handoff for a two-phase child bootstrap.
@@ -99,6 +103,11 @@ func NewManagerWithSpawner(spawn func(SpawnOptions) (Cmd, WriteCloser, ReadClose
 
 // SpawnOptions configures child creation.
 type SpawnOptions struct {
+	Agent           string
+	Identity        session.PiIdentity
+	Psi             PsiLaunch
+	claim           *session.PiClaim
+	LoadHistory     func() ([]Message, error)
 	Cwd             string
 	Title           string
 	SpawnID         string
@@ -111,7 +120,7 @@ type SpawnOptions struct {
 var (
 	ErrUnknownSession  = errors.New("rpc unknown session")
 	ErrEmptyCwd        = errors.New("rpc empty cwd")
-	ErrSpawnIDConflict = errors.New("rpc spawnId already belongs to a different spawn")
+	ErrSpawnIDConflict = errors.New("session already open or changed; return to its existing chat")
 )
 
 // Lookup returns the Instance for sid.
@@ -188,6 +197,9 @@ func (m *Manager) newInstance(opts SpawnOptions, cmd Cmd, stdin WriteCloser, std
 		return nil, err
 	}
 	inst := &Instance{
+		claim:        opts.claim,
+		identity:     opts.Identity,
+		agent:        opts.Agent,
 		ID:           id,
 		Cwd:          opts.Cwd,
 		CreatedAt:    time.Now(),
@@ -205,12 +217,12 @@ func (m *Manager) newInstance(opts SpawnOptions, cmd Cmd, stdin WriteCloser, std
 	}
 	// Seed the request fallback once, before the read loop can publish, and let
 	// it decide the opening title. A supplied startup label is not an alias.
+	inst.titleSrc.agent = opts.Agent
 	inst.titleSrc.promptTitle = seedPromptTitle(opts.InitialMessages)
 	inst.Title = inst.titleSrc.resolve(opts.Cwd)
 	inst.setSessionPath(opts.SessionPath)
-	inst.initState(State{Sid: id, Title: inst.Title, Cwd: opts.Cwd, Status: "live"})
+	inst.initState(State{Agent: opts.Agent, Sid: id, Title: inst.Title, Cwd: opts.Cwd, Status: "live"})
 	inst.exitHook = func() { m.removeLifecycle(inst) }
-	go m.readLoop(inst)
 	return inst, nil
 }
 
@@ -223,12 +235,14 @@ func (m *Manager) pathReservation(path string) *spawnReservation {
 
 func newSpawnReservation(opts SpawnOptions) *spawnReservation {
 	return &spawnReservation{
-		path:      opts.SessionPath,
-		spawnIDs:  spawnIDSet(opts.SpawnID),
-		cwd:       opts.Cwd,
-		title:     opts.Title,
-		piOffline: opts.PiOffline,
-		done:      make(chan struct{}),
+		agent:         opts.Agent,
+		requestedPath: opts.SessionPath,
+		path:          opts.SessionPath,
+		spawnIDs:      spawnIDSet(opts.SpawnID),
+		cwd:           opts.Cwd,
+		title:         opts.Title,
+		piOffline:     opts.PiOffline,
+		done:          make(chan struct{}),
 	}
 }
 
@@ -240,7 +254,7 @@ func spawnIDSet(spawnID string) map[string]struct{} {
 }
 
 func (r *spawnReservation) matches(opts SpawnOptions) bool {
-	return r.cwd == opts.Cwd && r.title == opts.Title && r.piOffline == opts.PiOffline && r.path == opts.SessionPath
+	return r.agent == opts.Agent && r.cwd == opts.Cwd && r.title == opts.Title && r.piOffline == opts.PiOffline && r.requestedPath == opts.SessionPath
 }
 
 func (m *Manager) removeSpawnReservationLocked(reservation *spawnReservation) {
@@ -257,10 +271,37 @@ func (m *Manager) removeSpawnReservationLocked(reservation *spawnReservation) {
 	}
 }
 
+func (m *Manager) reuse(ctx context.Context, r *spawnReservation, opts SpawnOptions) (*SpawnLease, error) {
+	inst, err := waitSpawnReservation(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	return m.reuseLive(inst, opts)
+}
+
+func (m *Manager) reuseLive(inst *Instance, opts SpawnOptions) (*SpawnLease, error) {
+	if inst == nil || !inst.IsAlive() {
+		return nil, ErrNotAlive
+	}
+	if inst.Agent() != opts.Agent || inst.Cwd != opts.Cwd || (opts.SessionPath != "" && inst.SessionPathCopy() != opts.SessionPath) {
+		return nil, ErrSpawnIDConflict
+	}
+	if opts.Agent == "psi" && inst.identity.Exists() {
+		key, err := session.PiFileIdentity(opts.Cwd, "", opts.SessionPath)
+		if err != nil || !key.SameFile(inst.identity) || key.Version != 3 {
+			return nil, errors.New("saved session changed; cannot reuse Psi RPC")
+		}
+	}
+	return &SpawnLease{manager: m, instance: inst}, nil
+}
+
 // BeginSpawn creates an initializing child reservation or waits for the
 // creator of an existing same-path reservation. It performs no Pi metadata
 // writes; the subscribed control handler owns bootstrap requests.
 func (m *Manager) BeginSpawn(ctx context.Context, opts SpawnOptions) (*SpawnLease, error) {
+	if opts.Agent == "" {
+		opts.Agent = "pi"
+	}
 	if opts.Cwd == "" {
 		return nil, ErrEmptyCwd
 	}
@@ -286,25 +327,18 @@ func (m *Manager) BeginSpawn(ctx context.Context, opts SpawnOptions) (*SpawnLeas
 		if reservation := m.spawnKeys[opts.SpawnID]; reservation != nil {
 			if !reservation.matches(opts) {
 				m.spawnMu.Unlock()
-				return nil, fmt.Errorf("%w: %s", ErrSpawnIDConflict, opts.SpawnID)
+				return nil, ErrSpawnIDConflict
 			}
 			m.spawnMu.Unlock()
-			inst, err := waitSpawnReservation(ctx, reservation)
-			if err != nil {
-				return nil, err
-			}
-			if inst == nil || !inst.IsAlive() {
-				return nil, ErrNotAlive
-			}
-			return &SpawnLease{manager: m, instance: inst, created: false}, nil
+			return m.reuse(ctx, reservation, opts)
 		}
 	}
 
 	if opts.SessionPath != "" {
 		if reservation := m.pathReservation(opts.SessionPath); reservation != nil {
-			if opts.SpawnID != "" && !reservation.matches(opts) {
+			if !reservation.matches(opts) {
 				m.spawnMu.Unlock()
-				return nil, fmt.Errorf("%w: session path reservation", ErrSpawnIDConflict)
+				return nil, ErrSpawnIDConflict
 			}
 			if opts.SpawnID != "" {
 				if reservation.spawnIDs == nil {
@@ -314,22 +348,15 @@ func (m *Manager) BeginSpawn(ctx context.Context, opts SpawnOptions) (*SpawnLeas
 				m.spawnKeys[opts.SpawnID] = reservation
 			}
 			m.spawnMu.Unlock()
-			inst, err := waitSpawnReservation(ctx, reservation)
-			if err != nil {
-				return nil, err
-			}
-			if inst == nil {
-				_, err = reservation.result()
-				if err == nil {
-					err = ErrNotAlive
-				}
-				return nil, err
-			}
-			return &SpawnLease{manager: m, instance: inst, created: false}, nil
+			return m.reuse(ctx, reservation, opts)
 		}
 		for _, inst := range m.instanceRefs() {
 			if inst.SessionPathCopy() != opts.SessionPath || !inst.IsAlive() {
 				continue
+			}
+			if inst.Agent() != opts.Agent || inst.Cwd != opts.Cwd {
+				m.spawnMu.Unlock()
+				return nil, ErrSpawnIDConflict
 			}
 			if opts.SpawnID != "" {
 				binding := newSpawnReservation(opts)
@@ -338,7 +365,7 @@ func (m *Manager) BeginSpawn(ctx context.Context, opts SpawnOptions) (*SpawnLeas
 				m.spawnKeys[opts.SpawnID] = binding
 			}
 			m.spawnMu.Unlock()
-			return &SpawnLease{manager: m, instance: inst, created: false}, nil
+			return m.reuseLive(inst, opts)
 		}
 	}
 
@@ -353,7 +380,9 @@ func (m *Manager) BeginSpawn(ctx context.Context, opts SpawnOptions) (*SpawnLeas
 	if spawn == nil {
 		spawn = spawnChild
 	}
-	cmd, stdin, stdout, err := spawn(opts)
+	m.spawnMu.Unlock()
+	cmd, stdin, stdout, err := m.start(ctx, &opts, spawn)
+	m.spawnMu.Lock()
 	if err != nil {
 		m.removeSpawnReservationLocked(reservation)
 		reservation.complete(nil, err)
@@ -361,7 +390,26 @@ func (m *Manager) BeginSpawn(ctx context.Context, opts SpawnOptions) (*SpawnLeas
 		return nil, err
 	}
 	inst, err := m.newInstance(opts, cmd, stdin, stdout)
+	if cmd != nil {
+		go func(claim *session.PiClaim) {
+			_ = cmd.Wait()
+			if inst != nil && claim != nil {
+				// Stop reuse before another writer can take the claim. The
+				// reader still owns final replies and the rpcExited event.
+				m.spawnMu.Lock()
+				inst.mu.Lock()
+				inst.alive = false
+				inst.mu.Unlock()
+				m.retireSpawnIDsLocked(inst)
+				m.spawnMu.Unlock()
+			}
+			claim.Release()
+		}(opts.claim)
+	}
 	if err != nil {
+		if stdout != nil {
+			_ = stdout.Close()
+		}
 		if stdin != nil {
 			_ = stdin.Close()
 		}
@@ -375,9 +423,46 @@ func (m *Manager) BeginSpawn(ctx context.Context, opts SpawnOptions) (*SpawnLeas
 	}
 	reservation.instance = inst
 	m.initializing[inst] = struct{}{}
+	go m.readLoop(inst)
 	lease := &SpawnLease{manager: m, instance: inst, reservation: reservation, created: true}
 	m.spawnMu.Unlock()
 	return lease, nil
+}
+
+// start runs file and process operations outside spawnMu. A reservation
+// already excludes same-path RPC starts. The claim also excludes terminals.
+func (m *Manager) start(ctx context.Context, opts *SpawnOptions, spawn func(SpawnOptions) (Cmd, WriteCloser, ReadCloser, error)) (Cmd, WriteCloser, ReadCloser, error) {
+	if m.Claims != nil {
+		key, err := session.PiFileIdentity(opts.Cwd, "", opts.SessionPath)
+		if err != nil || (opts.SessionPath != "" && !key.Exists()) {
+			return nil, nil, nil, errors.New("invalid saved session")
+		}
+		if opts.Agent == "psi" && (key.Version != 3 || !key.Exists()) {
+			return nil, nil, nil, errors.New("Psi RPC requires a saved v3 session")
+		}
+		opts.Identity = key
+		opts.claim, err = m.Claims.Acquire(key)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	if opts.LoadHistory != nil {
+		var err error
+		opts.InitialMessages, err = opts.LoadHistory()
+		if err != nil {
+			opts.claim.Release()
+			return nil, nil, nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		opts.claim.Release()
+		return nil, nil, nil, err
+	}
+	cmd, in, out, err := spawn(*opts)
+	if err != nil {
+		opts.claim.Release()
+	}
+	return cmd, in, out, err
 }
 
 // FinishSpawn publishes a creator lease only after its bootstrap result is
@@ -397,6 +482,9 @@ func (m *Manager) FinishSpawn(lease *SpawnLease, bootstrapErr error) error {
 	m.spawnMu.Lock()
 	inst := lease.instance
 	reservation := lease.reservation
+	if bootstrapErr == nil && (!containsInitializing(m.initializing, inst) || !inst.IsAlive()) {
+		bootstrapErr = ErrNotAlive
+	}
 	if bootstrapErr == nil {
 		delete(m.initializing, inst)
 		m.mu.Lock()
@@ -405,8 +493,8 @@ func (m *Manager) FinishSpawn(lease *SpawnLease, bootstrapErr error) error {
 		m.armDetachIfUnsubscribed(inst)
 		// A completed spawn keeps its spawn-id bindings so a retried spawn with
 		// the same id reuses this instance instead of starting a second child.
-		// Only the path reservation is retired here; removeLifecycle retires the
-		// spawn-id bindings when the child exits.
+		// Only the path reservation is retired here. Managed spawn IDs live
+		// until Wait, even when the session was reset before eviction.
 		if reservation != nil && reservation.path != "" {
 			if current := m.reservations[reservation.path]; current == reservation {
 				delete(m.reservations, reservation.path)
@@ -450,6 +538,14 @@ func (m *Manager) UpdateSessionPath(inst *Instance, path string) {
 	if inst == nil {
 		return
 	}
+	var key session.PiIdentity
+	if inst.claim != nil {
+		var err error
+		key, err = session.PiFileIdentity(inst.Cwd, "", path)
+		if err != nil {
+			return
+		}
+	}
 	m.spawnMu.Lock()
 	defer m.spawnMu.Unlock()
 	m.mu.RLock()
@@ -465,7 +561,13 @@ func (m *Manager) UpdateSessionPath(inst *Instance, path string) {
 	if !managed && !containsInitializing(m.initializing, inst) && reservation == nil {
 		return
 	}
+	if inst.Agent() == "psi" && path != inst.identity.Path {
+		return
+	}
 	old := inst.SessionPathCopy()
+	if inst.claim != nil && inst.claim.Move(key) != nil {
+		return
+	}
 	inst.setSessionPath(path)
 	if reservation == nil || old == path {
 		return
@@ -500,6 +602,18 @@ func (m *Manager) promoteSessionPath(inst *Instance) {
 	}
 	// The instance re-checks raw ownership while publishing, so a path
 	// replaced between stat and commit is never promoted.
+	if inst.claim != nil && raw == inst.SessionPathCopy() {
+		key, err := session.PiFileIdentity(inst.Cwd, "", raw)
+		if err != nil || !key.Exists() {
+			return
+		}
+		m.spawnMu.Lock()
+		ok := raw == inst.SessionPathCopy() && inst.claim.Move(key) == nil
+		m.spawnMu.Unlock()
+		if !ok {
+			return
+		}
+	}
 	inst.promotePublicPath(raw)
 }
 
@@ -599,11 +713,11 @@ func (m *Manager) Subscribe(inst *Instance) *Subscriber {
 		}
 		m.spawnMu.Unlock()
 	}
+	m.subMu.Lock()
 	if !managed || !inst.IsAlive() {
+		m.subMu.Unlock()
 		return nil
 	}
-
-	m.subMu.Lock()
 	m.detachGenerations[inst]++
 	if timer := m.detachTimers[inst]; timer != nil {
 		timer.Stop()
@@ -612,10 +726,11 @@ func (m *Manager) Subscribe(inst *Instance) *Subscriber {
 	m.subscriptions[inst]++
 	m.subMu.Unlock()
 
+	// Even if the channel already closed, the caller must drain its exit
+	// or observe overflow. The close callback owns the decrement exactly once.
 	sub := inst.subscribeWithCallback(func() { m.subscriptionClosed(inst) })
-	if sub == nil || sub.isClosed() {
+	if sub == nil {
 		m.subscriptionClosed(inst)
-		return nil
 	}
 	return sub
 }
@@ -636,7 +751,7 @@ func (m *Manager) subscriptionClosed(inst *Instance) {
 }
 
 func (m *Manager) armDetachIfUnsubscribed(inst *Instance) {
-	if inst == nil || !inst.IsAlive() {
+	if inst == nil {
 		return
 	}
 	m.mu.RLock()
@@ -646,7 +761,7 @@ func (m *Manager) armDetachIfUnsubscribed(inst *Instance) {
 		return
 	}
 	m.subMu.Lock()
-	if m.subscriptions[inst] != 0 || m.detachTimers[inst] != nil {
+	if !inst.IsAlive() || m.subscriptions[inst] != 0 || m.detachTimers[inst] != nil {
 		m.subMu.Unlock()
 		return
 	}
@@ -676,7 +791,7 @@ func (m *Manager) expireDetach(inst *Instance, generation uint64) {
 
 func (m *Manager) removeLifecycle(inst *Instance) {
 	m.subMu.Lock()
-	m.detachGenerations[inst]++
+	delete(m.detachGenerations, inst)
 	if timer := m.detachTimers[inst]; timer != nil {
 		timer.Stop()
 		delete(m.detachTimers, inst)
@@ -685,10 +800,8 @@ func (m *Manager) removeLifecycle(inst *Instance) {
 	m.subMu.Unlock()
 	m.spawnMu.Lock()
 	delete(m.initializing, inst)
-	for spawnID, reservation := range m.spawnKeys {
-		if reservation.instance == inst {
-			delete(m.spawnKeys, spawnID)
-		}
+	if inst.claim == nil {
+		m.retireSpawnIDsLocked(inst)
 	}
 	m.spawnMu.Unlock()
 	m.mu.Lock()
@@ -698,12 +811,12 @@ func (m *Manager) removeLifecycle(inst *Instance) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) handleExit(inst *Instance, reason string) {
-	if inst == nil {
-		return
+func (m *Manager) retireSpawnIDsLocked(inst *Instance) {
+	for spawnID, reservation := range m.spawnKeys {
+		if reservation.instance == inst {
+			delete(m.spawnKeys, spawnID)
+		}
 	}
-	m.removeLifecycle(inst)
-	inst.OnExit(reason)
 }
 
 func containsInitializing(initializing map[*Instance]struct{}, inst *Instance) bool {

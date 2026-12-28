@@ -62,6 +62,7 @@ export function mountRpcChat(
     container: HTMLElement,
     cwd: string,
     sessionPath?: string,
+    agent: 'pi' | 'psi' = 'pi',
 ): void {
     destroyRpcChat(paneId);
     // The transport can refuse the stream while no call is pending; report
@@ -85,6 +86,11 @@ export function mountRpcChat(
                 }),
             );
         },
+        agent,
+        () => {
+            if (chats.get(paneId) === chat)
+                mountRpcChat(paneId, container, cwd, sessionPath, agent);
+        },
     );
     reportStreamFailure = (message) => chat.streamFailed(message);
     chats.set(paneId, chat);
@@ -107,6 +113,17 @@ export function rpcChatSend(
     options?: { followUp?: boolean },
 ): boolean {
     return chats.get(paneId)?.send(payload, options) ?? false;
+}
+
+export async function rpcChatSendPsi(
+    paneId: string,
+    payload: string,
+): Promise<boolean> {
+    const chat = chats.get(paneId);
+    if (!chat) return false;
+    const accepted = await chat.sendPsi(payload);
+    if (chat !== chats.get(paneId)) throw new Error('Psi pane replaced');
+    return accepted;
 }
 
 export function rpcChatSearch(

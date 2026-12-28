@@ -63,6 +63,7 @@ message ControlCall {
     QueueDiscardCall queue_discard = 34;
     ExtensionUIResponseCall extension_ui_response = 35;
     ExtensionUICancelCall extension_ui_cancel = 36;
+    SpawnCall spawn_psi = 37;
   }
 }
 
@@ -99,6 +100,7 @@ message ControlResponse {
     QueueDiscardResult queue_discard = 34;
     ExtensionUIResponseResult extension_ui_response = 35;
     ExtensionUICancelResult extension_ui_cancel = 36;
+    SpawnResult spawn_psi = 37;
   }
 }
 
@@ -159,6 +161,7 @@ message ControlState {
   // unavailable or still pending; a present empty catalog is a
   // successful empty list. Rows are bounded display fields only.
   optional CommandsCatalog commands_catalog = 18;
+  optional string agent = 19;
 }
 
 // One bounded catalog: extension, prompt, and skill command rows for

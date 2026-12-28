@@ -327,6 +327,7 @@ type ControlCall struct {
 	//	*ControlCall_QueueDiscard
 	//	*ControlCall_ExtensionUiResponse
 	//	*ControlCall_ExtensionUiCancel
+	//	*ControlCall_SpawnPsi
 	Call          isControlCall_Call `protobuf_oneof:"call"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -619,6 +620,15 @@ func (x *ControlCall) GetExtensionUiCancel() *ExtensionUICancelCall {
 	return nil
 }
 
+func (x *ControlCall) GetSpawnPsi() *SpawnCall {
+	if x != nil {
+		if x, ok := x.Call.(*ControlCall_SpawnPsi); ok {
+			return x.SpawnPsi
+		}
+	}
+	return nil
+}
+
 type isControlCall_Call interface {
 	isControlCall_Call()
 }
@@ -731,6 +741,10 @@ type ControlCall_ExtensionUiCancel struct {
 	ExtensionUiCancel *ExtensionUICancelCall `protobuf:"bytes,36,opt,name=extension_ui_cancel,json=extensionUiCancel,proto3,oneof"`
 }
 
+type ControlCall_SpawnPsi struct {
+	SpawnPsi *SpawnCall `protobuf:"bytes,37,opt,name=spawn_psi,json=spawnPsi,proto3,oneof"`
+}
+
 func (*ControlCall_Spawn) isControlCall_Call() {}
 
 func (*ControlCall_ListSessions) isControlCall_Call() {}
@@ -785,6 +799,8 @@ func (*ControlCall_ExtensionUiResponse) isControlCall_Call() {}
 
 func (*ControlCall_ExtensionUiCancel) isControlCall_Call() {}
 
+func (*ControlCall_SpawnPsi) isControlCall_Call() {}
+
 // ControlResponse correlates one reply with one call id. Exactly one result
 // variant is set; error carries a fixed reason without source payloads.
 type ControlResponse struct {
@@ -820,6 +836,7 @@ type ControlResponse struct {
 	//	*ControlResponse_QueueDiscard
 	//	*ControlResponse_ExtensionUiResponse
 	//	*ControlResponse_ExtensionUiCancel
+	//	*ControlResponse_SpawnPsi
 	Result        isControlResponse_Result `protobuf_oneof:"result"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1121,6 +1138,15 @@ func (x *ControlResponse) GetExtensionUiCancel() *ExtensionUICancelResult {
 	return nil
 }
 
+func (x *ControlResponse) GetSpawnPsi() *SpawnResult {
+	if x != nil {
+		if x, ok := x.Result.(*ControlResponse_SpawnPsi); ok {
+			return x.SpawnPsi
+		}
+	}
+	return nil
+}
+
 type isControlResponse_Result interface {
 	isControlResponse_Result()
 }
@@ -1237,6 +1263,10 @@ type ControlResponse_ExtensionUiCancel struct {
 	ExtensionUiCancel *ExtensionUICancelResult `protobuf:"bytes,36,opt,name=extension_ui_cancel,json=extensionUiCancel,proto3,oneof"`
 }
 
+type ControlResponse_SpawnPsi struct {
+	SpawnPsi *SpawnResult `protobuf:"bytes,37,opt,name=spawn_psi,json=spawnPsi,proto3,oneof"`
+}
+
 func (*ControlResponse_Error) isControlResponse_Result() {}
 
 func (*ControlResponse_Spawn) isControlResponse_Result() {}
@@ -1292,6 +1322,8 @@ func (*ControlResponse_QueueDiscard) isControlResponse_Result() {}
 func (*ControlResponse_ExtensionUiResponse) isControlResponse_Result() {}
 
 func (*ControlResponse_ExtensionUiCancel) isControlResponse_Result() {}
+
+func (*ControlResponse_SpawnPsi) isControlResponse_Result() {}
 
 type ControlError struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1705,6 +1737,7 @@ type ControlState struct {
 	// unavailable or still pending; a present empty catalog is a
 	// successful empty list. Rows are bounded display fields only.
 	CommandsCatalog *CommandsCatalog `protobuf:"bytes,18,opt,name=commands_catalog,json=commandsCatalog,proto3,oneof" json:"commands_catalog,omitempty"`
+	Agent           *string          `protobuf:"bytes,19,opt,name=agent,proto3,oneof" json:"agent,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1863,6 +1896,13 @@ func (x *ControlState) GetCommandsCatalog() *CommandsCatalog {
 		return x.CommandsCatalog
 	}
 	return nil
+}
+
+func (x *ControlState) GetAgent() string {
+	if x != nil && x.Agent != nil {
+		return *x.Agent
+	}
+	return ""
 }
 
 // One bounded catalog: extension, prompt, and skill command rows for
@@ -6317,7 +6357,7 @@ const file_control_proto_rawDesc = "" +
 	"\fControlHello\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\"*\n" +
 	"\x0eControlWelcome\x12\x18\n" +
-	"\aversion\x18\x01 \x01(\rR\aversion\"\xb1\x11\n" +
+	"\aversion\x18\x01 \x01(\rR\aversion\"\xf5\x11\n" +
 	"\vControlCall\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12;\n" +
 	"\x05spawn\x18\n" +
@@ -6351,8 +6391,9 @@ const file_control_proto_rawDesc = "" +
 	"queue_copy\x18! \x01(\v2'.phi.websocket.control.v1.QueueCopyCallH\x00R\tqueueCopy\x12Q\n" +
 	"\rqueue_discard\x18\" \x01(\v2*.phi.websocket.control.v1.QueueDiscardCallH\x00R\fqueueDiscard\x12g\n" +
 	"\x15extension_ui_response\x18# \x01(\v21.phi.websocket.control.v1.ExtensionUIResponseCallH\x00R\x13extensionUiResponse\x12a\n" +
-	"\x13extension_ui_cancel\x18$ \x01(\v2/.phi.websocket.control.v1.ExtensionUICancelCallH\x00R\x11extensionUiCancelB\x06\n" +
-	"\x04call\"\xdc\x11\n" +
+	"\x13extension_ui_cancel\x18$ \x01(\v2/.phi.websocket.control.v1.ExtensionUICancelCallH\x00R\x11extensionUiCancel\x12B\n" +
+	"\tspawn_psi\x18% \x01(\v2#.phi.websocket.control.v1.SpawnCallH\x00R\bspawnPsiB\x06\n" +
+	"\x04call\"\xa2\x12\n" +
 	"\x0fControlResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12>\n" +
 	"\x05error\x18( \x01(\v2&.phi.websocket.control.v1.ControlErrorH\x00R\x05error\x12=\n" +
@@ -6387,7 +6428,8 @@ const file_control_proto_rawDesc = "" +
 	"queue_copy\x18! \x01(\v2).phi.websocket.control.v1.QueueCopyResultH\x00R\tqueueCopy\x12S\n" +
 	"\rqueue_discard\x18\" \x01(\v2,.phi.websocket.control.v1.QueueDiscardResultH\x00R\fqueueDiscard\x12i\n" +
 	"\x15extension_ui_response\x18# \x01(\v23.phi.websocket.control.v1.ExtensionUIResponseResultH\x00R\x13extensionUiResponse\x12c\n" +
-	"\x13extension_ui_cancel\x18$ \x01(\v21.phi.websocket.control.v1.ExtensionUICancelResultH\x00R\x11extensionUiCancelB\b\n" +
+	"\x13extension_ui_cancel\x18$ \x01(\v21.phi.websocket.control.v1.ExtensionUICancelResultH\x00R\x11extensionUiCancel\x12D\n" +
+	"\tspawn_psi\x18% \x01(\v2%.phi.websocket.control.v1.SpawnResultH\x00R\bspawnPsiB\b\n" +
 	"\x06result\"&\n" +
 	"\fControlError\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xf3\f\n" +
@@ -6414,7 +6456,7 @@ const file_control_proto_rawDesc = "" +
 	"\x14extension_ui_request\x18\x18 \x01(\v21.phi.websocket.control.v1.ExtensionUIRequestEventH\x00R\x12extensionUiRequest\x12b\n" +
 	"\x13extension_ui_closed\x18\x19 \x01(\v20.phi.websocket.control.v1.ExtensionUIClosedEventH\x00R\x11extensionUiClosed\x12h\n" +
 	"\x15tool_execution_update\x18\x1a \x01(\v22.phi.websocket.control.v1.ToolExecutionUpdateEventH\x00R\x13toolExecutionUpdateB\a\n" +
-	"\x05event\"\xf1\x06\n" +
+	"\x05event\"\x96\a\n" +
 	"\fControlState\x12\x10\n" +
 	"\x03sid\x18\x01 \x01(\tR\x03sid\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x10\n" +
@@ -6436,7 +6478,8 @@ const file_control_proto_rawDesc = "" +
 	"\fsession_path\x18\x10 \x01(\tH\bR\vsessionPath\x88\x01\x01\x12\x17\n" +
 	"\x04cost\x18\x11 \x01(\x01H\tR\x04cost\x88\x01\x01\x12Y\n" +
 	"\x10commands_catalog\x18\x12 \x01(\v2).phi.websocket.control.v1.CommandsCatalogH\n" +
-	"R\x0fcommandsCatalog\x88\x01\x01B\b\n" +
+	"R\x0fcommandsCatalog\x88\x01\x01\x12\x19\n" +
+	"\x05agent\x18\x13 \x01(\tH\vR\x05agent\x88\x01\x01B\b\n" +
 	"\x06_modelB\v\n" +
 	"\t_thinkingB\x0f\n" +
 	"\r_input_tokensB\x10\n" +
@@ -6447,7 +6490,8 @@ const file_control_proto_rawDesc = "" +
 	"\x13_cache_write_tokensB\x0f\n" +
 	"\r_session_pathB\a\n" +
 	"\x05_costB\x13\n" +
-	"\x11_commands_catalog\"U\n" +
+	"\x11_commands_catalogB\b\n" +
+	"\x06_agent\"U\n" +
 	"\x0fCommandsCatalog\x12B\n" +
 	"\bcommands\x18\x01 \x03(\v2&.phi.websocket.control.v1.CommandEntryR\bcommands\"\\\n" +
 	"\fCommandEntry\x12\x12\n" +
@@ -6936,97 +6980,99 @@ var file_control_proto_depIdxs = []int32{
 	41,  // 29: phi.websocket.control.v1.ControlCall.queue_discard:type_name -> phi.websocket.control.v1.QueueDiscardCall
 	47,  // 30: phi.websocket.control.v1.ControlCall.extension_ui_response:type_name -> phi.websocket.control.v1.ExtensionUIResponseCall
 	49,  // 31: phi.websocket.control.v1.ControlCall.extension_ui_cancel:type_name -> phi.websocket.control.v1.ExtensionUICancelCall
-	6,   // 32: phi.websocket.control.v1.ControlResponse.error:type_name -> phi.websocket.control.v1.ControlError
-	51,  // 33: phi.websocket.control.v1.ControlResponse.spawn:type_name -> phi.websocket.control.v1.SpawnResult
-	52,  // 34: phi.websocket.control.v1.ControlResponse.list_sessions:type_name -> phi.websocket.control.v1.ListSessionsResult
-	53,  // 35: phi.websocket.control.v1.ControlResponse.get_state:type_name -> phi.websocket.control.v1.StateResult
-	54,  // 36: phi.websocket.control.v1.ControlResponse.hydrate:type_name -> phi.websocket.control.v1.TranscriptResult
-	54,  // 37: phi.websocket.control.v1.ControlResponse.get_messages:type_name -> phi.websocket.control.v1.TranscriptResult
-	55,  // 38: phi.websocket.control.v1.ControlResponse.prompt:type_name -> phi.websocket.control.v1.PromptResult
-	57,  // 39: phi.websocket.control.v1.ControlResponse.get_available_models:type_name -> phi.websocket.control.v1.ModelsResult
-	53,  // 40: phi.websocket.control.v1.ControlResponse.set_model:type_name -> phi.websocket.control.v1.StateResult
-	58,  // 41: phi.websocket.control.v1.ControlResponse.get_available_thinking_levels:type_name -> phi.websocket.control.v1.ThinkingLevelsResult
-	53,  // 42: phi.websocket.control.v1.ControlResponse.set_thinking:type_name -> phi.websocket.control.v1.StateResult
-	59,  // 43: phi.websocket.control.v1.ControlResponse.new_session:type_name -> phi.websocket.control.v1.NewSessionResult
-	60,  // 44: phi.websocket.control.v1.ControlResponse.abort:type_name -> phi.websocket.control.v1.AbortResult
-	61,  // 45: phi.websocket.control.v1.ControlResponse.compact:type_name -> phi.websocket.control.v1.CompactResult
-	53,  // 46: phi.websocket.control.v1.ControlResponse.set_session_name:type_name -> phi.websocket.control.v1.StateResult
-	63,  // 47: phi.websocket.control.v1.ControlResponse.subagent_transcript:type_name -> phi.websocket.control.v1.SubagentTranscriptResult
-	64,  // 48: phi.websocket.control.v1.ControlResponse.view_ready:type_name -> phi.websocket.control.v1.StubResult
-	64,  // 49: phi.websocket.control.v1.ControlResponse.set_capabilities:type_name -> phi.websocket.control.v1.StubResult
-	64,  // 50: phi.websocket.control.v1.ControlResponse.wait_view_ready:type_name -> phi.websocket.control.v1.StubResult
-	64,  // 51: phi.websocket.control.v1.ControlResponse.dlg:type_name -> phi.websocket.control.v1.StubResult
-	64,  // 52: phi.websocket.control.v1.ControlResponse.dlg_closed:type_name -> phi.websocket.control.v1.StubResult
-	64,  // 53: phi.websocket.control.v1.ControlResponse.activate_tab:type_name -> phi.websocket.control.v1.StubResult
-	42,  // 54: phi.websocket.control.v1.ControlResponse.queue_submit:type_name -> phi.websocket.control.v1.QueueItemResult
-	43,  // 55: phi.websocket.control.v1.ControlResponse.queue_restore:type_name -> phi.websocket.control.v1.QueueRestoreResult
-	44,  // 56: phi.websocket.control.v1.ControlResponse.queue_copy:type_name -> phi.websocket.control.v1.QueueCopyResult
-	45,  // 57: phi.websocket.control.v1.ControlResponse.queue_discard:type_name -> phi.websocket.control.v1.QueueDiscardResult
-	48,  // 58: phi.websocket.control.v1.ControlResponse.extension_ui_response:type_name -> phi.websocket.control.v1.ExtensionUIResponseResult
-	50,  // 59: phi.websocket.control.v1.ControlResponse.extension_ui_cancel:type_name -> phi.websocket.control.v1.ExtensionUICancelResult
-	65,  // 60: phi.websocket.control.v1.ControlEvent.state_changed:type_name -> phi.websocket.control.v1.StateChangedEvent
-	66,  // 61: phi.websocket.control.v1.ControlEvent.message_start:type_name -> phi.websocket.control.v1.MessageStartEvent
-	67,  // 62: phi.websocket.control.v1.ControlEvent.message_update:type_name -> phi.websocket.control.v1.MessageUpdateEvent
-	68,  // 63: phi.websocket.control.v1.ControlEvent.message_end:type_name -> phi.websocket.control.v1.MessageEndEvent
-	69,  // 64: phi.websocket.control.v1.ControlEvent.transcript_reset:type_name -> phi.websocket.control.v1.TranscriptResetEvent
-	70,  // 65: phi.websocket.control.v1.ControlEvent.rpc_exited:type_name -> phi.websocket.control.v1.RpcExitedEvent
-	71,  // 66: phi.websocket.control.v1.ControlEvent.subagent_fleet:type_name -> phi.websocket.control.v1.SubagentFleetEvent
-	72,  // 67: phi.websocket.control.v1.ControlEvent.auto_retry_start:type_name -> phi.websocket.control.v1.AutoRetryStartEvent
-	73,  // 68: phi.websocket.control.v1.ControlEvent.auto_retry_end:type_name -> phi.websocket.control.v1.AutoRetryEndEvent
-	74,  // 69: phi.websocket.control.v1.ControlEvent.summarization_retry_scheduled:type_name -> phi.websocket.control.v1.SummarizationRetryScheduledEvent
-	75,  // 70: phi.websocket.control.v1.ControlEvent.summarization_retry_finished:type_name -> phi.websocket.control.v1.SummarizationRetryFinishedEvent
-	76,  // 71: phi.websocket.control.v1.ControlEvent.compaction_end:type_name -> phi.websocket.control.v1.CompactionEndEvent
-	77,  // 72: phi.websocket.control.v1.ControlEvent.extension_error:type_name -> phi.websocket.control.v1.ExtensionErrorEvent
-	78,  // 73: phi.websocket.control.v1.ControlEvent.queue_changed:type_name -> phi.websocket.control.v1.QueueChangedEvent
-	79,  // 74: phi.websocket.control.v1.ControlEvent.extension_ui_request:type_name -> phi.websocket.control.v1.ExtensionUIRequestEvent
-	80,  // 75: phi.websocket.control.v1.ControlEvent.extension_ui_closed:type_name -> phi.websocket.control.v1.ExtensionUIClosedEvent
-	81,  // 76: phi.websocket.control.v1.ControlEvent.tool_execution_update:type_name -> phi.websocket.control.v1.ToolExecutionUpdateEvent
-	9,   // 77: phi.websocket.control.v1.ControlState.commands_catalog:type_name -> phi.websocket.control.v1.CommandsCatalog
-	10,  // 78: phi.websocket.control.v1.CommandsCatalog.commands:type_name -> phi.websocket.control.v1.CommandEntry
-	82,  // 79: phi.websocket.control.v1.Message.content:type_name -> phi.websocket.control.v1.ExternalValue
-	82,  // 80: phi.websocket.control.v1.Message.details:type_name -> phi.websocket.control.v1.ExternalValue
-	11,  // 81: phi.websocket.control.v1.TranscriptSnapshot.messages:type_name -> phi.websocket.control.v1.Message
-	8,   // 82: phi.websocket.control.v1.TranscriptSnapshot.state:type_name -> phi.websocket.control.v1.ControlState
-	35,  // 83: phi.websocket.control.v1.QueueItem.attachments:type_name -> phi.websocket.control.v1.QueueAttachment
-	36,  // 84: phi.websocket.control.v1.QueueSnapshot.items:type_name -> phi.websocket.control.v1.QueueItem
-	36,  // 85: phi.websocket.control.v1.QueueItemResult.item:type_name -> phi.websocket.control.v1.QueueItem
-	36,  // 86: phi.websocket.control.v1.QueueRestoreResult.item:type_name -> phi.websocket.control.v1.QueueItem
-	35,  // 87: phi.websocket.control.v1.QueueCopyResult.attachments:type_name -> phi.websocket.control.v1.QueueAttachment
-	36,  // 88: phi.websocket.control.v1.QueueDiscardResult.item:type_name -> phi.websocket.control.v1.QueueItem
-	13,  // 89: phi.websocket.control.v1.SpawnResult.session:type_name -> phi.websocket.control.v1.TranscriptSnapshot
-	8,   // 90: phi.websocket.control.v1.SpawnResult.state:type_name -> phi.websocket.control.v1.ControlState
-	12,  // 91: phi.websocket.control.v1.ListSessionsResult.sessions:type_name -> phi.websocket.control.v1.SessionSummary
-	8,   // 92: phi.websocket.control.v1.StateResult.state:type_name -> phi.websocket.control.v1.ControlState
-	37,  // 93: phi.websocket.control.v1.StateResult.queue:type_name -> phi.websocket.control.v1.QueueSnapshot
-	46,  // 94: phi.websocket.control.v1.StateResult.dialogs:type_name -> phi.websocket.control.v1.ExtensionUIDialog
-	13,  // 95: phi.websocket.control.v1.TranscriptResult.session:type_name -> phi.websocket.control.v1.TranscriptSnapshot
-	37,  // 96: phi.websocket.control.v1.TranscriptResult.queue:type_name -> phi.websocket.control.v1.QueueSnapshot
-	46,  // 97: phi.websocket.control.v1.TranscriptResult.dialogs:type_name -> phi.websocket.control.v1.ExtensionUIDialog
-	56,  // 98: phi.websocket.control.v1.ModelsResult.models:type_name -> phi.websocket.control.v1.ModelInfo
-	8,   // 99: phi.websocket.control.v1.NewSessionResult.state:type_name -> phi.websocket.control.v1.ControlState
-	8,   // 100: phi.websocket.control.v1.CompactResult.state:type_name -> phi.websocket.control.v1.ControlState
-	11,  // 101: phi.websocket.control.v1.SubagentRunStep.messages:type_name -> phi.websocket.control.v1.Message
-	62,  // 102: phi.websocket.control.v1.SubagentTranscriptResult.steps:type_name -> phi.websocket.control.v1.SubagentRunStep
-	8,   // 103: phi.websocket.control.v1.StateChangedEvent.state:type_name -> phi.websocket.control.v1.ControlState
-	6,   // 104: phi.websocket.control.v1.StateChangedEvent.error:type_name -> phi.websocket.control.v1.ControlError
-	82,  // 105: phi.websocket.control.v1.MessageStartEvent.message:type_name -> phi.websocket.control.v1.ExternalValue
-	11,  // 106: phi.websocket.control.v1.MessageEndEvent.message:type_name -> phi.websocket.control.v1.Message
-	82,  // 107: phi.websocket.control.v1.SubagentFleetEvent.fleet:type_name -> phi.websocket.control.v1.ExternalValue
-	82,  // 108: phi.websocket.control.v1.CompactionEndEvent.result:type_name -> phi.websocket.control.v1.ExternalValue
-	37,  // 109: phi.websocket.control.v1.QueueChangedEvent.queue:type_name -> phi.websocket.control.v1.QueueSnapshot
-	82,  // 110: phi.websocket.control.v1.ExtensionUIRequestEvent.request:type_name -> phi.websocket.control.v1.ExternalValue
-	82,  // 111: phi.websocket.control.v1.ToolExecutionUpdateEvent.payload:type_name -> phi.websocket.control.v1.ExternalValue
-	83,  // 112: phi.websocket.control.v1.ExternalValue.null_value:type_name -> phi.websocket.control.v1.ExternalNull
-	84,  // 113: phi.websocket.control.v1.ExternalValue.list_value:type_name -> phi.websocket.control.v1.ExternalList
-	85,  // 114: phi.websocket.control.v1.ExternalValue.object_value:type_name -> phi.websocket.control.v1.ExternalObject
-	82,  // 115: phi.websocket.control.v1.ExternalList.values:type_name -> phi.websocket.control.v1.ExternalValue
-	86,  // 116: phi.websocket.control.v1.ExternalObject.entries:type_name -> phi.websocket.control.v1.ExternalEntry
-	82,  // 117: phi.websocket.control.v1.ExternalEntry.value:type_name -> phi.websocket.control.v1.ExternalValue
-	118, // [118:118] is the sub-list for method output_type
-	118, // [118:118] is the sub-list for method input_type
-	118, // [118:118] is the sub-list for extension type_name
-	118, // [118:118] is the sub-list for extension extendee
-	0,   // [0:118] is the sub-list for field type_name
+	14,  // 32: phi.websocket.control.v1.ControlCall.spawn_psi:type_name -> phi.websocket.control.v1.SpawnCall
+	6,   // 33: phi.websocket.control.v1.ControlResponse.error:type_name -> phi.websocket.control.v1.ControlError
+	51,  // 34: phi.websocket.control.v1.ControlResponse.spawn:type_name -> phi.websocket.control.v1.SpawnResult
+	52,  // 35: phi.websocket.control.v1.ControlResponse.list_sessions:type_name -> phi.websocket.control.v1.ListSessionsResult
+	53,  // 36: phi.websocket.control.v1.ControlResponse.get_state:type_name -> phi.websocket.control.v1.StateResult
+	54,  // 37: phi.websocket.control.v1.ControlResponse.hydrate:type_name -> phi.websocket.control.v1.TranscriptResult
+	54,  // 38: phi.websocket.control.v1.ControlResponse.get_messages:type_name -> phi.websocket.control.v1.TranscriptResult
+	55,  // 39: phi.websocket.control.v1.ControlResponse.prompt:type_name -> phi.websocket.control.v1.PromptResult
+	57,  // 40: phi.websocket.control.v1.ControlResponse.get_available_models:type_name -> phi.websocket.control.v1.ModelsResult
+	53,  // 41: phi.websocket.control.v1.ControlResponse.set_model:type_name -> phi.websocket.control.v1.StateResult
+	58,  // 42: phi.websocket.control.v1.ControlResponse.get_available_thinking_levels:type_name -> phi.websocket.control.v1.ThinkingLevelsResult
+	53,  // 43: phi.websocket.control.v1.ControlResponse.set_thinking:type_name -> phi.websocket.control.v1.StateResult
+	59,  // 44: phi.websocket.control.v1.ControlResponse.new_session:type_name -> phi.websocket.control.v1.NewSessionResult
+	60,  // 45: phi.websocket.control.v1.ControlResponse.abort:type_name -> phi.websocket.control.v1.AbortResult
+	61,  // 46: phi.websocket.control.v1.ControlResponse.compact:type_name -> phi.websocket.control.v1.CompactResult
+	53,  // 47: phi.websocket.control.v1.ControlResponse.set_session_name:type_name -> phi.websocket.control.v1.StateResult
+	63,  // 48: phi.websocket.control.v1.ControlResponse.subagent_transcript:type_name -> phi.websocket.control.v1.SubagentTranscriptResult
+	64,  // 49: phi.websocket.control.v1.ControlResponse.view_ready:type_name -> phi.websocket.control.v1.StubResult
+	64,  // 50: phi.websocket.control.v1.ControlResponse.set_capabilities:type_name -> phi.websocket.control.v1.StubResult
+	64,  // 51: phi.websocket.control.v1.ControlResponse.wait_view_ready:type_name -> phi.websocket.control.v1.StubResult
+	64,  // 52: phi.websocket.control.v1.ControlResponse.dlg:type_name -> phi.websocket.control.v1.StubResult
+	64,  // 53: phi.websocket.control.v1.ControlResponse.dlg_closed:type_name -> phi.websocket.control.v1.StubResult
+	64,  // 54: phi.websocket.control.v1.ControlResponse.activate_tab:type_name -> phi.websocket.control.v1.StubResult
+	42,  // 55: phi.websocket.control.v1.ControlResponse.queue_submit:type_name -> phi.websocket.control.v1.QueueItemResult
+	43,  // 56: phi.websocket.control.v1.ControlResponse.queue_restore:type_name -> phi.websocket.control.v1.QueueRestoreResult
+	44,  // 57: phi.websocket.control.v1.ControlResponse.queue_copy:type_name -> phi.websocket.control.v1.QueueCopyResult
+	45,  // 58: phi.websocket.control.v1.ControlResponse.queue_discard:type_name -> phi.websocket.control.v1.QueueDiscardResult
+	48,  // 59: phi.websocket.control.v1.ControlResponse.extension_ui_response:type_name -> phi.websocket.control.v1.ExtensionUIResponseResult
+	50,  // 60: phi.websocket.control.v1.ControlResponse.extension_ui_cancel:type_name -> phi.websocket.control.v1.ExtensionUICancelResult
+	51,  // 61: phi.websocket.control.v1.ControlResponse.spawn_psi:type_name -> phi.websocket.control.v1.SpawnResult
+	65,  // 62: phi.websocket.control.v1.ControlEvent.state_changed:type_name -> phi.websocket.control.v1.StateChangedEvent
+	66,  // 63: phi.websocket.control.v1.ControlEvent.message_start:type_name -> phi.websocket.control.v1.MessageStartEvent
+	67,  // 64: phi.websocket.control.v1.ControlEvent.message_update:type_name -> phi.websocket.control.v1.MessageUpdateEvent
+	68,  // 65: phi.websocket.control.v1.ControlEvent.message_end:type_name -> phi.websocket.control.v1.MessageEndEvent
+	69,  // 66: phi.websocket.control.v1.ControlEvent.transcript_reset:type_name -> phi.websocket.control.v1.TranscriptResetEvent
+	70,  // 67: phi.websocket.control.v1.ControlEvent.rpc_exited:type_name -> phi.websocket.control.v1.RpcExitedEvent
+	71,  // 68: phi.websocket.control.v1.ControlEvent.subagent_fleet:type_name -> phi.websocket.control.v1.SubagentFleetEvent
+	72,  // 69: phi.websocket.control.v1.ControlEvent.auto_retry_start:type_name -> phi.websocket.control.v1.AutoRetryStartEvent
+	73,  // 70: phi.websocket.control.v1.ControlEvent.auto_retry_end:type_name -> phi.websocket.control.v1.AutoRetryEndEvent
+	74,  // 71: phi.websocket.control.v1.ControlEvent.summarization_retry_scheduled:type_name -> phi.websocket.control.v1.SummarizationRetryScheduledEvent
+	75,  // 72: phi.websocket.control.v1.ControlEvent.summarization_retry_finished:type_name -> phi.websocket.control.v1.SummarizationRetryFinishedEvent
+	76,  // 73: phi.websocket.control.v1.ControlEvent.compaction_end:type_name -> phi.websocket.control.v1.CompactionEndEvent
+	77,  // 74: phi.websocket.control.v1.ControlEvent.extension_error:type_name -> phi.websocket.control.v1.ExtensionErrorEvent
+	78,  // 75: phi.websocket.control.v1.ControlEvent.queue_changed:type_name -> phi.websocket.control.v1.QueueChangedEvent
+	79,  // 76: phi.websocket.control.v1.ControlEvent.extension_ui_request:type_name -> phi.websocket.control.v1.ExtensionUIRequestEvent
+	80,  // 77: phi.websocket.control.v1.ControlEvent.extension_ui_closed:type_name -> phi.websocket.control.v1.ExtensionUIClosedEvent
+	81,  // 78: phi.websocket.control.v1.ControlEvent.tool_execution_update:type_name -> phi.websocket.control.v1.ToolExecutionUpdateEvent
+	9,   // 79: phi.websocket.control.v1.ControlState.commands_catalog:type_name -> phi.websocket.control.v1.CommandsCatalog
+	10,  // 80: phi.websocket.control.v1.CommandsCatalog.commands:type_name -> phi.websocket.control.v1.CommandEntry
+	82,  // 81: phi.websocket.control.v1.Message.content:type_name -> phi.websocket.control.v1.ExternalValue
+	82,  // 82: phi.websocket.control.v1.Message.details:type_name -> phi.websocket.control.v1.ExternalValue
+	11,  // 83: phi.websocket.control.v1.TranscriptSnapshot.messages:type_name -> phi.websocket.control.v1.Message
+	8,   // 84: phi.websocket.control.v1.TranscriptSnapshot.state:type_name -> phi.websocket.control.v1.ControlState
+	35,  // 85: phi.websocket.control.v1.QueueItem.attachments:type_name -> phi.websocket.control.v1.QueueAttachment
+	36,  // 86: phi.websocket.control.v1.QueueSnapshot.items:type_name -> phi.websocket.control.v1.QueueItem
+	36,  // 87: phi.websocket.control.v1.QueueItemResult.item:type_name -> phi.websocket.control.v1.QueueItem
+	36,  // 88: phi.websocket.control.v1.QueueRestoreResult.item:type_name -> phi.websocket.control.v1.QueueItem
+	35,  // 89: phi.websocket.control.v1.QueueCopyResult.attachments:type_name -> phi.websocket.control.v1.QueueAttachment
+	36,  // 90: phi.websocket.control.v1.QueueDiscardResult.item:type_name -> phi.websocket.control.v1.QueueItem
+	13,  // 91: phi.websocket.control.v1.SpawnResult.session:type_name -> phi.websocket.control.v1.TranscriptSnapshot
+	8,   // 92: phi.websocket.control.v1.SpawnResult.state:type_name -> phi.websocket.control.v1.ControlState
+	12,  // 93: phi.websocket.control.v1.ListSessionsResult.sessions:type_name -> phi.websocket.control.v1.SessionSummary
+	8,   // 94: phi.websocket.control.v1.StateResult.state:type_name -> phi.websocket.control.v1.ControlState
+	37,  // 95: phi.websocket.control.v1.StateResult.queue:type_name -> phi.websocket.control.v1.QueueSnapshot
+	46,  // 96: phi.websocket.control.v1.StateResult.dialogs:type_name -> phi.websocket.control.v1.ExtensionUIDialog
+	13,  // 97: phi.websocket.control.v1.TranscriptResult.session:type_name -> phi.websocket.control.v1.TranscriptSnapshot
+	37,  // 98: phi.websocket.control.v1.TranscriptResult.queue:type_name -> phi.websocket.control.v1.QueueSnapshot
+	46,  // 99: phi.websocket.control.v1.TranscriptResult.dialogs:type_name -> phi.websocket.control.v1.ExtensionUIDialog
+	56,  // 100: phi.websocket.control.v1.ModelsResult.models:type_name -> phi.websocket.control.v1.ModelInfo
+	8,   // 101: phi.websocket.control.v1.NewSessionResult.state:type_name -> phi.websocket.control.v1.ControlState
+	8,   // 102: phi.websocket.control.v1.CompactResult.state:type_name -> phi.websocket.control.v1.ControlState
+	11,  // 103: phi.websocket.control.v1.SubagentRunStep.messages:type_name -> phi.websocket.control.v1.Message
+	62,  // 104: phi.websocket.control.v1.SubagentTranscriptResult.steps:type_name -> phi.websocket.control.v1.SubagentRunStep
+	8,   // 105: phi.websocket.control.v1.StateChangedEvent.state:type_name -> phi.websocket.control.v1.ControlState
+	6,   // 106: phi.websocket.control.v1.StateChangedEvent.error:type_name -> phi.websocket.control.v1.ControlError
+	82,  // 107: phi.websocket.control.v1.MessageStartEvent.message:type_name -> phi.websocket.control.v1.ExternalValue
+	11,  // 108: phi.websocket.control.v1.MessageEndEvent.message:type_name -> phi.websocket.control.v1.Message
+	82,  // 109: phi.websocket.control.v1.SubagentFleetEvent.fleet:type_name -> phi.websocket.control.v1.ExternalValue
+	82,  // 110: phi.websocket.control.v1.CompactionEndEvent.result:type_name -> phi.websocket.control.v1.ExternalValue
+	37,  // 111: phi.websocket.control.v1.QueueChangedEvent.queue:type_name -> phi.websocket.control.v1.QueueSnapshot
+	82,  // 112: phi.websocket.control.v1.ExtensionUIRequestEvent.request:type_name -> phi.websocket.control.v1.ExternalValue
+	82,  // 113: phi.websocket.control.v1.ToolExecutionUpdateEvent.payload:type_name -> phi.websocket.control.v1.ExternalValue
+	83,  // 114: phi.websocket.control.v1.ExternalValue.null_value:type_name -> phi.websocket.control.v1.ExternalNull
+	84,  // 115: phi.websocket.control.v1.ExternalValue.list_value:type_name -> phi.websocket.control.v1.ExternalList
+	85,  // 116: phi.websocket.control.v1.ExternalValue.object_value:type_name -> phi.websocket.control.v1.ExternalObject
+	82,  // 117: phi.websocket.control.v1.ExternalList.values:type_name -> phi.websocket.control.v1.ExternalValue
+	86,  // 118: phi.websocket.control.v1.ExternalObject.entries:type_name -> phi.websocket.control.v1.ExternalEntry
+	82,  // 119: phi.websocket.control.v1.ExternalEntry.value:type_name -> phi.websocket.control.v1.ExternalValue
+	120, // [120:120] is the sub-list for method output_type
+	120, // [120:120] is the sub-list for method input_type
+	120, // [120:120] is the sub-list for extension type_name
+	120, // [120:120] is the sub-list for extension extendee
+	0,   // [0:120] is the sub-list for field type_name
 }
 
 func init() { file_control_proto_init() }
@@ -7071,6 +7117,7 @@ func file_control_proto_init() {
 		(*ControlCall_QueueDiscard)(nil),
 		(*ControlCall_ExtensionUiResponse)(nil),
 		(*ControlCall_ExtensionUiCancel)(nil),
+		(*ControlCall_SpawnPsi)(nil),
 	}
 	file_control_proto_msgTypes[5].OneofWrappers = []any{
 		(*ControlResponse_Error)(nil),
@@ -7101,6 +7148,7 @@ func file_control_proto_init() {
 		(*ControlResponse_QueueDiscard)(nil),
 		(*ControlResponse_ExtensionUiResponse)(nil),
 		(*ControlResponse_ExtensionUiCancel)(nil),
+		(*ControlResponse_SpawnPsi)(nil),
 	}
 	file_control_proto_msgTypes[7].OneofWrappers = []any{
 		(*ControlEvent_StateChanged)(nil),

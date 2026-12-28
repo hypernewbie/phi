@@ -9,12 +9,17 @@
        expandable-output body is shared with bash via
        expandableOutputElement. */
 
-import { expandableOutputElement } from './bash-render.js';
+import {
+    bindToolHeader,
+    expandableOutputElement,
+    type ToolDisclosure,
+} from './bash-render.js';
 import type { ToolResultEntry } from './message-buffer.js';
 
 export type ToolStatus = 'pending' | 'success' | 'error';
 
 export interface ToolCallInput {
+    disclosure?: ToolDisclosure;
     id: string;
     name: string;
     args: Record<string, unknown>;
@@ -396,7 +401,7 @@ export function renderToolExecution(input: ToolCallInput): HTMLElement {
             if (resultText) {
                 const inner = expandableOutputElement(
                     resultText,
-                    name === 'read' ? 10 : 20,
+                    input.disclosure ? Infinity : name === 'read' ? 10 : 20,
                 );
                 if (inner) wrapper.appendChild(inner);
             }
@@ -405,7 +410,10 @@ export function renderToolExecution(input: ToolCallInput): HTMLElement {
         case 'write': {
             const content = str(args.content);
             if (content) {
-                const inner = expandableOutputElement(content, 10);
+                const inner = expandableOutputElement(
+                    content,
+                    input.disclosure ? Infinity : 10,
+                );
                 if (inner) wrapper.appendChild(inner);
             }
             if (resultText) appendPlainOutput(resultText);
@@ -416,6 +424,8 @@ export function renderToolExecution(input: ToolCallInput): HTMLElement {
                 const body = el('div', 'tool-diff');
                 appendDiffRows(body, diff);
                 wrapper.appendChild(body);
+                if (input.disclosure && resultText)
+                    appendPlainOutput(resultText);
             } else if (resultText) {
                 const body = el('div', 'tool-output');
                 body.appendChild(el('pre', '', resultText));
@@ -432,7 +442,10 @@ export function renderToolExecution(input: ToolCallInput): HTMLElement {
                 wrapper.appendChild(body);
             }
             if (resultText) {
-                const inner = expandableOutputElement(resultText, 10);
+                const inner = expandableOutputElement(
+                    resultText,
+                    input.disclosure ? Infinity : 10,
+                );
                 if (inner) wrapper.appendChild(inner);
             }
             break;
@@ -443,7 +456,11 @@ export function renderToolExecution(input: ToolCallInput): HTMLElement {
         status === 'pending' &&
         wrapper.querySelector('.tool-output') === null
     ) {
-        const running = el('div', 'tool-output', 'running…');
+        const running = el(
+            'div',
+            'tool-output',
+            input.disclosure ? 'No result received.' : 'running…',
+        );
         wrapper.appendChild(running);
     }
 
@@ -463,15 +480,7 @@ export function renderToolExecution(input: ToolCallInput): HTMLElement {
                     el.classList.toggle('expanded');
                 });
         };
-        header.setAttribute('role', 'button');
-        header.setAttribute('tabindex', '0');
-        header.addEventListener('click', toggle);
-        header.addEventListener('keydown', (event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                toggle();
-            }
-        });
+        bindToolHeader(header, input, toggle);
     }
 
     return wrapper;

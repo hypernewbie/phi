@@ -487,7 +487,7 @@ func (app *Server) handleSpawnTerminal(w http.ResponseWriter, r *http.Request) {
 				// Compare in both directions: a Pi request must never attach
 				// to a Psi pane, or the reverse.
 				piMode := app.terminalPiMode(inst)
-				if req.Coder == "pi" && ok && effectivePanePiMode(piMode) != effectivePiMode(c) {
+				if req.Coder == "pi" && ok && (effectivePanePiMode(piMode) != effectivePiMode(c) || (req.Cwd != "" && snapshot.Cwd != "" && snapshot.Cwd != req.Cwd)) {
 					continue
 				}
 				w.Header().Set("Content-Type", "application/json")

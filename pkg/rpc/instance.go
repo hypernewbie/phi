@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/hypernewbie/phi/pkg/session"
 )
 
 // ErrNotAlive is returned by Send after the child has exited.
@@ -29,6 +31,7 @@ type CommandInfo struct {
 
 // State is phi-synthesized session state.
 type State struct {
+	Agent               string   `json:"agent,omitempty"`
 	Sid                 string   `json:"sid"`
 	Title               string   `json:"title"`
 	Cwd                 string   `json:"cwd"`
@@ -197,8 +200,11 @@ type pendingWaiter struct {
 	optional bool
 }
 
-// Instance is one pi --mode rpc child. All methods are goroutine-safe.
+// Instance is one Pi or Psi RPC child. All methods are goroutine-safe.
 type Instance struct {
+	agent     string
+	claim     *session.PiClaim
+	identity  session.PiIdentity
 	ID        string
 	Cwd       string
 	Title     string
@@ -468,6 +474,14 @@ func (i *Instance) IsAlive() bool {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	return i.alive
+}
+
+// Agent returns the immutable launch target. Pre-agent instances are Pi.
+func (i *Instance) Agent() string {
+	if i.agent == "" {
+		return "pi"
+	}
+	return i.agent
 }
 
 // SessionPathCopy returns the manager-owned session path.
@@ -740,7 +754,11 @@ func (i *Instance) Request(ctx context.Context, command string, fields map[strin
 		return nil, err
 	}
 	i.writeMu.Lock()
-	err = i.writeBytesLocked(b, false)
+	if i.Agent() == "psi" {
+		err = i.writePsiLocked(ctx, b, command == "prompt")
+	} else {
+		err = i.writeBytesLocked(b, false)
+	}
 	i.writeMu.Unlock()
 	if err != nil {
 		i.removeWaiter(id, waiter)
@@ -810,17 +828,19 @@ func (i *Instance) OnExit(reason string) {
 }
 
 // Kill terminates the child process.
-func (i *Instance) Kill() {
+func (i *Instance) Kill() { i.terminate("killed") }
+
+func (i *Instance) terminate(reason string) {
 	i.mu.Lock()
 	cmd, stdin := i.cmd, i.stdin
 	i.mu.Unlock()
-	if stdin != nil {
-		_ = stdin.Close()
-	}
 	if cmd != nil {
 		_ = cmd.Kill()
 	}
-	i.OnExit("killed")
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	i.OnExit(reason)
 }
 
 // Subscribe registers an event subscriber. Nil-safe.

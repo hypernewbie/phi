@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,6 +75,41 @@ func piLaunchRequest(t *testing.T, method, body, contentType string, want int) P
 		t.Fatalf("decode state: %v body=%s", err, w.Body.String())
 	}
 	return state
+}
+
+func TestPsiRPCLaunchUsesOnlyCompatibleSettings(t *testing.T) {
+	restoreHarness(t)
+	for _, tc := range []struct {
+		args  []string
+		env   map[string]string
+		valid bool
+	}{
+		{args: []string{"--mode=rpc"}},
+		{args: []string{"-r"}},
+		{args: []string{"--session", "other"}},
+		{args: []string{"--model", "--session-dir"}},
+		{args: []string{"--"}},
+		{args: []string{"text"}},
+		{env: map[string]string{"Home": "other"}},
+		{env: map[string]string{"PI_CODING_AGENT_DIR": "other"}},
+		{args: []string{"--no-mcp", "--model", "fixture", "--tools", "read"}, valid: true},
+	} {
+		if _, err := testStore.Update(func(cfg *config.Config) error {
+			cfg.PsiCommand = os.Args[0]
+			cfg.PsiArgs, cfg.PsiEnv = tc.args, tc.env
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		launch, err := testServer.psiRPCLaunch()
+		if tc.valid {
+			if err != nil || launch.Command != os.Args[0] || !slices.Equal(launch.Args, tc.args) {
+				t.Fatalf("compatible settings lost: %v", err)
+			}
+		} else if err == nil {
+			t.Fatalf("accepted override %+v", tc)
+		}
+	}
 }
 
 // TestPiLaunchModeResolution pins the launch-time precedence: explicit mode,
