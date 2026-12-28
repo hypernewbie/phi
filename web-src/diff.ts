@@ -1008,6 +1008,7 @@ export class DiffController {
                 this.refreshDiff();
             }, 50);
         } else {
+            this.app.markdownManager?._hideSortMenu?.(false);
             this.diffPanel.classList.add('hidden');
             this.diffPanel.classList.remove('mobile-open');
             this.headerDiffToggleBtn.classList.remove('active');
@@ -1104,6 +1105,12 @@ export class DiffController {
         const syncEl = document.getElementById('sync-panel');
         const ftEl = document.getElementById('file-tree-list');
         const ftToolbar = document.getElementById('file-tree-toolbar');
+        document
+            .getElementById('md-sort-btn')
+            ?.classList.toggle('hidden', mode !== 'markdown');
+        if (mode !== 'markdown') {
+            this.app.markdownManager?._hideSortMenu?.(false);
+        }
         if (mode === 'markdown') {
             termEl.classList.add('hidden');
             mdEl.classList.remove('hidden');
@@ -3897,6 +3904,7 @@ export class DiffController {
     ): Promise<void> {
         const gitContext = this.captureGitManageContext();
         this.refreshGitManagement(gitContext);
+        this.app.markdownManager?.syncContext?.();
         if (!this.isPanelOpen || !this.term) return;
 
         this._diffStreamToken = (this._diffStreamToken || 0) + 1;

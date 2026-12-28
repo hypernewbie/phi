@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { setupDomHarness, stubWebSocket } from './_dom.js';
 import { TabManager } from '../web/terminal.js';
 import { TerminalClientFrame } from '../web/proto/terminal.js';
@@ -17,12 +17,10 @@ import { TerminalClientFrame } from '../web/proto/terminal.js';
 // (3) Wheel-down against a stale, clamped DOM viewport must still reach the
 //     true bottom via term.scrollLines.
 
-// setupDomHarness()'s afterEach also clears localStorage (createTab's
-// saveTabsState() writes phi_active_pane/phi_tab_order on every mount) and
-// calls vi.restoreAllMocks() — inert here since nothing in this file uses
-// vi.spyOn; restoreAllMocks only undoes spies, not plain vi.fn() mocks
-// (verified against @vitest/spy: mockRestore == mockReset + an optional
-// spyOn-only restore callback), and every mock here is fresh per test.
+// createTab schedules a delayed viewport activation. Keep it on the test
+// clock so it cannot run after the DOM and xterm stubs are torn down.
+beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
+afterEach(() => vi.useRealTimers());
 setupDomHarness();
 
 function makeTab({ viewportY = 100, baseY = 100, follow = true } = {}) {
@@ -109,6 +107,7 @@ function stubXtermGlobals() {
         },
     });
     vi.stubGlobal('SearchAddon', { SearchAddon: class {} });
+    vi.stubGlobal('Unicode11Addon', { Unicode11Addon: class {} });
     // A plain function (not an arrow) so `new window.Terminal(...)` in
     // createTab constructs it; the returned object literal wins over the
     // default `this` under constructor semantics.
@@ -191,6 +190,8 @@ function stubXtermGlobals() {
                     fn(text);
                 });
             }),
+            unicode: {},
+            onRender: () => {},
             onSelectionChange: () => {},
             onBell: () => {},
             onScroll: (fn) => scrollListeners.push(fn),
@@ -1145,30 +1146,25 @@ describe('only an accepted submit resumes follow', () => {
     });
 
     it('a newer gesture cancels the deferred slash-command follow but not its send', () => {
-        vi.useFakeTimers();
-        try {
-            const tm = Object.create(TabManager.prototype);
-            const tab = {
-                coder: 'opencode',
-                paneId: 'p9',
-                isDead: false,
-                userFollowBottom: true,
-            };
-            tm.sendToTab = vi.fn(() => true);
-            tm._focusAfterSlashCommand = vi.fn();
-            tm.isOpenCodeMini = () => false;
-            tm.sendSlashCommand(tab, '/status');
-            expect(tm.sendToTab.mock.calls[0][2]).toEqual({ submit: true });
-            // The reader scrolls up inside the 200 ms window.
-            tm._cancelScrollFollowForUserScroll(tab);
-            vi.advanceTimersByTime(200);
-            expect(tm.sendToTab).toHaveBeenCalledTimes(2);
-            expect(tm.sendToTab.mock.calls[1][1]).toBe('\r');
-            expect(tm.sendToTab.mock.calls[1][2]).toEqual({ submit: false });
-            expect(tab.userFollowBottom).toBe(false);
-        } finally {
-            vi.useRealTimers();
-        }
+        const tm = Object.create(TabManager.prototype);
+        const tab = {
+            coder: 'opencode',
+            paneId: 'p9',
+            isDead: false,
+            userFollowBottom: true,
+        };
+        tm.sendToTab = vi.fn(() => true);
+        tm._focusAfterSlashCommand = vi.fn();
+        tm.isOpenCodeMini = () => false;
+        tm.sendSlashCommand(tab, '/status');
+        expect(tm.sendToTab.mock.calls[0][2]).toEqual({ submit: true });
+        // The reader scrolls up inside the 200 ms window.
+        tm._cancelScrollFollowForUserScroll(tab);
+        vi.advanceTimersByTime(200);
+        expect(tm.sendToTab).toHaveBeenCalledTimes(2);
+        expect(tm.sendToTab.mock.calls[1][1]).toBe('\r');
+        expect(tm.sendToTab.mock.calls[1][2]).toEqual({ submit: false });
+        expect(tab.userFollowBottom).toBe(false);
     });
 });
 
