@@ -511,6 +511,7 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
         coder: cwd,
         status: 'Spawning…',
         mode: 'structured',
+        interactive: true,
         windowSize: 100,
         pageSize: 50,
     });
@@ -1691,7 +1692,7 @@ export function mountChatPi(root, cwd, client, sessionPath, onStatusChange = () 
             destroyed = true;
             off();
             offState();
-            view.cancelSearch();
+            view.dispose();
             client.close();
             subagentViewer.destroy();
             strip.destroy();

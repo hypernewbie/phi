@@ -1961,6 +1961,111 @@ describe('Review Transcript renderer (live partial path)', () => {
         return { root, view };
     }
 
+    function mountChat() {
+        const { root, view } = mountStructuredView({
+            interactive: true,
+            windowSize: 100,
+        });
+        const el = view.transcript;
+        const messages = Array.from({ length: 151 }, (_, i) => ({
+            role: 'assistant',
+            segments: [{ kind: 'text', text: `line ${i}` }],
+        }));
+        let height = 300;
+        Object.defineProperties(el, {
+            clientHeight: { get: () => height },
+            scrollHeight: { get: () => (height ? el.children.length * 30 : 0) },
+        });
+        const paint = (count, partial = '') =>
+            view.setStructuredMessages(
+                structuredClone(messages.slice(0, count)),
+                partial,
+                new Map(),
+            );
+        return {
+            root,
+            view,
+            el,
+            paint,
+            resize: (h) => {
+                height = h;
+            },
+        };
+    }
+
+    it('lets a reader scroll away between a stream update and the next frame, then resume following', () => {
+        const { root, view, el, paint } = mountChat();
+        const frames = [];
+        vi.stubGlobal('requestAnimationFrame', (fn) => frames.push(fn));
+        try {
+            paint(50);
+            el.scrollTop = el.scrollHeight - el.clientHeight;
+            view.setStructuredPartial('writing');
+            el.scrollTop = 500;
+            el.dispatchEvent(new Event('scroll'));
+            paint(51);
+            while (frames.length) frames.shift()(0);
+            expect(el.scrollTop).toBe(500);
+            const jump = root.querySelector('.scroll-to-bottom-btn');
+            expect(jump.classList.contains('hidden')).toBe(false);
+            jump.click();
+            paint(52);
+            expect(el.scrollTop).toBe(el.scrollHeight);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('keeps a selection through hydrate and hidden growth past the window, then pages to the live tail', () => {
+        const { root, view, el, paint, resize } = mountChat();
+        document.body.append(root);
+        try {
+            paint(100);
+            el.scrollTop = 500;
+            el.dispatchEvent(new Event('scroll'));
+            window
+                .getSelection()
+                .selectAllChildren(
+                    el.querySelector('[data-pi-message-index="16"]'),
+                );
+            paint(100);
+            resize(0);
+            paint(151, 'next');
+            view.setStructuredPartial('latest');
+            resize(300);
+            expect(window.getSelection().toString()).toBe('line 16');
+            expect(el.scrollTop).toBe(500);
+            expect(el.querySelector('.pi-partial')).toBeNull();
+            expect(view.appendNewer(50)).toBe(true);
+            expect(el.querySelector('.pi-partial')).toBeNull();
+            expect(view.appendNewer(50)).toBe(true);
+            expect(el.querySelector('.pi-partial').textContent).toBe('latest');
+            const indices = Array.from(
+                el.querySelectorAll('[data-pi-message-index]'),
+                (row) => Number(row.dataset.piMessageIndex),
+            );
+            expect(indices).toEqual(
+                Array.from({ length: 100 }, (_, i) => i + 51),
+            );
+        } finally {
+            root.remove();
+        }
+    });
+
+    it('corrects only growth above a visible row, not new output below it', () => {
+        const { el, paint } = mountChat();
+        paint(50);
+        el.scrollTop = 500;
+        el.getBoundingClientRect = () => ({ top: 10, bottom: 310 });
+        const row = el.querySelector('[data-pi-message-index="16"]');
+        row.getBoundingClientRect = () => ({
+            top: el.children.length === 51 ? 12 : 82,
+            bottom: 120,
+        });
+        paint(55);
+        expect(el.scrollTop).toBe(570);
+    });
+
     it('setStructuredPartial("") on a fresh view is a no-op (no live block exists)', () => {
         const { root, view } = mountStructuredView();
         view.setStructuredPartial('');

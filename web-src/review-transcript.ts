@@ -63,6 +63,8 @@ export interface ReviewTranscriptOptions {
      * keeps the bubble layout used by `web-src/sessions.ts`.
      */
     mode?: 'legacy' | 'structured';
+    /** Live RPC chat, not static review or subagent history. */
+    interactive?: boolean;
     /** Max messages held in the DOM at once (structured mode only). */
     windowSize?: number;
     /** How many messages to prepend per scroll-up page (structured mode). */
@@ -145,6 +147,7 @@ export interface ReviewTranscriptView {
     ): () => void;
     revealSearchResult(result: TranscriptSearchResult): boolean;
     cancelSearch(): void;
+    dispose(): void;
     hasCompactSnapshot(): boolean;
     setCompactSnapshot(snapshot: {
         messages: readonly StructuredMessage[];
@@ -814,6 +817,7 @@ export function createReviewTranscriptView(
     // Reuses the terminal's `.scroll-to-bottom-btn` styles (web/style.css)
     // so the chat and terminal buttons read as one pattern. Hidden while
     // the DOM window is at the newest page AND scrolled to bottom.
+    let following = true;
     let jumpBtn: HTMLButtonElement | null = null;
     if (options.mode === 'structured') {
         jumpBtn = document.createElement('button');
@@ -836,17 +840,11 @@ export function createReviewTranscriptView(
     }
 
     function syncJumpButton(): void {
-        if (!jumpBtn) return;
-        const newestStart = getNewestStart();
-        const atBottom =
-            transcript.scrollHeight -
-                transcript.scrollTop -
-                transcript.clientHeight <=
-            SNAP_ZONE_PX;
-        jumpBtn.classList.toggle(
-            'hidden',
-            currentStart >= newestStart && atBottom,
-        );
+        if (!jumpBtn || (options.interactive && !transcript.clientHeight))
+            return;
+        following =
+            currentStart === getNewestStart() && snapScroll().wasAtBottom;
+        jumpBtn.classList.toggle('hidden', following);
     }
 
     // ── Structured-mode state ──
@@ -912,7 +910,7 @@ export function createReviewTranscriptView(
             ) as readonly StructuredMessage[],
             toolResults,
         );
-        const fragment = document.createDocumentFragment();
+        const blocks: HTMLElement[] = [];
 
         // Tool calls render their result inline (bash-render /
         // tool-render), so a paired toolResult message would duplicate the
@@ -946,7 +944,7 @@ export function createReviewTranscriptView(
                 const block = cached ?? buildCompactionBlock(info);
                 block.dataset.piMessageIndex = String(currentStart + index);
                 if (!cached) cache.set(key, block);
-                fragment.appendChild(block);
+                blocks.push(block);
                 continue;
             }
             if (
@@ -974,7 +972,7 @@ export function createReviewTranscriptView(
             } else {
                 block.classList.remove('compacted-old');
             }
-            fragment.appendChild(block);
+            blocks.push(block);
         }
         for (const key of cache.keys()) {
             if (!retainedKeys.has(key)) cache.delete(key);
@@ -985,9 +983,12 @@ export function createReviewTranscriptView(
         // buffer are unaffected. The block is rebuilt every paint (cheap
         // — just a single text segment with no markdown or tool calls)
         // and never enters the cache.
-        if (opts.partialStreaming && opts.appendPartial) {
-            const live = buildLiveAssistantBlock(opts.appendPartial);
-            fragment.appendChild(live);
+        if (
+            opts.partialStreaming &&
+            opts.appendPartial &&
+            (!options.interactive || end === totalLen)
+        ) {
+            blocks.push(buildLiveAssistantBlock(opts.appendPartial));
         }
 
         // Milestone 3: persistent (within-view) red error row. Phi
@@ -997,10 +998,25 @@ export function createReviewTranscriptView(
         // partial that streams in afterwards may sit above the row
         // until the next rebuild, by design.
         if (ephemeralErrorText) {
-            fragment.appendChild(buildEphemeralErrorBlock(ephemeralErrorText));
+            blocks.push(buildEphemeralErrorBlock(ephemeralErrorText));
         }
 
-        transcript.replaceChildren(startBadge, fragment);
+        if (options.interactive) {
+            // Cached rows stay in order. Detaching even an unchanged row
+            // clears the browser's selection and focus inside it.
+            const keep = new Set<Element>(blocks);
+            for (const child of Array.from(transcript.children)) {
+                if (child !== startBadge && !keep.has(child)) child.remove();
+            }
+            let previous: HTMLElement = startBadge;
+            for (const block of blocks) {
+                if (previous.nextElementSibling !== block)
+                    previous.after(block);
+                previous = block;
+            }
+        } else {
+            transcript.replaceChildren(startBadge, ...blocks);
+        }
         startBadge.style.display = currentStart === 0 ? 'block' : 'none';
         syncActivePromptMarkers();
         syncActiveTurn();
@@ -1191,17 +1207,14 @@ export function createReviewTranscriptView(
      */
     function setStructuredPartial(partial: string): void {
         latestPartial = partial;
+        if (options.interactive && currentStart < getNewestStart()) return;
         const existing = findLiveAssistantBlock();
         if (partial === '') {
             if (existing) existing.remove();
             syncJumpButton();
             return;
         }
-        const wasAtBottom =
-            transcript.scrollHeight -
-                transcript.scrollTop -
-                transcript.clientHeight <=
-            SNAP_ZONE_PX;
+        const { wasAtBottom } = snapScroll();
         if (existing) {
             const textNode = existing.querySelector(
                 '.assistant-text.pi-partial',
@@ -1213,9 +1226,10 @@ export function createReviewTranscriptView(
         }
         if (wasAtBottom) {
             transcript.scrollTop = transcript.scrollHeight;
-            requestAnimationFrame(() => {
-                transcript.scrollTop = transcript.scrollHeight;
-            });
+            if (!options.interactive)
+                requestAnimationFrame(() => {
+                    transcript.scrollTop = transcript.scrollHeight;
+                });
         }
         syncJumpButton();
     }
@@ -1564,8 +1578,39 @@ export function createReviewTranscriptView(
                 transcript.clientHeight <=
             SNAP_ZONE_PX;
         return {
-            wasAtBottom,
+            wasAtBottom:
+                options.interactive && !transcript.clientHeight
+                    ? following
+                    : wasAtBottom,
             preHeight: transcript.scrollHeight,
+        };
+    }
+
+    // A pending tool can be replaced when its result arrives. Use the first
+    // visible row that survives, not the height of new output below it.
+    function captureReader() {
+        const top = transcript.scrollTop;
+        const viewport = transcript.getBoundingClientRect();
+        const rows: { row: HTMLElement; y: number }[] = [];
+        for (const row of transcript.querySelectorAll<HTMLElement>(
+            '[data-pi-message-index]',
+        )) {
+            const rect = row.getBoundingClientRect();
+            if (rect.top >= viewport.bottom) break;
+            if (rect.bottom > viewport.top)
+                rows.push({ row, y: rect.top - viewport.top });
+        }
+        return () => {
+            if (!transcript.clientHeight) return;
+            const anchor = rows.find(({ row }) => transcript.contains(row));
+            if (anchor) {
+                const y =
+                    anchor.row.getBoundingClientRect().top -
+                    transcript.getBoundingClientRect().top;
+                transcript.scrollTop += y - anchor.y;
+            } else {
+                transcript.scrollTop = top;
+            }
         };
     }
 
@@ -1582,6 +1627,7 @@ export function createReviewTranscriptView(
 
     // ── Scroll handler (forward-references the view's prependOlder) ──
     const onScroll = (): void => {
+        if (options.interactive && !transcript.clientHeight) return;
         if (transcript.scrollTop <= SCROLL_NEAR_TOP_PX) {
             view.prependOlder(pageSize);
         } else if (
@@ -1596,6 +1642,16 @@ export function createReviewTranscriptView(
         syncActiveTurn();
     };
     transcript.addEventListener('scroll', onScroll);
+    const resize =
+        options.interactive && typeof ResizeObserver !== 'undefined'
+            ? new ResizeObserver(() => {
+                  if (!transcript.clientHeight) return;
+                  if (following && currentStart === getNewestStart())
+                      transcript.scrollTop = transcript.scrollHeight;
+                  syncJumpButton();
+              })
+            : null;
+    resize?.observe(transcript);
 
     // ── Public surface ──
 
@@ -1606,6 +1662,11 @@ export function createReviewTranscriptView(
         transcript,
         status,
         refreshButton,
+        dispose() {
+            resize?.disconnect();
+            transcript.removeEventListener('scroll', onScroll);
+            cancelStructuredSearch();
+        },
         setMessages(messages, partial = '') {
             // Legacy path — unchanged from prior implementation.
             if (!transcript.isConnected)
@@ -1673,6 +1734,12 @@ export function createReviewTranscriptView(
                 : structuredMessages.length;
             const previousNewestStart = Math.max(0, previousTotal - windowSize);
             const wasAtNewest = currentStart === previousNewestStart;
+            const snap = snapScroll();
+            const reading =
+                options.interactive &&
+                (previousTotal > 0 || latestPartial !== '') &&
+                !(wasAtNewest && snap.wasAtBottom);
+            const restore = reading ? captureReader() : null;
             if (compactSnapshot) {
                 liveMessages = (sourceArr ??
                     (source.slice(
@@ -1697,16 +1764,22 @@ export function createReviewTranscriptView(
             const curLen = sourceArr
                 ? sourceArr.length
                 : (source as StructuredMessageSource).length;
-            if (wasAtNewest || curLen < previousTotal) {
+            if (!reading && (wasAtNewest || curLen < previousTotal)) {
                 currentStart = newestStart;
             } else {
                 currentStart = Math.min(currentStart, newestStart);
             }
-            const snap = snapScroll();
             rebuildStructuredWindow({
                 appendPartial: partial,
                 partialStreaming: partial !== '',
             });
+            if (options.interactive) {
+                following = !reading;
+                if (restore) restore();
+                else transcript.scrollTop = transcript.scrollHeight;
+                syncJumpButton();
+                return;
+            }
             const delta = transcript.scrollHeight - snap.preHeight;
             applyScrollAnchor(snap, delta);
             const effectiveLen = compactSnapshot
@@ -2021,14 +2094,21 @@ export function createReviewTranscriptView(
             if (currentStart === 0) return false;
             const newStart = Math.max(0, currentStart - count);
             if (newStart === currentStart) return false;
+            const restore = options.interactive ? captureReader() : null;
             const preHeight = transcript.scrollHeight;
             currentStart = newStart;
             rebuildStructuredWindow({
                 appendPartial: latestPartial,
                 partialStreaming: latestPartial !== '',
             });
-            const delta = transcript.scrollHeight - preHeight;
-            transcript.scrollTop = Math.max(0, transcript.scrollTop + delta);
+            if (restore) restore();
+            else {
+                const delta = transcript.scrollHeight - preHeight;
+                transcript.scrollTop = Math.max(
+                    0,
+                    transcript.scrollTop + delta,
+                );
+            }
             syncJumpButton();
             return true;
         },

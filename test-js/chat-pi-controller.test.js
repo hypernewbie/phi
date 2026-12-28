@@ -2367,6 +2367,14 @@ describe('Pi RPC transcript controller', () => {
         expect(blocks()).toHaveLength(100);
         expect(transcript.textContent).not.toContain('m-0');
 
+        // A scroll event while the pane is hidden must not page backwards.
+        transcript.dispatchEvent(new Event('scroll'));
+        expect(transcript.textContent).not.toContain('m-0');
+        Object.defineProperties(transcript, {
+            clientHeight: { value: 300 },
+            scrollHeight: { value: 3000 },
+        });
+        transcript.scrollTop = 0;
         transcript.dispatchEvent(new Event('scroll'));
         const older = blocks();
         expect(older).toHaveLength(100);
