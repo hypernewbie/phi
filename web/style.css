@@ -3573,8 +3573,7 @@ body.has-terminal-bg
     padding: 0.2143rem 0.5714rem;
 }
 
-/* Compact Pi pills: one fixed 16px slot. Provider marks are theme-colored
-   masks, and the brain ladder grows inside the slot that holds it. */
+/* The same 16px mark sits beside the desktop value or alone on mobile. */
 .preset-btn.compact-icon-btn {
     display: inline-flex;
     align-items: center;
@@ -3583,6 +3582,7 @@ body.has-terminal-bg
 
 .compact-mark-slot {
     display: inline-flex;
+    vertical-align: middle;
     align-items: center;
     justify-content: center;
     flex: 0 0 16px;

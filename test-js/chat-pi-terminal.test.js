@@ -302,13 +302,7 @@ describe('Pi RPC TabManager boundaries', () => {
             [...row.querySelectorAll('button')].map(
                 (button) => button.textContent,
             ),
-        ).toEqual([
-            'Compact',
-            'Clear',
-            'Cmds ▾',
-            'Model: pi-4 ▾',
-            'Thinking: high ▾',
-        ]);
+        ).toEqual(['Compact', 'Clear', 'Cmds ▾', '🤖: pi-4 ▾', '🧠: high ▾']);
         expect(tm.thinkingVisibilityBtn.textContent).toBe('Show thinking');
         expect(tm.thinkingVisibilityBtn.classList.contains('hidden')).toBe(
             false,
@@ -357,13 +351,7 @@ describe('Pi RPC TabManager boundaries', () => {
             [...row.querySelectorAll('button')].map(
                 (button) => button.textContent,
             ),
-        ).toEqual([
-            'Compact',
-            'Clear',
-            'Cmds ▾',
-            'Model: — ▾',
-            'Thinking: — ▾',
-        ]);
+        ).toEqual(['Compact', 'Clear', 'Cmds ▾', '🤖: — ▾', '🧠: — ▾']);
         expect(tm.thinkingVisibilityBtn.textContent).toBe('Show thinking');
         expect(row.querySelector('.pi-rpc-model-trigger').title).toBe(
             'Change the model for this session',
@@ -1600,14 +1588,14 @@ describe('Pi RPC TabManager boundaries', () => {
         const meter = () => bar.querySelector('.pi-rpc-context-meter');
         const fill = () => meter()?.querySelector('.pi-rpc-context-meter-fill');
         expect(presets.querySelector('.pi-rpc-model-trigger').textContent).toBe(
-            'Model: old-model ▾',
+            '🤖: old-model ▾',
         );
         expect(presets.querySelector('.pi-rpc-model-trigger').title).toBe(
             'Change the model for this session',
         );
         expect(
             presets.querySelector('.pi-rpc-thinking-trigger').textContent,
-        ).toBe('Thinking: low ▾');
+        ).toBe('🧠: low ▾');
         expect(presets.querySelector('.pi-rpc-thinking-trigger').title).toBe(
             'Change the thinking level',
         );
@@ -1655,11 +1643,11 @@ describe('Pi RPC TabManager boundaries', () => {
         expect(bar.textContent).toContain('/work/active-new');
         expect(bar.textContent).not.toContain('/work/inactive-new');
         expect(presets.querySelector('.pi-rpc-model-trigger').textContent).toBe(
-            'Model: old-model ▾',
+            '🤖: old-model ▾',
         );
         expect(
             presets.querySelector('.pi-rpc-thinking-trigger').textContent,
-        ).toBe('Thinking: low ▾');
+        ).toBe('🧠: low ▾');
         expect(meter().getAttribute('aria-valuenow')).toBe('10');
         expect(
             fill().classList.contains('pi-rpc-context-meter-fill--green') ||
@@ -1673,11 +1661,11 @@ describe('Pi RPC TabManager boundaries', () => {
         notify(active.paneId, current.get(active.paneId));
         expect(bar.textContent).toContain('/work/active-new');
         expect(presets.querySelector('.pi-rpc-model-trigger').textContent).toBe(
-            'Model: new-model ▾',
+            '🤖: new-model ▾',
         );
         expect(
             presets.querySelector('.pi-rpc-thinking-trigger').textContent,
-        ).toBe('Thinking: high ▾');
+        ).toBe('🧠: high ▾');
         expect(meter().getAttribute('aria-valuenow')).toBe('50');
         expect(
             fill().classList.contains('pi-rpc-context-meter-fill--yellow') ||

@@ -864,9 +864,9 @@ test.describe('compact Pi model and thinking pills — ladder and viewports', ()
         return model.locator('.compact-mark-slot');
     }
 
-    test('keeps pills compact at the boundary and words above it', async ({
+    test('adds live values beside the same marks above the compact boundary', async ({
         browser,
-    }) => {
+    }, testInfo) => {
         for (const mode of ['bridge', 'rpc'] as const) {
             const context = await browser.newContext({
                 viewport: { width: 769, height: 900 },
@@ -876,27 +876,27 @@ test.describe('compact Pi model and thinking pills — ladder and viewports', ()
                 await openPills(page, mode);
                 const model = page.locator('.pi-rpc-model-trigger');
                 const thinking = page.locator('.pi-rpc-thinking-trigger');
-                const wideModel =
+                const value =
                     mode === 'bridge'
-                        ? 'Model: deepseek/deepseek-chat ▾'
-                        : 'Model: DeepSeek V3 ▾';
-                // 769 px, fine pointer, tall viewport: desktop words.
+                        ? 'deepseek/deepseek-chat'
+                        : 'DeepSeek V3';
+                const wideModel = `: ${value} ▾`;
                 await expect(model).toHaveText(wideModel);
-                await expect(thinking).toHaveText('Thinking: max ▾');
+                await expect(thinking).toHaveText('🌌: max ▾');
                 await expect(model).not.toHaveClass(/compact-icon-btn/);
                 await expect(thinking).not.toHaveClass(/compact-icon-btn/);
-                await expect(model.locator('.compact-mark-slot')).toHaveCount(
-                    0,
+                await expect(model).toHaveAttribute(
+                    'data-model-mark',
+                    'deepseek',
                 );
-                if (mode === 'bridge') {
-                    await expect(model).not.toHaveAttribute('aria-label');
-                    await expect(thinking).not.toHaveAttribute('aria-label');
-                } else {
-                    await expect(thinking).toHaveAttribute(
-                        'aria-label',
-                        'Change the thinking level',
-                    );
-                }
+                await expect(model).toHaveAccessibleName(/^Model: /);
+                await expect(thinking).toHaveAccessibleName(/^Thinking: max/);
+                await expectPainted(
+                    page,
+                    '.pi-rpc-model-trigger .model-provider-mark',
+                    testInfo,
+                    `${mode}-desktop-deepseek`,
+                );
 
                 // 768 px is still the compact layout.
                 await page.setViewportSize({ width: 768, height: 900 });
@@ -916,8 +916,7 @@ test.describe('compact Pi model and thinking pills — ladder and viewports', ()
                     thinking.locator('.thinking-glyph--max'),
                 ).toHaveText('🌌');
 
-                // Returning to 769 px restores the words, not a half-compact
-                // row.
+                // Returning to 769 px restores the live values.
                 await page.setViewportSize({ width: 769, height: 900 });
                 await page.evaluate(() =>
                     (
@@ -926,7 +925,10 @@ test.describe('compact Pi model and thinking pills — ladder and viewports', ()
                 );
                 await expect(model).toHaveText(wideModel);
                 await expect(model).not.toHaveClass(/compact-icon-btn/);
-                await expect(thinking).toHaveText('Thinking: max ▾');
+                await expect(thinking).toHaveText('🌌: max ▾');
+                await expect(
+                    model.locator('.model-provider-mark'),
+                ).toBeVisible();
             } finally {
                 await context.close();
             }

@@ -8989,10 +8989,8 @@ export class TabManager {
         modelButton.type = 'button';
         modelButton.className =
             'preset-btn model-trigger-btn pi-rpc-model-trigger';
-        modelButton.textContent = compact
-            ? '🤖 Models ▾'
-            : `Model: ${state.model || '—'} ▾`;
         modelButton.title = 'Change the model for this session';
+        this._applyModelMark(modelButton, state.model, compact);
         modelButton.disabled = menuDisabled;
         modelButton.addEventListener('click', (event) => {
             event.stopPropagation();
@@ -9002,21 +9000,14 @@ export class TabManager {
         thinkingButton.type = 'button';
         thinkingButton.className =
             'preset-btn model-trigger-btn pi-rpc-thinking-trigger';
-        thinkingButton.textContent = compact
-            ? '🧠 ▾'
-            : `Thinking: ${state.thinking || '—'} ▾`;
         thinkingButton.title = 'Change the thinking level';
-        thinkingButton.setAttribute('aria-label', 'Change the thinking level');
+        this._applyThinkingMark(thinkingButton, state.thinking, compact);
         thinkingButton.disabled =
             menuDisabled || this._piRpcThinkingPending?.paneId === paneId;
         thinkingButton.addEventListener('click', (event) => {
             event.stopPropagation();
             this._toggleDropup('pi-rpc-thinking-dropup', thinkingButton, () => this._renderPiRpcThinkingDropup());
         });
-        if (compact) {
-            this._applyCompactModelMark(modelButton, state.model);
-            this._applyCompactThinkingMark(thinkingButton, state.thinking);
-        }
         // Same knob the bridge gives the Pi (term) tab: no list, no button,
         // so a session without skills never shows a dead control.
         let skillsButton = null;
@@ -17556,31 +17547,18 @@ export class TabManager {
         const isCustomModelCoder = modelCoder &&
             getCoder(modelCoder) &&
             !['opencode', 'claude', 'pi', 'agy', 'bash', 'pwsh'].includes(modelCoder);
-        if (activeTab &&
+        const modelLive = activeTab &&
             modelCoder === 'pi' &&
-            this._piBridgeModelsEligible(activeTab)) {
+            this._piBridgeModelsEligible(activeTab);
+        if (modelLive) {
             // Bridge-live Pi tabs share the Pi RPC model picker.
             // Anything else falls through to the legacy static list.
             const fast = this._piBridgeFastModeState(activeTab);
             modelsTriggerBtn.classList.add('pi-rpc-model-trigger');
-            if (fast.active)
-                modelsTriggerBtn.classList.add('is-fast-active');
-            // The compact strip is width-bound: short label there.
-            if (isCompactViewport()) {
-                modelsTriggerBtn.innerText = '🤖 Models ▾';
-            }
-            else if (fast.active) {
-                const fastBadge = document.createElement('span');
-                fastBadge.className = 'pi-fast-badge';
-                fastBadge.textContent = 'fast';
-                modelsTriggerBtn.replaceChildren(document.createTextNode(`Model: ${activeTab.piBridge?.model || '—'} `), fastBadge, document.createTextNode(' ▾'));
-            }
-            else {
-                modelsTriggerBtn.innerText = `Model: ${activeTab.piBridge?.model || '—'} ▾`;
-            }
             modelsTriggerBtn.title = fast.active
                 ? 'Change the model for this session (Fast mode active)'
                 : 'Change the model for this session';
+            this._applyModelMark(modelsTriggerBtn, activeTab.piBridge?.model, isMobile, fast.active);
             modelsTriggerBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
                 this._toggleDropup('pi-rpc-model-dropup', modelsTriggerBtn, () => this._renderPiRpcModelsDropup());
@@ -17608,6 +17586,17 @@ export class TabManager {
                 e.stopPropagation();
                 this._toggleDropup('model-presets-dropup', modelsTriggerBtn, () => this.renderModelDropup());
             });
+        }
+        // No live model: keep the desktop action label and never show a
+        // provider from a stale bridge snapshot in the compact row.
+        if (isMobile && !modelLive) {
+            if (activeTab && modelCoder === 'pi') {
+                this._applyModelMark(modelsTriggerBtn, '', true, this._piBridgeFastModeState(activeTab).active);
+            }
+            else {
+                modelsTriggerBtn.innerText = '🤖';
+                modelsTriggerBtn.setAttribute('aria-label', modelsTriggerBtn.title);
+            }
         }
         // Skills picker: only on bridge-live Pi tabs that negotiated
         // the skills capability. Without it the composer keeps exactly
@@ -17646,15 +17635,17 @@ export class TabManager {
             thinkingTriggerBtn.type = 'button';
             thinkingTriggerBtn.className =
                 'preset-btn model-trigger-btn pi-rpc-thinking-trigger';
-            thinkingTriggerBtn.textContent = 'Thinking ▾';
-            // The compact strip is width-bound: short label there.
             const thinkingLive = this._piBridgeThinkingEligible(activeTab);
-            const thinkingLevel = activeTab.piBridge?.thinking_level || '—';
-            if (thinkingLive && !isCompactViewport())
-                thinkingTriggerBtn.textContent = `Thinking: ${thinkingLevel} ▾`;
+            const level = thinkingLive
+                ? activeTab.piBridge?.thinking_level
+                : '';
             thinkingTriggerBtn.title = thinkingLive
-                ? `Thinking · ${thinkingLevel}`
+                ? `Thinking · ${level || '—'}`
                 : 'Thinking · saved options';
+            if (thinkingLive || isMobile)
+                this._applyThinkingMark(thinkingTriggerBtn, level, isMobile);
+            else
+                thinkingTriggerBtn.textContent = 'Thinking ▾';
             const thinkingBtn = thinkingTriggerBtn;
             thinkingBtn.addEventListener('click', (event) => {
                 event.stopPropagation();
@@ -17752,17 +17743,6 @@ export class TabManager {
                 cmds: quickCmdsTriggerBtn,
                 skills: skillsTriggerBtn,
                 keys: keysTriggerBtn,
-                pi: activeTab && modelCoder === 'pi'
-                    ? {
-                        model: this._piBridgeModelsEligible(activeTab)
-                            ? activeTab.piBridge?.model || ''
-                            : '',
-                        thinkingLevel: this._piBridgeThinkingEligible(activeTab)
-                            ? activeTab.piBridge?.thinking_level || ''
-                            : '',
-                        fastActive: this._piBridgeFastModeState(activeTab).active,
-                    }
-                    : undefined,
             });
         if (isMobile)
             this._placeCompactQuickChips(compactChips);
@@ -17778,11 +17758,28 @@ export class TabManager {
             this._syncDropupOffset(d);
         });
     }
-    // Compact Pi only: one 16 px slot carries the provider mark from the
-    // inlined vendored bytes, or a robot when the provider is unknown. The
-    // mask is set synchronously, so a known provider never shows the robot.
-    _applyCompactModelMark(button, model, fastActive = false) {
-        button.classList.add('compact-icon-btn');
+    // Both layouts share the same provider mark, thinking tier and badge.
+    // Only the wide row has room for the live value and dropdown arrow.
+    _renderPickerMark(button, slot, value, compact, fastActive = false) {
+        button.classList.toggle('compact-icon-btn', compact);
+        button.replaceChildren(slot);
+        if (!compact)
+            button.append(`: ${value || '—'}`);
+        if (fastActive) {
+            const badge = document.createElement('span');
+            badge.className = 'pi-fast-badge';
+            if (compact)
+                badge.classList.add('pi-fast-badge--compact');
+            else
+                button.append(' ');
+            badge.setAttribute('aria-hidden', 'true');
+            badge.textContent = 'fast';
+            button.append(badge);
+        }
+        if (!compact)
+            button.append(' ▾');
+    }
+    _applyModelMark(button, model, compact, fastActive = false) {
         button.classList.toggle('is-fast-active', fastActive);
         const slot = document.createElement('span');
         slot.className = 'compact-mark-slot';
@@ -17809,21 +17806,9 @@ export class TabManager {
             slot.appendChild(fallback);
             button.dataset.modelMark = 'fallback';
         }
-        if (fastActive) {
-            const badge = document.createElement('span');
-            badge.className = 'pi-fast-badge pi-fast-badge--compact';
-            badge.setAttribute('aria-hidden', 'true');
-            badge.textContent = 'fast';
-            button.replaceChildren(slot, badge);
-        }
-        else {
-            button.replaceChildren(slot);
-        }
+        this._renderPickerMark(button, slot, value, compact, fastActive);
     }
-    // Compact Pi only: the brain grows inside the same 16 px slot, and `max`
-    // swaps the glyph without resizing the pill.
-    _applyCompactThinkingMark(button, level) {
-        button.classList.add('compact-icon-btn');
+    _applyThinkingMark(button, level, compact) {
         const value = typeof level === 'string' ? level.trim() : '';
         const mark = thinkingGlyphFor(value);
         const slot = document.createElement('span');
@@ -17837,29 +17822,10 @@ export class TabManager {
         slot.appendChild(glyph);
         const title = button.title;
         button.setAttribute('aria-label', value ? `Thinking: ${value}. ${title}` : title || 'Thinking');
-        button.replaceChildren(slot);
+        this._renderPickerMark(button, slot, value, compact);
     }
-    // Compact only: the strip is width-bound, so the pickers trade words for
-    // icons and sit in the order the phone asks for. Desktop renders keep
-    // their labels and their append order.
-    _compactPickerRow({ models, thinking, cmds, skills, keys, pi, }) {
-        if (pi) {
-            // Pi knows its active provider, so both controls keep their state
-            // in the icon. Each capability is honored on its own.
-            this._applyCompactModelMark(models, pi.model, pi.fastActive);
-            if (thinking)
-                this._applyCompactThinkingMark(thinking, pi.thinkingLevel);
-        }
-        else {
-            models.innerText = '🤖';
-            // The emoji replaces the words, so the name has to move to the
-            // accessibility tree (title alone does not name a button).
-            models.setAttribute('aria-label', models.title || 'Model');
-            if (thinking) {
-                thinking.textContent = '🧠';
-                thinking.setAttribute('aria-label', thinking.title || 'Thinking');
-            }
-        }
+    // Keep the compact pickers together, ahead of the navigation keys.
+    _compactPickerRow({ models, thinking, cmds, skills, keys, }) {
         if (skills) {
             skills.textContent = '📚';
             skills.setAttribute('aria-label', 'Skills');

@@ -165,13 +165,14 @@ describe('bridge models trigger', () => {
             expect(row[0].className).toContain('pi-rpc-model-trigger');
             expect(row[1].className).toContain('pi-rpc-thinking-trigger');
             expect(row[2].textContent || row[2].innerText).toBe('Cmds ▾');
-            // Desktop keeps the spelled-out label: only compact shortens it.
+            // Desktop keeps the marks and adds the live values.
             Object.defineProperty(window, 'innerWidth', {
                 configurable: true,
                 value: 1200,
             });
             tm.renderPresets('pi');
-            expect(label('.pi-rpc-thinking-trigger')).toBe('Thinking: high ▾');
+            expect(label('.pi-rpc-model-trigger')).toBe('🤖: a/x ▾');
+            expect(label('.pi-rpc-thinking-trigger')).toBe('🧠: high ▾');
         } finally {
             Object.defineProperty(window, 'innerWidth', {
                 configurable: true,
@@ -1358,9 +1359,9 @@ describe('compact mark state changes', () => {
     it('replaces the thinking tier instead of accumulating classes', () => {
         const tm = Object.create(TabManager.prototype);
         const button = plainButton('Thinking · high');
-        tm._applyCompactThinkingMark(button, 'high');
+        tm._applyThinkingMark(button, 'high', true);
         expect(button.className).toBe('compact-icon-btn');
-        tm._applyCompactThinkingMark(button, 'max');
+        tm._applyThinkingMark(button, 'max', true);
         expect(button.className).toBe('compact-icon-btn');
         expect(button.querySelectorAll('.thinking-glyph')).toHaveLength(1);
         const glyph = button.querySelector('.thinking-glyph');
@@ -1371,7 +1372,7 @@ describe('compact mark state changes', () => {
             'Thinking: max. Thinking · high',
         );
 
-        tm._applyCompactThinkingMark(button, '');
+        tm._applyThinkingMark(button, '', true);
         expect(
             button.querySelector('.thinking-glyph').dataset.thinkingTier,
         ).toBe('unknown');

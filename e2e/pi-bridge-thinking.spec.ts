@@ -203,7 +203,9 @@ test('bridge thinking levels list, set and cycle; native and absent panes stay u
             '#presets-container button.pi-rpc-thinking-trigger',
         );
         const duplicate = page.locator('#pi-thinking-btn');
-        await expect(trigger).toContainText('Thinking', { timeout: 10_000 });
+        await expect(trigger).toHaveAccessibleName(/^Thinking: /, {
+            timeout: 10_000,
+        });
         await expect(duplicate).toHaveCount(0);
 
         // The shared picker renders exactly the supported levels.
@@ -232,7 +234,7 @@ test('bridge thinking levels list, set and cycle; native and absent panes stay u
             })
             .toMatchObject({ thinking_level: target });
         await expect(trigger).toHaveAttribute('title', `Thinking · ${target}`);
-        await expect(trigger).toContainText(`Thinking: ${target}`);
+        await expect(trigger).toContainText(`: ${target} ▾`);
 
         // The cycle icon uses the advertised order and one setter call.
         // A real native cycle reaches Phi through telemetry only.
