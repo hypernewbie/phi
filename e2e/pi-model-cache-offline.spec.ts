@@ -91,7 +91,14 @@ test('model picker opens from cache when the catalog request fails', async ({
         });
 
         // One successful open fills the local cache.
-        await expect(trigger).toContainText('Model', { timeout: 10_000 });
+        // Desktop pickers show the provider mark plus the live value, not a
+        // literal "Model" word; the accessible name keeps the picker context.
+        await expect(trigger).toHaveAccessibleName(/^Model: /, {
+            timeout: 10_000,
+        });
+        await expect(trigger).toContainText('anthropic/claude-sonnet-4-5', {
+            timeout: 10_000,
+        });
         await trigger.click();
         await expect(firstRow).toBeVisible({ timeout: 10_000 });
         await trigger.click();
