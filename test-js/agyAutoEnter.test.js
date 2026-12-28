@@ -68,7 +68,7 @@ function buildAutoEnterHarness(config = {}) {
         <div class="presets-toolbar">
             <div id="presets-container" class="presets-container"></div>
             <div class="presets-actions">
-                <button id="direct-mode-toggle" class="tab-action-btn input-mode-toggle" type="button">⌄</button>
+                <button id="direct-mode-toggle" class="tab-action-btn input-mode-toggle" type="button"></button>
             </div>
         </div>
     `;

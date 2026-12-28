@@ -6771,13 +6771,6 @@ export class TabManager {
         } else if (wasTerminalComposer) {
             this.adjustInputHeight?.();
         }
-        const modeLabel = tab.directMode
-            ? 'Switch to staged text input and expand the text bar'
-            : 'Switch to direct terminal input and collapse the text bar';
-        toggle.textContent = tab.directMode ? '⌃' : '⌄';
-        toggle.title = modeLabel;
-        toggle.setAttribute('aria-label', modeLabel);
-
         // Save scroll state before DOM changes alter the terminal height
         if (tab && !tab.isDead && tab.isAtBottom === undefined) {
             const buffer = tab.term.buffer.active;
@@ -6830,6 +6823,11 @@ export class TabManager {
                     );
             }
         }
+        const modeLabel = tab.directMode
+            ? 'Switch to staged text input and expand the text bar'
+            : 'Switch to direct terminal input and collapse the text bar';
+        toggle.title = modeLabel;
+        toggle.setAttribute('aria-label', modeLabel);
         toggle.setAttribute('aria-expanded', String(!tab.directMode));
         toggle.setAttribute('aria-controls', 'input-bar-container');
         this.updateAgyAutoEnterUI(tab);

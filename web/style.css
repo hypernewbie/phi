@@ -3202,9 +3202,10 @@ body.has-terminal-bg
 
 .input-mode-toggle {
     flex: 0 0 24px;
-    font-family: var(--font-ui);
-    font-size: 1.2857rem;
-    line-height: 1;
+}
+
+.input-mode-toggle[aria-expanded="false"] .icon {
+    transform: rotate(180deg);
 }
 
 .input-mode-toggle.active {
