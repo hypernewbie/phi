@@ -28,6 +28,19 @@ type Message struct {
 	Text string `json:"text"`
 }
 
+// shortPromptTitle keeps a one-line excerpt of up to 36 Unicode code points.
+func shortPromptTitle(request string) string {
+	request = strings.Join(strings.Fields(request), " ")
+	codePoints := 0
+	for index := range request {
+		if codePoints == 36 {
+			return request[:index] + "..."
+		}
+		codePoints++
+	}
+	return request
+}
+
 // readLines calls fn for each newline-terminated line until fn returns
 // false, EOF, or a read error. Unlike bufio.Scanner it imposes no
 // line-length cap: CLI transcripts routinely contain single lines over

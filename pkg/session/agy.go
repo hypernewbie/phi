@@ -225,19 +225,58 @@ func agyFileURIToPath(raw string) string {
 	return p
 }
 
-func isDefaultAgyPlaceholderTitle(title, uuid string) bool {
-	shortUUID := uuid
-	if len(shortUUID) > 8 {
-		shortUUID = shortUUID[:8]
+func agyPlaceholderPrefix(id string) string {
+	return "Gemini session " + id[:min(8, len(id))] + " "
+}
+
+func isDefaultAgyPlaceholderTitle(title, id string) bool {
+	date, ok := strings.CutPrefix(title, agyPlaceholderPrefix(id))
+	if !ok {
+		return false
 	}
-	return strings.HasPrefix(title, "Gemini session "+shortUUID+" ")
+	_, err := time.Parse("02 Jan 2006", date)
+	return err == nil
+}
+
+// AgyRestoreTitle upgrades only generated tab labels on a verified resume.
+func AgyRestoreTitle(saved string, item Session) string {
+	if saved == "" || saved == "+ Agy" || saved == "+ Antigravity" || isDefaultAgyPlaceholderTitle(saved, item.ID) {
+		return item.Title
+	}
+	return saved
+}
+
+// Only a Phi rename should pin the name. Recompute defaults on every list:
+// agy can publish a preview first, then a title, then a native rename.
+func agySessionTitle(id, name string, cm agyConversationMetadataEntry, prompt string, modified time.Time) string {
+	if name != "" && !isDefaultAgyPlaceholderTitle(name, id) {
+		return name
+	}
+	if cm.Summary != nil {
+		if title := strings.TrimSpace(cm.Summary.Title); title != "" {
+			return title
+		}
+		if preview := strings.TrimSpace(cm.Summary.Preview); preview != "" {
+			return preview
+		}
+	}
+	if prompt != "" {
+		return prompt
+	}
+	if name != "" {
+		return name
+	}
+	return agyPlaceholderPrefix(id) + modified.Format("02 Jan 2006")
 }
 
 func syncSessionCwdMappings(m map[string]SessionMeta) {
 	syncSessionCwdMappingsWithMeta(m, loadAgyConversationMetadata())
 }
 
-func syncSessionCwdMappingsWithMeta(m map[string]SessionMeta, convMeta map[string]agyConversationMetadataEntry) {
+// Collect first prompts during the existing history scan. Keep them out of
+// sessions.json and match by conversation ID, never by workspace or recency.
+func syncSessionCwdMappingsWithMeta(m map[string]SessionMeta, convMeta map[string]agyConversationMetadataEntry) map[string]string {
+	prompts := make(map[string]string)
 	// 1. Sync from last_conversations.json
 	cachePath := expandHome("~/.gemini/antigravity-cli/cache/last_conversations.json")
 	if b, err := os.ReadFile(cachePath); err == nil {
@@ -270,22 +309,27 @@ func syncSessionCwdMappingsWithMeta(m map[string]SessionMeta, convMeta map[strin
 		readLines(file, func(line string) bool {
 			var entry struct {
 				Workspace      string `json:"workspace"`
-				ConversationId string `json:"conversationId"`
+				ConversationID string `json:"conversationId"`
+				Type           string `json:"type"`
+				Display        string `json:"display"`
 			}
-			if err := json.Unmarshal([]byte(line), &entry); err == nil {
-				if entry.ConversationId != "" && entry.Workspace != "" {
-					ws := filepath.ToSlash(entry.Workspace)
-					if meta, exists := m[entry.ConversationId]; exists {
-						if meta.Cwd == "" {
-							meta.Cwd = ws
-							m[entry.ConversationId] = meta
-						}
-					} else {
-						m[entry.ConversationId] = SessionMeta{
-							Cwd:    ws,
-							SeenAt: time.Now().Format(time.RFC3339),
-						}
-					}
+			if err := json.Unmarshal([]byte(line), &entry); err != nil || entry.ConversationID == "" {
+				return true
+			}
+			id := entry.ConversationID
+			if meta, exists := m[id]; meta.Cwd == "" && entry.Workspace != "" {
+				meta.Cwd = filepath.ToSlash(entry.Workspace)
+				if !exists {
+					meta.SeenAt = time.Now().Format(time.RFC3339)
+				}
+				m[id] = meta
+			}
+			// agy 1.6 records regular prompts without a type and marks
+			// slash commands separately. Older commands can be untyped.
+			if prompts[id] == "" && entry.Type == "" {
+				text := strings.TrimSpace(entry.Display)
+				if text != "" && !strings.HasPrefix(text, "/") {
+					prompts[id] = shortPromptTitle(text)
 				}
 			}
 			return true
@@ -319,6 +363,7 @@ func syncSessionCwdMappingsWithMeta(m map[string]SessionMeta, convMeta map[strin
 			}
 		}
 	}
+	return prompts
 }
 
 func ListAgySessions(cwd string) ([]Session, error) {
@@ -343,8 +388,7 @@ func ListAgySessions(cwd string) ([]Session, error) {
 
 	convMeta := loadAgyConversationMetadata()
 
-	// Sync latest workspace directory mappings
-	syncSessionCwdMappingsWithMeta(m, convMeta)
+	prompts := syncSessionCwdMappingsWithMeta(m, convMeta)
 
 	sessions := []Session{}
 	activeUUIDs := make(map[string]bool)
@@ -376,7 +420,7 @@ func ListAgySessions(cwd string) ([]Session, error) {
 		}
 
 		// Look up in sidecar metadata
-		meta, exists := m[uuid]
+		meta := m[uuid]
 
 		// Recover the real workspace from agy's transcript log if we don't
 		// already have one cached. This covers the bulk of conversations that
@@ -385,7 +429,6 @@ func ListAgySessions(cwd string) ([]Session, error) {
 			if bc := extractAgyCwdFromBrain(uuid); bc != "" {
 				meta.Cwd = bc
 				m[uuid] = meta
-				exists = true
 			}
 		}
 
@@ -393,7 +436,6 @@ func ListAgySessions(cwd string) ([]Session, error) {
 		if meta.Cwd == "" && time.Since(info.ModTime()) < 60*time.Second {
 			meta.Cwd = cwd
 			m[uuid] = meta
-			exists = true
 		}
 
 		// Filter by workspace. Normalize separators — git returns forward slashes
@@ -411,35 +453,9 @@ func ListAgySessions(cwd string) ([]Session, error) {
 			}
 		}
 
-		var nativeTitle string
-		if hasCM && cm.Summary != nil {
-			if t := strings.TrimSpace(cm.Summary.Title); t != "" {
-				nativeTitle = t
-			} else if p := strings.TrimSpace(cm.Summary.Preview); p != "" {
-				nativeTitle = p
-			}
-		}
-
-		title := meta.Name
-		if nativeTitle != "" && (!exists || title == "" || isDefaultAgyPlaceholderTitle(title, uuid)) {
-			title = nativeTitle
-			meta.Name = title
-			meta.SeenAt = info.ModTime().Format(time.RFC3339)
-			m[uuid] = meta
-		} else if !exists || title == "" {
-			shortUUID := uuid
-			if len(shortUUID) > 8 {
-				shortUUID = shortUUID[:8]
-			}
-			title = "Gemini session " + shortUUID + " " + info.ModTime().Format("02 Jan 2006")
-			meta.Name = title
-			meta.SeenAt = info.ModTime().Format(time.RFC3339)
-			m[uuid] = meta
-		}
-
 		sessions = append(sessions, Session{
 			ID:          uuid,
-			Title:       title,
+			Title:       agySessionTitle(uuid, meta.Name, cm, prompts[uuid], info.ModTime()),
 			Cwd:         meta.Cwd,
 			Coder:       "agy",
 			TimeUpdated: info.ModTime(),
@@ -456,7 +472,7 @@ func ListAgySessions(cwd string) ([]Session, error) {
 		}
 		_ = SaveSessionMetaMap(pruned)
 	} else if len(files) > 0 {
-		// Just save any new default names or CWD assignments we generated/mapped
+		// Persist workspace mappings, not derived titles.
 		_ = SaveSessionMetaMap(m)
 	}
 

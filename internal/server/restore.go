@@ -342,6 +342,9 @@ func (app *Server) restoreSavedTabWithSlots(tab pty.SavedTab, lookupSlots chan s
 		found := false
 		for _, item := range items {
 			if item.ID == req.SessionID || item.SessionPath == req.SessionID {
+				if err == nil && c.ID == "agy" && c.SessionSource == "agy_files" && item.ID == req.SessionID {
+					req.Title = session.AgyRestoreTitle(tab.Title, item)
+				}
 				found = true
 				break
 			}
@@ -363,6 +366,7 @@ func (app *Server) restoreSavedTabWithSlots(tab pty.SavedTab, lookupSlots chan s
 		log.Printf("[tabs] %s: resume launch failed: %v", tab.ID, err)
 	}
 	req.SessionID = ""
+	req.Title = tab.Title // A fresh launch must not inherit a failed resume's derived name.
 	if err := attempt(c, true); err == nil {
 		return
 	} else {

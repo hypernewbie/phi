@@ -247,6 +247,67 @@ func TestListAgySessions_ConversationMetadataFilteringTitlesAndWorkspaces(t *tes
 	}
 }
 
+func TestAgyDefaultNameFollowsConversationUntilRenamed(t *testing.T) {
+	root := filepath.Join(setupMockHome(t), ".gemini", "antigravity-cli")
+	write := func(name, data string) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("conversations/first.db", "opaque")
+	write("history.jsonl", `{"workspace":"/repo","conversationId":"other","display":"Not this conversation"}
+{"workspace":"/repo","conversationId":"first","type":"slash_command","display":"Switch model"}
+{"conversationId":"first","display":"/resume"}
+not json
+{"conversationId":"first","display":"  Fix\n the  toolbar  "}
+{"conversationId":"first","display":"Later message"}`)
+	check := func(want string) {
+		t.Helper()
+		got, err := ListAgySessions("/repo")
+		if err != nil || len(got) != 1 || got[0].Title != want {
+			t.Fatalf("want title %q, got %+v, err %v", want, got, err)
+		}
+	}
+	check("Fix the toolbar")
+	metadata := func(title string) {
+		write("cache/conversation_metadata.json", fmt.Sprintf(`{"conversations":{"first":{"summary":{"Preview":"Native preview","Title":%q}}}}`, title))
+	}
+	metadata("")
+	check("Native preview")
+	metadata("Toolbar fixes")
+	check("Toolbar fixes")
+	metadata("Toolbar alignment")
+	check("Toolbar alignment")
+	stored, err := LoadSessionMetaMap()
+	if err != nil || stored["first"].Name != "" {
+		t.Fatalf("derived title stored as a rename: %+v, %v", stored["first"], err)
+	}
+	if err := SaveAgySessionName("first", "My toolbar"); err != nil {
+		t.Fatal(err)
+	}
+	metadata("Updated title")
+	check("My toolbar")
+}
+
+func TestAgyRestoreTitle(t *testing.T) {
+	item := Session{ID: "12345678-abcd", Title: "Toolbar alignment"}
+	for _, saved := range []string{"", "+ Agy", "+ Antigravity", "Gemini session 12345678 01 Dec 2026"} {
+		if got := AgyRestoreTitle(saved, item); got != item.Title {
+			t.Errorf("restored %q as %q, want %q", saved, got, item.Title)
+		}
+	}
+	for _, saved := range []string{"Custom", "Gemini session 12345678 notes", "Gemini session 87654321 01 Dec 2026"} {
+		if got := AgyRestoreTitle(saved, item); got != saved {
+			t.Errorf("changed saved name %q to %q", saved, got)
+		}
+	}
+}
+
 func TestListPiSessions_TitleParsing(t *testing.T) {
 	cwd, sessionsDir := setupPiTestSessions(t)
 

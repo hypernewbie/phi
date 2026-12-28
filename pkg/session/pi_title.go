@@ -144,7 +144,7 @@ func cleanPiRequest(request string) string {
 		break
 	}
 
-	return truncatePiPrompt(strings.Join(strings.Fields(request), " "))
+	return shortPromptTitle(request)
 }
 
 func stripLeadingPiSkillWrapper(request string) (remaining string, matched, incomplete bool) {
@@ -187,17 +187,6 @@ func stripLeadingRawPiSkill(request string) (remaining string, matched bool) {
 		return "", true
 	}
 	return strings.TrimLeftFunc(nameAndRest[boundary:], unicode.IsSpace), true
-}
-
-func truncatePiPrompt(request string) string {
-	codePoints := 0
-	for index := range request {
-		if codePoints == 36 {
-			return request[:index] + "..."
-		}
-		codePoints++
-	}
-	return request
 }
 
 // piRecordDecoder frames complete JSONL records without allowing an
