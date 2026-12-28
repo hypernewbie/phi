@@ -4,6 +4,17 @@ All notable changes to phi are documented here. Newest versions first.
 
 ## Unreleased
 
+## v0.42.2 — 2026-12-27
+
+### Added
+- **Provider and thinking icons in the desktop bottom pickers** (`ed6647f2`). Desktop model and thinking triggers now render the compact picker's provider icon or thinking glyph before the value (`<icon>: <value>`) instead of text labels, sharing the mobile mark rendering while preserving provider-specific marks for bridged Pi/Psi and Pi RPC, the fast-mode badge, and action/menu fallbacks. Mobile remains icon-only.
+
+### Changed
+- **Terminal mode switch uses an arrow icon** (`5e335927`). Replaced the text glyph with a single inline SVG arrow that points down when collapsed and flips up when expanded; the button's labels and `aria-expanded` state update together with the arrow.
+
+### Fixed
+- **Agy sessions follow native names without pinning previews as renames** (`828bb08d`). Default names resolve from agy's plain-text metadata (native title, then preview, then a short first prompt from the same conversation's history). Only explicit renames are pinned; generated names stay out of the rename field so later native titles can replace them. Restoring an exact agy conversation uses the resolved name only for untitled or generated tab labels, and a failed resume keeps the original label.
+
 ## v0.42.1 — 2026-12-25
 
 ### Added
