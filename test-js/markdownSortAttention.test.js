@@ -47,6 +47,8 @@ function makeMm({
 afterEach(() => {
     for (const mm of managers) {
         window.removeEventListener('online', mm._onOnline);
+        window.removeEventListener('resize', mm._onSortMenuLayout);
+        mm.fileListEl.removeEventListener('scroll', mm._onSortMenuLayout);
         document.removeEventListener('visibilitychange', mm._onVisibility);
         mm._abortListing();
         mm._abortPreview();
@@ -237,6 +239,36 @@ describe('markdown sort menu', () => {
         expect(third.mm.sortMode).toBe('modified');
     });
 
+    it.each([
+        '.md-sort-btn',
+        '.md-dir-del-btn',
+        '.md-file-item',
+        '.md-file-action-btn',
+        '.md-file-group:nth-child(2) .md-file-action-btn',
+        '#md-paste-btn',
+        '.md-manage-row > button:last-child',
+    ])(
+        'preserves keyboard focus on %s through a changed silent listing',
+        async (selector) => {
+            const a = file('a.md', './docs', '2024-01-01T00:00:00Z');
+            const first = [a, { ...a, dir: './docs/.' }];
+            routeFetch({ list: first });
+            const { mm } = makeMm({ markdownDirs: ['./docs', './docs/.'] });
+            await mm.refreshFiles();
+            document.querySelector(selector).focus();
+            routeFetch({
+                list: [
+                    ...first,
+                    file('b.md', './docs', '2024-02-01T00:00:00Z'),
+                ],
+            });
+            await mm.refreshFiles({ silent: true });
+            expect(document.activeElement).toBe(
+                document.querySelector(selector),
+            );
+        },
+    );
+
     it('keeps one header sort button through list status and refresh', async () => {
         vi.stubGlobal('fetch', jsonFetch([file('a.md', './docs')]));
         const { mm } = makeMm();
@@ -257,6 +289,59 @@ describe('markdown sort menu', () => {
         expect(mm.fileListEl.querySelector('.md-sort-btn')).toBeNull();
         expect(mm._sortMenuEl.classList.contains('hidden')).toBe(false);
         expect(document.activeElement).toBe(selected);
+    });
+
+    it('opens with the keyboard, changes the radio choice, and restores focus', async () => {
+        const raw = [
+            file('a.md', './docs', '2024-01-01T00:00:00Z'),
+            file('b.md', './docs', '2024-02-01T00:00:00Z'),
+        ];
+        vi.stubGlobal('fetch', jsonFetch(raw));
+        const { mm } = makeMm();
+        await mm.refreshFiles({ force: true });
+
+        const button = document.getElementById('md-sort-btn');
+        expect(button.getAttribute('aria-label')).toBe('Sort markdown files');
+        expect(button.getAttribute('aria-haspopup')).toBe('menu');
+        expect(button.getAttribute('aria-expanded')).toBe('false');
+
+        button.click();
+        expect(mm._sortMenuEl.classList.contains('hidden')).toBe(false);
+        expect(button.getAttribute('aria-expanded')).toBe('true');
+        const options = mm._sortMenuItems();
+        expect(
+            options
+                .filter((item) => item.dataset.sort)
+                .map((item) => item.dataset.sort),
+        ).toEqual(['name', 'modified']);
+        expect(options[0].getAttribute('aria-checked')).toBe('true');
+        expect(options[0].getAttribute('role')).toBe('menuitemradio');
+
+        options[1].click();
+        expect(mm.sortMode).toBe('modified');
+        expect(localStorage.getItem('phi-md-sort')).toBe('modified');
+        expect(mm._sortMenuEl.classList.contains('hidden')).toBe(true);
+        expect(document.activeElement).toBe(mm._sortButton);
+        expect(rowNames(mm)).toEqual(['b.md', 'a.md']);
+
+        mm._sortButton.click();
+        const reopened = mm._sortMenuItems();
+        expect(reopened[1].getAttribute('aria-checked')).toBe('true');
+        reopened[1].focus();
+        reopened[1].dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }),
+        );
+        expect(document.activeElement).toBe(reopened[0]);
+        reopened[0].dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+        );
+        expect(mm._sortMenuEl.classList.contains('hidden')).toBe(true);
+        expect(document.activeElement).toBe(mm._sortButton);
+
+        mm._sortButton.click();
+        document.body.click();
+        expect(mm._sortMenuEl.classList.contains('hidden')).toBe(true);
+        expect(mm.contextMenuEl.classList.contains('hidden')).toBe(true);
     });
 });
 

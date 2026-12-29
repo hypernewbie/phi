@@ -109,6 +109,7 @@ export class MarkdownManager {
     _knownDirs: Set<string>;
     _onOnline: () => void;
     _onVisibility: () => void;
+    _onSortMenuLayout: () => void;
 
     constructor(app: AppLike) {
         this.app = app;
@@ -184,6 +185,7 @@ export class MarkdownManager {
         this._onVisibility = () => {
             if (!document.hidden) this.onExternalChange({});
         };
+        this._onSortMenuLayout = () => this._positionSortMenu();
 
         this._setupEventListeners();
     }
@@ -436,6 +438,8 @@ export class MarkdownManager {
         // persistent manager, never per backend scope.
         window.addEventListener('online', this._onOnline);
         document.addEventListener('visibilitychange', this._onVisibility);
+        window.addEventListener('resize', this._onSortMenuLayout);
+        this.fileListEl?.addEventListener('scroll', this._onSortMenuLayout);
     }
 
     // refreshFiles re-scans the markdown dirs for the active cwd.
@@ -1019,6 +1023,20 @@ export class MarkdownManager {
     }
 
     _renderFileList(files: MDFileEntry[], opts: { error?: string } = {}): void {
+        const previousScroll = this.fileListEl.scrollTop;
+        const activeEl = document.activeElement as HTMLElement | null;
+        const activePath =
+            activeEl && this.fileListEl.contains(activeEl)
+                ? (activeEl
+                      .closest('.md-file-row')
+                      ?.getAttribute('data-path') ?? null)
+                : null;
+        const activeDir =
+            activeEl?.closest<HTMLElement>('.md-file-group')?.dataset.dir;
+        const restoreFocus =
+            activeEl?.tagName === 'BUTTON' &&
+            this.fileListEl.contains(activeEl);
+
         this.fileListEl.innerHTML = '';
 
         if (opts.error) {
@@ -1057,6 +1075,7 @@ export class MarkdownManager {
             for (const [dir, dirFiles] of groups) {
                 const group = document.createElement('div');
                 group.className = 'md-file-group';
+                group.dataset.dir = dir;
 
                 const dirLabel = document.createElement('div');
                 dirLabel.className = 'md-dir-label';
@@ -1174,6 +1193,24 @@ export class MarkdownManager {
         addDirBtn.addEventListener('click', () => this._promptAddDir());
         manageRow.appendChild(addDirBtn);
         this.fileListEl.appendChild(manageRow);
+
+        this.fileListEl.scrollTop = previousScroll;
+        if (restoreFocus && activeEl) {
+            const replacement = Array.from(
+                this.fileListEl.querySelectorAll<HTMLButtonElement>('button'),
+            ).find(
+                (button) =>
+                    button.id === activeEl.id &&
+                    button.className === activeEl.className &&
+                    button.title === activeEl.title &&
+                    button.closest<HTMLElement>('.md-file-group')?.dataset
+                        .dir === activeDir &&
+                    (button
+                        .closest('.md-file-row')
+                        ?.getAttribute('data-path') ?? null) === activePath,
+            );
+            replacement?.focus({ preventScroll: true });
+        }
         this._positionSortMenu();
     }
 
