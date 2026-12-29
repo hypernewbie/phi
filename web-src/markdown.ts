@@ -30,6 +30,7 @@ type MDFileEntry = {
 };
 
 const MD_SORT_STORAGE_KEY = 'phi-md-sort';
+const MD_HIGHLIGHT_STORAGE_KEY = 'phi-md-highlight-unread';
 const MD_READ_DEADLINE_MS = 10_000;
 
 function compareNamePath(a: MDFileEntry, b: MDFileEntry): number {
@@ -96,6 +97,7 @@ export class MarkdownManager {
     _externalDebounce: ReturnType<typeof setTimeout> | null;
     private _externalRefreshPending = false;
     sortMode: MDSortMode;
+    highlightUnread: boolean;
     _sortMenuEl: HTMLElement;
     _sortButton: HTMLButtonElement | null;
     _acceptedFiles: MDFileEntry[] | null;
@@ -175,6 +177,7 @@ export class MarkdownManager {
         this.markdownClipboard = null;
         this.contextMenuEl = this._createContextMenu();
         this.sortMode = this._readSortMode();
+        this.highlightUnread = this._readHighlightUnread();
         this._sortMenuEl = this._createSortMenu();
         this._sortButton = document.getElementById(
             'md-sort-btn',
@@ -678,8 +681,38 @@ export class MarkdownManager {
         }
     }
 
+    _readHighlightUnread(): boolean {
+        try {
+            return localStorage.getItem(MD_HIGHLIGHT_STORAGE_KEY) !== 'false';
+        } catch {
+            return true;
+        }
+    }
+
+    _persistHighlightUnread(): void {
+        try {
+            localStorage.setItem(
+                MD_HIGHLIGHT_STORAGE_KEY,
+                String(this.highlightUnread),
+            );
+        } catch {
+            /* Storage can be unavailable; the in-memory choice still works. */
+        }
+    }
+
+    _setHighlightUnread(enabled: boolean): void {
+        this.highlightUnread = enabled === true;
+        this._persistHighlightUnread();
+        this._syncSortMenuState();
+        if (this._acceptedFiles) {
+            this._renderFileList(this._acceptedFiles, {
+                error: this._listError || undefined,
+            });
+        }
+    }
+
     _showAttention(path: string): boolean {
-        return this._attention.has(path);
+        return this.highlightUnread && this._attention.has(path);
     }
 
     _dirsKey(): string {
@@ -706,7 +739,8 @@ export class MarkdownManager {
 
     _sortEntries(files: MDFileEntry[]): MDFileEntry[] {
         const copy = files.slice();
-        const prioritizeUnread = this.sortMode === 'modified';
+        const prioritizeUnread =
+            this.sortMode === 'modified' && this.highlightUnread;
         copy.sort((a, b) => {
             if (prioritizeUnread) {
                 const aUnread = this._attention.has(a.path);
@@ -857,7 +891,11 @@ export class MarkdownManager {
     _acknowledgeFile(path: string): void {
         if (!this._attention.has(path)) return;
         this._attention.delete(path);
-        if (this.sortMode === 'modified' && this._acceptedFiles) {
+        if (
+            this.sortMode === 'modified' &&
+            this.highlightUnread &&
+            this._acceptedFiles
+        ) {
             this._renderFileList(this._acceptedFiles, {
                 error: this._listError || undefined,
             });
@@ -1055,6 +1093,29 @@ export class MarkdownManager {
             });
             this._sortMenuEl.appendChild(btn);
         }
+
+        const highlight = document.createElement('button');
+        highlight.type = 'button';
+        highlight.className = 'md-context-action md-sort-highlight-option';
+        highlight.setAttribute('role', 'menuitemcheckbox');
+        highlight.setAttribute('aria-checked', String(this.highlightUnread));
+
+        const highlightIcon = document.createElement('span');
+        highlightIcon.className = 'md-context-icon';
+        highlightIcon.setAttribute('aria-hidden', 'true');
+        highlightIcon.textContent = this.highlightUnread ? '✓' : '';
+
+        const highlightText = document.createElement('span');
+        highlightText.className = 'md-context-label';
+        highlightText.textContent = 'Highlight unread docs';
+
+        highlight.append(highlightIcon, highlightText);
+        highlight.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this._setHighlightUnread(!this.highlightUnread);
+            this._hideSortMenu(true);
+        });
+        this._sortMenuEl.appendChild(highlight);
     }
 
     _syncSortMenuState(): void {
@@ -1065,6 +1126,17 @@ export class MarkdownManager {
             btn.setAttribute('aria-checked', String(selected));
             const icon = btn.querySelector('.md-context-icon');
             if (icon) icon.textContent = selected ? '✓' : '';
+        }
+        const highlight = this._sortMenuEl.querySelector<HTMLElement>(
+            '.md-sort-highlight-option',
+        );
+        if (highlight) {
+            highlight.setAttribute(
+                'aria-checked',
+                String(this.highlightUnread),
+            );
+            const icon = highlight.querySelector('.md-context-icon');
+            if (icon) icon.textContent = this.highlightUnread ? '✓' : '';
         }
     }
 
@@ -1148,7 +1220,7 @@ export class MarkdownManager {
     _sortMenuItems(): HTMLButtonElement[] {
         return Array.from(
             this._sortMenuEl.querySelectorAll<HTMLButtonElement>(
-                '.md-sort-option',
+                '.md-sort-option, .md-sort-highlight-option',
             ),
         );
     }
