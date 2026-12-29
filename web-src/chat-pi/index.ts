@@ -660,6 +660,7 @@ export function mountChatPi(
         coder: cwd,
         status: 'Spawning…',
         mode: 'structured',
+        interactive: true,
         windowSize: 100,
         pageSize: 50,
     });
@@ -1961,7 +1962,7 @@ export function mountChatPi(
             destroyed = true;
             off();
             offState();
-            view.cancelSearch();
+            view.dispose();
             client.close();
             subagentViewer.destroy();
             strip.destroy();

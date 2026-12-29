@@ -89,11 +89,12 @@ describe('compact robust A — keep + file on-demand with id dedup', () => {
         expect(root.textContent).toContain('after');
     });
 
-    it('window slides over combined [snapshot + divider + live] and Load older works', () => {
+    it('pages both ways across the compaction divider without showing the live answer on older pages', () => {
         const view = createReviewTranscriptView(root, {
             title: 'Pi',
             coder: 'pi',
             mode: 'structured',
+            interactive: true,
             windowSize: 2,
             pageSize: 1,
         });
@@ -109,12 +110,18 @@ describe('compact robust A — keep + file on-demand with id dedup', () => {
         });
         const live = [mkMsg('n-1', 'assistant', 'n-1')];
         view.setStructuredMessages(live, '', new Map());
-        // total logical length = 5 +1 +1 =7, window 2 at newest shows last 2
-        // prependOlder should slide and eventually expose old history
-        let steps = 0;
-        while (view.prependOlder(1) && steps < 10) steps++;
-        expect(steps).toBeGreaterThan(0);
-        expect(root.textContent).toContain('o-0');
+        view.setStructuredPartial('writing');
+        for (let i = 4; i >= 0; i--) {
+            expect(view.prependOlder(1)).toBe(true);
+            expect(root.textContent).toContain(`o-${i}`);
+            expect(root.querySelector('.pi-partial')).toBeNull();
+        }
+        expect(view.prependOlder(1)).toBe(false);
+        for (let i = 1; i <= 5; i++) expect(view.appendNewer(1)).toBe(true);
+        expect(view.appendNewer(1)).toBe(false);
+        expect(root.querySelector('.compaction-divider')).not.toBeNull();
+        expect(root.textContent).toContain('n-1');
+        expect(root.querySelector('.pi-partial').textContent).toBe('writing');
     });
 
     it('new incognito: loadCompactSnapshotFromFile on demand fetches old pre-compact turns with id dedup', async () => {
