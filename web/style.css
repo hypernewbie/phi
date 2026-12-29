@@ -7992,6 +7992,35 @@ body.fast-mode .notifications-overlay:not(.hidden) .notifications-drawer {
     color: var(--red);
 }
 
+.md-list-error-inline {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0.5rem 0.7143rem;
+    font-size: 0.7857rem;
+}
+
+.md-list-retry {
+    flex-shrink: 0;
+    background: var(--bg-elevated);
+    border: 1px solid var(--bg-border);
+    border-radius: 4px;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 0.7857rem;
+    padding: 0.2143rem 0.5714rem;
+    cursor: pointer;
+    transition:
+        color 0.1s,
+        border-color 0.1s;
+}
+
+.md-list-retry:hover {
+    color: var(--accent-bright);
+    border-color: var(--accent);
+}
+
 .md-file-group {
     margin-bottom: 8px;
 }

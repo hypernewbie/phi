@@ -20,6 +20,7 @@ import {
 import { startPhi, type PhiServer } from './_server.js';
 import {
     isCancelledGitRead,
+    isCancelledMarkdownListRead,
     isCancelledSessionListRead,
     isCancelledTerminalReplay,
     isCancelledWorktreeRead,
@@ -873,6 +874,8 @@ async function installDiagnostics(
             classification = 'cancelled-worktree-read';
         else if (isCancelledGitRead(request, origin))
             classification = 'cancelled-git-info-read';
+        else if (isCancelledMarkdownListRead(request, origin))
+            classification = 'cancelled-markdown-list-read';
         else if (isCancelledTerminalReplay(request, origin))
             classification = 'cancelled-terminal-replay';
         entries.push({

@@ -20,7 +20,7 @@ setupDomHarness();
 // real DOM writes, so fileListEl must be a live element. The five ids
 // below are exactly what the constructor dereferences directly; every
 // other lookup in the class is null-guarded.
-function makeMm({ markdownDirs = [], activeCWD = '/w' } = {}) {
+function makeMm({ markdownDirs = [], activeCWD = '/w', appExtra = {} } = {}) {
     document.body.innerHTML = `
         <div id="markdown-file-list"></div>
         <div id="md-modal" class="hidden"></div>
@@ -32,6 +32,7 @@ function makeMm({ markdownDirs = [], activeCWD = '/w' } = {}) {
         showToast: vi.fn(),
         markdownDirs,
         sessionsManager: { activeCWD },
+        ...appExtra,
     };
     const mm = new MarkdownManager(app);
     return { mm, app };
@@ -155,4 +156,79 @@ describe('MarkdownManager silent refresh', () => {
         await pending;
         expect(mm.fileListEl.innerHTML).not.toContain('Scanning');
     });
+
+    it('keeps accepted rows through an HTTP failure and recovers through Retry', async () => {
+        const first = [
+            { path: '/w/research/a.md', name: 'a.md', dir: './research' },
+        ];
+        const second = [
+            { path: '/w/research/a.md', name: 'a.md', dir: './research' },
+            { path: '/w/research/b.md', name: 'b.md', dir: './research' },
+        ];
+        let mode = 'ok';
+        let files = first;
+        const fetchMock = vi.fn(async () => {
+            if (mode === 'fail') {
+                return {
+                    ok: false,
+                    status: 500,
+                    text: async () => 'backend exploded',
+                };
+            }
+            return {
+                ok: true,
+                json: async () => files,
+                text: async () => JSON.stringify(files),
+            };
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const { mm } = makeMm({ markdownDirs: ['./research'] });
+        await mm.refreshFiles({ force: true });
+        expect(mm.fileListEl.textContent).toContain('a.md');
+
+        mode = 'fail';
+        await mm.refreshFiles({ force: true });
+        expect(mm.fileListEl.textContent).toContain('a.md');
+        expect(mm.fileListEl.textContent).toContain('backend exploded');
+        expect(
+            mm.fileListEl.querySelector('.md-list-error-inline .md-list-retry'),
+        ).not.toBeNull();
+
+        mode = 'ok';
+        files = second;
+        mm.fileListEl.querySelector('.md-list-retry').click();
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(mm.fileListEl.textContent).not.toContain('backend exploded');
+        expect(mm.fileListEl.textContent).toContain('b.md');
+    });
+
+    it.each(['headers', 'body'])(
+        'shows a timeout and Retry when listing %s stall',
+        async (stage) => {
+            const fetchMock = vi.fn(async (_url, { signal }) => {
+                const stalled = new Promise((_resolve, reject) => {
+                    signal.addEventListener('abort', () =>
+                        reject(signal.reason),
+                    );
+                });
+                return stage === 'headers'
+                    ? stalled
+                    : { ok: true, json: () => stalled };
+            });
+            vi.stubGlobal('fetch', fetchMock);
+
+            const { mm } = makeMm({ markdownDirs: ['./research'] });
+            const pending = mm.refreshFiles({ force: true });
+            await vi.advanceTimersByTimeAsync(10_000);
+            await pending;
+
+            expect(mm.fileListEl.textContent).toContain('Request timed out');
+            expect(
+                mm.fileListEl.querySelector('.md-list-retry'),
+            ).not.toBeNull();
+            expect(mm.fileListEl.textContent).not.toContain('Scanning');
+        },
+    );
 });
