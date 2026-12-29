@@ -435,6 +435,9 @@ test('pane reconnect catches up a missed markdown change', async ({ page }) => {
                 { label: './first', names: ['bravo.md', 'alpha.md'] },
                 { label: './second', names: ['charlie.md', 'delta.md'] },
             ]);
+        await expect(fileRow(page, 'charlie.md')).toHaveClass(/has-attention/, {
+            timeout: 20_000,
+        });
     } finally {
         for (const backend of liveBackends) {
             try {
@@ -781,6 +784,7 @@ test('live refresh preserves the focused action and list scroll after a reorder'
         join(fixtureCwd, 'first', 'many-24.md'),
         '# moved to the top\n',
     );
+    await expect(target).toHaveClass(/has-attention/, { timeout: 20_000 });
     await expect(
         page.locator('#markdown-file-list .md-file-name').first(),
     ).toHaveText('many-24.md');
@@ -794,7 +798,9 @@ test('live refresh preserves the focused action and list scroll after a reorder'
     });
 });
 
-test('hidden cwd round-trip avoids a background listing', async ({ page }) => {
+test('hidden cwd round-trip resets attention without a background listing', async ({
+    page,
+}) => {
     test.setTimeout(120_000);
     const fixtureCwd = realpathSync(phi.dir);
     const cwdA = join(fixtureCwd, 'wt-a');
@@ -821,6 +827,11 @@ test('hidden cwd round-trip avoids a background listing', async ({ page }) => {
     });
     expect(await fileRow(page, 'wt-b-first.md').count()).toBe(0);
 
+    writeFileSync(join(cwdA, 'first', 'wt-a-first.md'), '# wt-a changed\n');
+    await expect(fileRow(page, 'wt-a-first.md')).toHaveClass(/has-attention/, {
+        timeout: 20_000,
+    });
+
     await page.locator('#close-diff-btn').click();
     await expect(page.locator('#diff-panel')).toHaveClass(/hidden/);
     const listingsBeforeSwitch = listings.length;
@@ -838,5 +849,8 @@ test('hidden cwd round-trip avoids a background listing', async ({ page }) => {
     await expect(fileRow(page, 'wt-a-first.md')).toBeVisible({
         timeout: 20_000,
     });
+    await expect(fileRow(page, 'wt-a-first.md')).not.toHaveClass(
+        /has-attention/,
+    );
     expect(await fileRow(page, 'wt-b-first.md').count()).toBe(0);
 });

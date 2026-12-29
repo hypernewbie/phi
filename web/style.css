@@ -8162,6 +8162,34 @@ body.fast-mode .notifications-overlay:not(.hidden) .notifications-drawer {
     color: var(--accent);
     opacity: 0.95;
 }
+
+/* Changed-file attention: a static wash plus a solid dot in the icon slot.
+   No repeating animation and no hard-coded theme colors. */
+.md-file-row.has-attention {
+    border-radius: 4px;
+    background: var(--accent-wash);
+    box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.md-file-row.has-attention .md-file-item,
+.md-file-row.has-attention .md-file-name {
+    color: var(--accent-bright);
+}
+
+.md-file-row.has-attention .md-file-item:hover {
+    background: var(--accent-soft);
+    color: var(--accent-bright);
+}
+
+.md-file-attention-dot {
+    width: 8px;
+    height: 8px;
+    margin: 0 3px;
+    border-radius: 50%;
+    background: var(--accent-bright);
+    box-shadow: 0 0 6px var(--accent-glow);
+    flex-shrink: 0;
+}
 .md-file-name {
     flex: 1;
     overflow: hidden;
