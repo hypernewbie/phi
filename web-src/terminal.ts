@@ -18096,6 +18096,7 @@ export class TabManager {
                         ?.querySelector('.reconnect-overlay')
                         ?.remove();
                     this.updateDisconnectBanner();
+                    this.app.markdownManager?.onExternalChange?.({});
                     if (
                         this._canReconnectTab(tabInfo) &&
                         tabInfo === this.getActiveTab()
