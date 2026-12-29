@@ -8,6 +8,11 @@ import type {
 } from '../web-src/proto/terminal.js';
 import { startPhi, type PhiServer } from './_server.js';
 
+// Real-server gate for the markdown panel's name/modified sort. The first
+// milestone must see a real filesystem write, a real watcher notification on
+// the selected pane socket, a subsequent listing GET, and the rendered
+// reorder without a page reload.
+
 const ServerCodec: MessageFns<TerminalServerMessage> =
     TerminalServerFrame as unknown as MessageFns<TerminalServerMessage>;
 
@@ -116,6 +121,38 @@ function markdownChangeDir(message: string | Buffer): string | undefined {
     }
 }
 
+async function watchMarkdown(page: Page, paneId: string) {
+    const listings = trackListings(page);
+    const notifications: Array<{ dir: string; listingCount: number }> = [];
+    await page.routeWebSocket(`**/ws/pane/${paneId}?*`, (socket) => {
+        const backend = socket.connectToServer();
+        backend.onMessage((message) => {
+            const dir = markdownChangeDir(message);
+            if (dir) notifications.push({ dir, listingCount: listings.length });
+            socket.send(message);
+        });
+    });
+    return {
+        listings,
+        // Capture the boundary before writing. Even events in the same
+        // millisecond must arrive in write -> notification -> GET order.
+        nextRefresh(dir: string, cwd: string) {
+            const start = notifications.length;
+            return () => {
+                const change = notifications
+                    .slice(start)
+                    .find((event) => sameDir(event.dir, dir));
+                if (!change) return 'waiting for watcher';
+                return listings
+                    .slice(change.listingCount)
+                    .some((path) => sameDir(path, cwd))
+                    ? 'refreshed'
+                    : 'waiting for listing';
+            };
+        },
+    };
+}
+
 async function openMarkdownPanel(page: Page) {
     const panel = page.locator('#diff-panel');
     const closed = await panel.evaluate((element) =>
@@ -137,6 +174,104 @@ function fileRow(page: Page, name: string) {
         has: page.locator('.md-file-name', { hasText: name }),
     });
 }
+
+test('live sort MVP: watcher write reorders the selected pane list', async ({
+    page,
+}, testInfo) => {
+    test.setTimeout(120_000);
+    const fixtureCwd = realpathSync(phi.dir);
+    const spawned = await page.request.post(`${phi.url}/api/terminals`, {
+        data: {
+            coder: 'bash',
+            cwd: fixtureCwd,
+            title: 'Markdown sort',
+        },
+    });
+    expect(spawned.ok()).toBe(true);
+    const paneId = ((await spawned.json()) as { pane_id: string }).pane_id;
+
+    const watcher = await watchMarkdown(page, paneId);
+
+    await page.setViewportSize({ width: 1400, height: 850 });
+    await page.goto(phi.url);
+    await page.locator(`.tab[data-pane-id="${paneId}"]`).click();
+    await page
+        .locator(`#term-${paneId} .xterm`)
+        .waitFor({ state: 'attached', timeout: 30_000 });
+
+    const initial = listingResponse(page, fixtureCwd);
+    await openMarkdownPanel(page);
+    const initialReply = await initial;
+    expect(initialReply.ok()).toBe(true);
+    await expect
+        .poll(async () => readGroups(page), { timeout: 20_000 })
+        .toEqual([
+            { label: './first', names: ['alpha.md', 'bravo.md'] },
+            { label: './second', names: ['charlie.md', 'delta.md'] },
+        ]);
+
+    await page.locator('.md-sort-btn').click();
+    const modified = page.locator('.md-sort-option[data-sort="modified"]');
+    await expect(modified).toHaveAttribute('aria-checked', 'false');
+    await modified.click();
+    await expect(page.locator('.md-sort-btn')).toHaveAttribute(
+        'aria-expanded',
+        'false',
+    );
+    await expect
+        .poll(async () => readGroups(page), { timeout: 20_000 })
+        .toEqual([
+            { label: './first', names: ['bravo.md', 'alpha.md'] },
+            { label: './second', names: ['delta.md', 'charlie.md'] },
+        ]);
+    expect(await page.evaluate(() => localStorage.getItem('phi-md-sort'))).toBe(
+        'modified',
+    );
+
+    const changedPath = join(fixtureCwd, 'first', 'alpha.md');
+    const refresh = watcher.nextRefresh(join(fixtureCwd, 'first'), fixtureCwd);
+    writeFileSync(changedPath, '# alpha changed by the live sort gate\n');
+    await expect.poll(refresh, { timeout: 20_000 }).toBe('refreshed');
+
+    await expect
+        .poll(async () => readGroups(page), { timeout: 20_000 })
+        .toEqual([
+            { label: './first', names: ['alpha.md', 'bravo.md'] },
+            { label: './second', names: ['delta.md', 'charlie.md'] },
+        ]);
+    expect(await page.locator('#markdown-file-list').textContent()).not.toMatch(
+        /\d{4}-\d{2}-\d{2}/,
+    );
+
+    await page.screenshot({
+        path: testInfo.outputPath('md-sort-live-desktop.png'),
+        fullPage: true,
+    });
+
+    await page.reload();
+    await page.locator(`.tab[data-pane-id="${paneId}"]`).click();
+    await page
+        .locator(`#term-${paneId} .xterm`)
+        .waitFor({ state: 'attached', timeout: 30_000 });
+    await openMarkdownPanel(page);
+    await expect
+        .poll(async () => readGroups(page), { timeout: 20_000 })
+        .toEqual([
+            { label: './first', names: ['alpha.md', 'bravo.md'] },
+            { label: './second', names: ['delta.md', 'charlie.md'] },
+        ]);
+    await page.locator('.md-sort-btn').click();
+    await expect(
+        page.locator('.md-sort-option[data-sort="modified"]'),
+    ).toHaveAttribute('aria-checked', 'true');
+
+    await page.setViewportSize({ width: 420, height: 850 });
+    await page.screenshot({
+        path: testInfo.outputPath('md-sort-live-mobile.png'),
+        fullPage: true,
+    });
+    console.log(`phi identity: ${JSON.stringify(phi.identity)}`);
+});
 
 test('pane reconnect catches up a missed markdown change', async ({ page }) => {
     test.setTimeout(150_000);
@@ -207,9 +342,11 @@ test('pane reconnect catches up a missed markdown change', async ({ page }) => {
         await expect(fileRow(page, 'delta.md')).toBeVisible({
             timeout: 20_000,
         });
+        await page.locator('.md-sort-btn').click();
+        await page.locator('.md-sort-option[data-sort="modified"]').click();
         const baseline = [
-            { label: './first', names: ['alpha.md', 'bravo.md'] },
-            { label: './second', names: ['charlie.md', 'delta.md'] },
+            { label: './first', names: ['bravo.md', 'alpha.md'] },
+            { label: './second', names: ['delta.md', 'charlie.md'] },
         ];
         await expect
             .poll(async () => readGroups(page), { timeout: 20_000 })
@@ -230,7 +367,7 @@ test('pane reconnect catches up a missed markdown change', async ({ page }) => {
 
         const notificationCountBefore = notifications.length;
         writeFileSync(
-            join(fixtureCwd, 'second', 'echo.md'),
+            join(fixtureCwd, 'second', 'charlie.md'),
             '# charlie caught up after reconnect\n',
         );
         const charlieDir = join(fixtureCwd, 'second');
@@ -282,11 +419,8 @@ test('pane reconnect catches up a missed markdown change', async ({ page }) => {
         await expect
             .poll(async () => readGroups(page), { timeout: 30_000 })
             .toEqual([
-                { label: './first', names: ['alpha.md', 'bravo.md'] },
-                {
-                    label: './second',
-                    names: ['charlie.md', 'delta.md', 'echo.md'],
-                },
+                { label: './first', names: ['bravo.md', 'alpha.md'] },
+                { label: './second', names: ['charlie.md', 'delta.md'] },
             ]);
     } finally {
         for (const backend of liveBackends) {
