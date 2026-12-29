@@ -204,6 +204,50 @@ describe('MarkdownManager silent refresh', () => {
         expect(mm.fileListEl.textContent).toContain('b.md');
     });
 
+    it('ignores a slow older response and its late body', async () => {
+        const oldFiles = [
+            { path: '/w/research/old.md', name: 'old.md', dir: './research' },
+        ];
+        const newFiles = [
+            { path: '/w/research/new.md', name: 'new.md', dir: './research' },
+        ];
+        let resolveOld;
+        const oldBody = new Promise((resolve) => {
+            resolveOld = resolve;
+        });
+        const fetchMock = vi
+            .fn()
+            .mockImplementationOnce(async () => ({
+                ok: true,
+                json: () => oldBody,
+                text: async () => '',
+            }))
+            .mockImplementation(async () => ({
+                ok: true,
+                json: async () => newFiles,
+                text: async () => JSON.stringify(newFiles),
+            }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const store = { responses: new Map() };
+        const { mm } = makeMm({
+            markdownDirs: ['./research'],
+            appExtra: { getActiveStore: () => store },
+        });
+        const older = mm.refreshFiles({ force: true });
+        const newer = mm.refreshFiles({ force: true });
+        await newer;
+        expect(mm.fileListEl.textContent).toContain('new.md');
+        expect(mm.fileListEl.textContent).not.toContain('old.md');
+
+        resolveOld(oldFiles);
+        await older;
+        expect(mm.fileListEl.textContent).toContain('new.md');
+        expect(mm.fileListEl.textContent).not.toContain('old.md');
+        const cached = store.responses.get('/api/markdown/files?cwd=%2Fw');
+        expect(cached).toBe(JSON.stringify(newFiles));
+    });
+
     it.each(['headers', 'body'])(
         'shows a timeout and Retry when listing %s stall',
         async (stage) => {
@@ -231,4 +275,60 @@ describe('MarkdownManager silent refresh', () => {
             expect(mm.fileListEl.textContent).not.toContain('Scanning');
         },
     );
+
+    it('resets a hidden cwd round-trip without fetching and drops late results', async () => {
+        const scopeA = {
+            aborted: false,
+            signal: new AbortController().signal,
+            headers: () => ({}),
+        };
+        const scopeB = {
+            aborted: false,
+            signal: new AbortController().signal,
+            headers: () => ({}),
+        };
+        const storeA = { responses: new Map() };
+        const storeB = { responses: new Map() };
+        let resolveOld;
+        const oldBody = new Promise((resolve) => {
+            resolveOld = resolve;
+        });
+        const fetchMock = vi.fn(async () => ({
+            ok: true,
+            json: () => oldBody,
+            text: async () => '',
+        }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const appExtra = {
+            scope: scopeA,
+            getActiveStore: () => storeA,
+        };
+        const { mm, app } = makeMm({
+            markdownDirs: ['./research'],
+            appExtra,
+        });
+        const pending = mm.refreshFiles({ force: true });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        app.sessionsManager.activeCWD = '/b';
+        app.scope = scopeB;
+        app.getActiveStore = () => storeB;
+        expect(mm.syncContext()).toBe(true);
+        app.sessionsManager.activeCWD = '/w';
+        app.scope = scopeA;
+        app.getActiveStore = () => storeA;
+        expect(mm.syncContext()).toBe(true);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(mm.fileListEl.textContent).toContain('Scanning');
+        expect(mm.fileListEl.querySelector('.md-file-row')).toBeNull();
+
+        resolveOld([
+            { path: '/w/research/old.md', name: 'old.md', dir: './research' },
+        ]);
+        await pending;
+        expect(mm.fileListEl.querySelector('.md-file-row')).toBeNull();
+        expect(storeA.responses.size).toBe(0);
+        expect(storeB.responses.size).toBe(0);
+    });
 });

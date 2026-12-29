@@ -1,0 +1,335 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { setupDomHarness } from './_dom.js';
+import { MarkdownManager } from '../web/markdown.js';
+import { BackendScope } from '../web/backend-scope.js';
+
+// Focused coverage for the markdown panel's name/modified sort control and
+// the changed-file attention cue. These tests drive the real manager and DOM;
+// only storage failures, clocks, and network responses are mocked.
+
+setupDomHarness();
+
+const managers = [];
+
+function makeMm({
+    markdownDirs = ['./docs'],
+    activeCWD = '/w',
+    scope = null,
+    store = null,
+    appExtra = {},
+} = {}) {
+    document.body.innerHTML = `
+        <div id="markdown-file-list"></div>
+        <div id="md-modal" class="hidden"></div>
+        <div id="md-modal-title"></div>
+        <div id="md-modal-body"></div>
+        <button id="md-modal-close"></button>
+    `;
+    const app = {
+        showToast: vi.fn(),
+        markdownDirs,
+        sessionsManager: { activeCWD },
+        ...appExtra,
+    };
+    if (scope) app.scope = scope;
+    if (store) app.getActiveStore = () => store;
+    const mm = new MarkdownManager(app);
+    managers.push(mm);
+    return { mm, app };
+}
+
+afterEach(() => {
+    for (const mm of managers) {
+        mm._abortListing();
+        mm._abortPreview();
+        if (mm._externalDebounce) {
+            clearTimeout(mm._externalDebounce);
+            mm._externalDebounce = null;
+        }
+    }
+    managers.length = 0;
+    vi.useRealTimers();
+});
+
+function response(body) {
+    return {
+        ok: true,
+        status: 200,
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+    };
+}
+
+function rowNames(mm) {
+    return Array.from(
+        mm.fileListEl.querySelectorAll('.md-file-name'),
+        (el) => el.textContent,
+    );
+}
+
+function groupLabels(mm) {
+    return Array.from(
+        mm.fileListEl.querySelectorAll('.md-dir-label > span'),
+        (el) => el.textContent,
+    );
+}
+
+function file(name, dir, modTime) {
+    const entry = { path: `${dir}/${name}`, name, dir };
+    if (modTime) entry.mod_time = modTime;
+    return entry;
+}
+
+function routeFetch({ list, file: fileResponse }) {
+    const fetchMock = vi.fn(async (url, options) => {
+        const target = String(url);
+        if (target.includes('/api/markdown/file?')) {
+            return typeof fileResponse === 'function'
+                ? fileResponse(target, options)
+                : fileResponse;
+        }
+        const body =
+            typeof list === 'function' ? await list(target, options) : list;
+        return response(body);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+}
+
+function deferred() {
+    let resolve;
+    const promise = new Promise((done) => {
+        resolve = done;
+    });
+    return { promise, resolve };
+}
+
+describe('markdown scoped reads', () => {
+    it('drops a late listing body after the captured backend is aborted', async () => {
+        const scope = new BackendScope('backend-a');
+        const store = { responses: new Map() };
+        const base = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
+        routeFetch({ list: base });
+        const { mm } = makeMm({ scope, store });
+        await mm.refreshFiles();
+        const cached = store.responses.get('/api/markdown/files?cwd=%2Fw');
+
+        const body = deferred();
+        const readBody = vi.fn(() => body.promise);
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => ({ ok: true, json: readBody })),
+        );
+        const pending = mm.refreshFiles({ silent: true });
+        await Promise.resolve();
+        expect(readBody).toHaveBeenCalledOnce();
+        scope.abort();
+        body.resolve([file('private.md', './docs', '2024-02-01T00:00:00Z')]);
+        await pending;
+
+        expect(rowNames(mm)).toEqual(['a.md']);
+        expect(store.responses.get('/api/markdown/files?cwd=%2Fw')).toBe(
+            cached,
+        );
+    });
+
+    it.each(['abort', 'backend', 'store', 'cwd'])(
+        'drops a late preview after %s invalidates its captured context',
+        async (change) => {
+            const scope = new BackendScope('backend-a');
+            const store = { responses: new Map() };
+            const base = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
+            routeFetch({ list: base });
+            const { mm, app } = makeMm({ scope, store });
+            await mm.refreshFiles();
+            routeFetch({
+                list: [file('a.md', './docs', '2024-02-01T00:00:00Z')],
+            });
+            await mm.refreshFiles({ silent: true });
+
+            const body = deferred();
+            const readBody = vi.fn(() => body.promise);
+            routeFetch({ file: { ok: true, text: readBody } });
+            const pending = mm.openFile({ name: 'a.md', path: './docs/a.md' });
+            await Promise.resolve();
+            expect(readBody).toHaveBeenCalledOnce();
+            if (change === 'abort') scope.abort();
+            if (change === 'backend') app.scope = new BackendScope('backend-b');
+            if (change === 'store')
+                app.getActiveStore = () => ({ responses: new Map() });
+            if (change === 'cwd') app.sessionsManager.activeCWD = '/other';
+            body.resolve('# private stale preview');
+            await pending;
+
+            expect(mm.modalBody.textContent).not.toContain(
+                'private stale preview',
+            );
+            expect(mm.currentRawContent).toBe('');
+        },
+    );
+
+    it.each(['headers', 'body'])(
+        'times out a stalled preview %s and allows retry',
+        async (stage) => {
+            vi.useFakeTimers();
+            const scope = new BackendScope('backend-a');
+            const base = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
+            const changed = [file('a.md', './docs', '2024-02-01T00:00:00Z')];
+            routeFetch({ list: base });
+            const { mm } = makeMm({ scope });
+            await mm.refreshFiles();
+            routeFetch({ list: changed });
+            await mm.refreshFiles({ silent: true });
+
+            const fetchMock = routeFetch({
+                file: (_url, options) => {
+                    const stalled = new Promise((_resolve, reject) => {
+                        options.signal.addEventListener('abort', () => {
+                            reject(new DOMException('Aborted', 'AbortError'));
+                        });
+                    });
+                    return stage === 'headers'
+                        ? stalled
+                        : { ok: true, text: () => stalled };
+                },
+            });
+            const pending = mm.openFile({ name: 'a.md', path: './docs/a.md' });
+            await vi.advanceTimersByTimeAsync(10_000);
+            await pending;
+            expect(fetchMock.mock.calls[0][1].headers).toEqual({
+                'X-Phi-Backend': 'backend-a',
+            });
+            expect(mm.modalBody.textContent).toContain(
+                'Preview request timed out',
+            );
+            expect(mm.currentRawContent).toBe('');
+
+            routeFetch({ file: { ok: true, text: async () => '# retried' } });
+            await mm.openFile({ name: 'a.md', path: './docs/a.md' });
+            expect(mm.modalBody.textContent).toContain('retried');
+        },
+    );
+
+    it.each(['listing', 'preview'])(
+        'fails closed when %s backend headers cannot be captured',
+        async (kind) => {
+            const scope = new BackendScope('backend-a');
+            const { mm } = makeMm({ scope });
+            routeFetch({
+                list: [file('a.md', './docs', '2024-01-01T00:00:00Z')],
+            });
+            await mm.refreshFiles();
+            const fetchMock = routeFetch({
+                list: [file('private.md', './docs')],
+                file: { ok: true, text: async () => '# private preview' },
+            });
+            vi.spyOn(scope, 'headers').mockImplementation(() => {
+                throw new Error('backend headers unavailable');
+            });
+
+            if (kind === 'listing') await mm.refreshFiles({ silent: true });
+            else await mm.openFile({ name: 'a.md', path: './docs/a.md' });
+
+            expect(fetchMock).not.toHaveBeenCalled();
+            expect(rowNames(mm)).toEqual(['a.md']);
+            expect(
+                (kind === 'listing' ? mm.fileListEl : mm.modalBody).textContent,
+            ).toContain('backend headers unavailable');
+        },
+    );
+});
+
+describe('markdown cache and preview isolation', () => {
+    it('keeps cached paint deduplication tied to the rows it actually displays', async () => {
+        const base = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
+        const newer = [...base, file('b.md', './docs', '2024-02-01T00:00:00Z')];
+        const store = { responses: new Map() };
+        routeFetch({ list: base });
+        const { mm } = makeMm({ store });
+        await mm.refreshFiles();
+        routeFetch({ list: newer });
+        await mm.refreshFiles({ silent: true });
+        store.responses.set(
+            '/api/markdown/files?cwd=%2Fw',
+            JSON.stringify(base),
+        );
+
+        mm.paintFromStore();
+        expect(rowNames(mm)).toEqual(['a.md', 'b.md']);
+
+        routeFetch({ list: base });
+        await mm.refreshFiles({ silent: true });
+        expect(rowNames(mm)).toEqual(['a.md']);
+    });
+
+    it('does not paint another backend cache with removed directories', async () => {
+        const scopeA = { aborted: false, headers: () => ({}) };
+        const scopeB = { aborted: false, headers: () => ({}) };
+        const storeA = { responses: new Map() };
+        const storeB = { responses: new Map() };
+        const base = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
+        const changed = [file('a.md', './docs', '2024-02-01T00:00:00Z')];
+        routeFetch({ list: base });
+        const { mm, app } = makeMm({
+            activeCWD: '/w',
+            appExtra: {
+                scope: scopeA,
+                getActiveStore: () => storeA,
+            },
+        });
+        await mm.refreshFiles({ force: true });
+        routeFetch({ list: changed });
+        await mm.refreshFiles({ force: false, silent: true });
+
+        storeB.responses.set(
+            '/api/markdown/files?cwd=%2Fw-b',
+            JSON.stringify([
+                file('b.md', './docs', '2024-05-01T00:00:00Z'),
+                // The response predates a directory removal on this backend.
+                file('stale.md', './removed', '2024-05-01T00:00:00Z'),
+            ]),
+        );
+        app.sessionsManager.activeCWD = '/w-b';
+        app.scope = scopeB;
+        app.getActiveStore = () => storeB;
+        expect(mm.paintFromStore()).toBe(true);
+        expect(rowNames(mm)).toEqual(['b.md']);
+    });
+
+    it('drops a superseded preview before it can repaint', async () => {
+        const base = [
+            file('a.md', './docs', '2024-01-01T00:00:00Z'),
+            file('b.md', './docs', '2024-01-01T00:00:00Z'),
+        ];
+        const changed = [
+            file('a.md', './docs', '2024-02-01T00:00:00Z'),
+            file('b.md', './docs', '2024-02-01T00:00:00Z'),
+        ];
+        routeFetch({ list: base });
+        const { mm } = makeMm();
+        await mm.refreshFiles({ force: true });
+        routeFetch({ list: changed });
+        await mm.refreshFiles({ force: false, silent: true });
+
+        const bodyA = deferred();
+        const fetchMock = routeFetch({
+            list: changed,
+            file: { ok: true, text: () => bodyA.promise },
+        });
+        const stale = mm.openFile({ name: 'a.md', path: './docs/a.md' });
+        fetchMock.mockImplementation(async (url) => {
+            const target = String(url);
+            if (target.includes('/api/markdown/file?')) {
+                return { ok: true, text: async () => '# b' };
+            }
+            return response(changed);
+        });
+        await mm.openFile({ name: 'b.md', path: './docs/b.md' });
+
+        bodyA.resolve('# stale a');
+        await stale;
+        expect(mm.modalBody.textContent).toContain('b');
+        expect(mm.modalBody.textContent).not.toContain('stale a');
+    });
+});
