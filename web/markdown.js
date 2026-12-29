@@ -79,7 +79,10 @@ export class MarkdownManager {
     _observedCwd;
     _listController;
     _previewController;
+    _attention;
+    _pathState;
     _knownDirs;
+    _versionCounter;
     _onOnline;
     _onVisibility;
     _onSortMenuLayout;
@@ -126,7 +129,10 @@ export class MarkdownManager {
         this._observedCwd = app.sessionsManager?.activeCWD || '';
         this._listController = null;
         this._previewController = null;
+        this._attention = new Set();
+        this._pathState = new Map();
         this._knownDirs = new Set();
+        this._versionCounter = 0;
         this.refreshRequestId = 0;
         this._lastRenderedKey = '';
         this._externalDebounce = null;
@@ -429,6 +435,7 @@ export class MarkdownManager {
                 return;
             this._lastRenderedKey = key;
             this._acceptedFiles = files;
+            this._applyListState(files);
             this._renderFileList(files);
         }
         catch (e) {
@@ -490,7 +497,10 @@ export class MarkdownManager {
         this._acceptedFiles = null;
         this._lastRenderedKey = '';
         this._listError = null;
+        this._attention.clear();
+        this._pathState.clear();
         this._knownDirs.clear();
+        this._versionCounter = 0;
         this._renderListStatus('loading', 'Scanning...');
         return true;
     }
@@ -541,6 +551,9 @@ export class MarkdownManager {
         catch {
             /* Storage can be unavailable; the in-memory choice still works. */
         }
+    }
+    _showAttention(path) {
+        return this._attention.has(path);
     }
     _dirsKey() {
         return JSON.stringify(this.app?.markdownDirs || []);
@@ -603,6 +616,11 @@ export class MarkdownManager {
         }
         return entries;
     }
+    _validMtime(file) {
+        return this._parsedMtime(file) === null
+            ? null
+            : (file.mod_time ?? null);
+    }
     _syncConfiguredDirs(dirs) {
         const next = new Set(dirs);
         let removed = false;
@@ -613,12 +631,132 @@ export class MarkdownManager {
         }
         if (removed) {
             this._lastRenderedKey = '';
+            // Directory aliases can share a server-reported path. Retire its
+            // version only when no configured group still contains it.
             if (this._acceptedFiles) {
                 this._acceptedFiles = this._acceptedFiles.filter((file) => next.has(file.dir));
+            }
+            const retainedPaths = new Set(this._acceptedFiles?.map((file) => file.path));
+            for (const path of this._pathState.keys()) {
+                if (retainedPaths.has(path))
+                    continue;
+                this._pathState.delete(path);
+                this._attention.delete(path);
             }
         }
         this._knownDirs = next;
         return removed;
+    }
+    _applyListState(files) {
+        const filesByPath = new Map(files.map((file) => [file.path, file]));
+        for (const file of filesByPath.values()) {
+            const timestamp = this._validMtime(file);
+            const previous = this._pathState.get(file.path);
+            if (!previous) {
+                this._pathState.set(file.path, {
+                    lastKnown: timestamp,
+                    listed: timestamp,
+                    version: ++this._versionCounter,
+                });
+                continue;
+            }
+            if (timestamp === previous.listed)
+                continue;
+            const version = ++this._versionCounter;
+            if (timestamp === null) {
+                // Metadata can disappear between listings (a pending write,
+                // a transient stat failure). Keep the last known timestamp
+                // for change detection but block acknowledgment while the
+                // current value is unknown.
+                this._pathState.set(file.path, {
+                    lastKnown: previous.lastKnown,
+                    listed: null,
+                    version,
+                });
+                continue;
+            }
+            this._pathState.set(file.path, {
+                lastKnown: timestamp,
+                listed: timestamp,
+                version,
+            });
+            // The first known timestamp for a path that was previously
+            // unknown is a baseline, not a content change.
+            if (previous.lastKnown !== null &&
+                timestamp !== previous.lastKnown) {
+                this._attention.add(file.path);
+            }
+        }
+        for (const path of this._pathState.keys()) {
+            if (filesByPath.has(path))
+                continue;
+            this._pathState.delete(path);
+            this._attention.delete(path);
+        }
+    }
+    _acknowledgeFile(path) {
+        if (!this._attention.has(path))
+            return;
+        this._attention.delete(path);
+        this._updateRowAttention(path);
+    }
+    _fileIconMarkup(attention) {
+        if (attention) {
+            return '<span class="md-file-icon md-file-attention-dot" aria-hidden="true"></span>';
+        }
+        return '<svg class="md-file-icon md-file-icon-doc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>';
+    }
+    _updateRowAttention(path) {
+        const hasAttention = this._showAttention(path);
+        for (const row of Array.from(this.fileListEl.querySelectorAll('.md-file-row'))) {
+            if (row.dataset.path !== path)
+                continue;
+            row.classList.toggle('has-attention', hasAttention);
+            const item = row.querySelector('.md-file-item');
+            if (!item)
+                continue;
+            const icon = item.querySelector('.md-file-icon');
+            if (icon) {
+                const template = document.createElement('template');
+                template.innerHTML = this._fileIconMarkup(hasAttention);
+                const replacement = template.content.firstElementChild;
+                if (replacement)
+                    icon.replaceWith(replacement);
+            }
+            const name = this._acceptedFiles?.find((file) => file.path === path)?.name ??
+                item.querySelector('.md-file-name')?.textContent ??
+                '';
+            if (hasAttention) {
+                item.setAttribute('aria-label', `${name} (changed)`);
+            }
+            else {
+                item.removeAttribute('aria-label');
+            }
+        }
+    }
+    _maybeAcknowledgePreview(path, captured) {
+        if (captured.timestamp === null || captured.version === null)
+            return;
+        const app = this.app;
+        if (captured.contextGeneration !== this._contextGeneration)
+            return;
+        if ((app?.scope ?? null) !== captured.scope)
+            return;
+        if ((app?.getActiveStore?.() ?? null) !== captured.store)
+            return;
+        if ((this.app.sessionsManager.activeCWD || '') !== captured.cwd) {
+            return;
+        }
+        const current = this._pathState.get(path);
+        if (!current)
+            return;
+        if (current.listed !== captured.timestamp ||
+            current.version !== captured.version) {
+            return;
+        }
+        if (!this._acceptedFiles?.some((file) => file.path === path))
+            return;
+        this._acknowledgeFile(path);
     }
     // paintFromStore renders the file list from the new active
     // backend's cached response — the switch's synchronous paint phase,
@@ -659,6 +797,7 @@ export class MarkdownManager {
             const files = valid.filter((file) => this._knownDirs.has(file.dir));
             this._lastRenderedKey = `${cwd}\n${dirsKey}\n${JSON.stringify(files)}`;
             this._acceptedFiles = files;
+            this._applyListState(files);
         }
         this._renderFileList(this._acceptedFiles, {
             error: this._listError || undefined,
@@ -960,8 +1099,11 @@ export class MarkdownManager {
                 else {
                     const sortedFiles = this._sortEntries(dirFiles);
                     sortedFiles.forEach((f) => {
+                        const hasAttention = this._showAttention(f.path);
                         const row = document.createElement('div');
-                        row.className = 'md-file-row';
+                        row.className = hasAttention
+                            ? 'md-file-row has-attention'
+                            : 'md-file-row';
                         row.dataset.path = f.path;
                         const item = document.createElement('button');
                         item.className = 'md-file-item';
@@ -971,8 +1113,12 @@ export class MarkdownManager {
                         // Decorative scroll/hieroglyph styling lives in the
                         // markdown VIEWER modal header instead, where it has
                         // room to breathe and a font fallback is acceptable.
-                        item.innerHTML = `<svg class="md-file-icon md-file-icon-doc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg><span class="md-file-name">${escapeHtml(f.name)}</span>`;
+                        // A changed row replaces the glyph with a solid dot.
+                        item.innerHTML = `${this._fileIconMarkup(hasAttention)}<span class="md-file-name">${escapeHtml(f.name)}</span>`;
                         item.title = f.path;
+                        if (hasAttention) {
+                            item.setAttribute('aria-label', `${f.name} (changed)`);
+                        }
                         item.addEventListener('click', (e) => {
                             if (e.ctrlKey || e.metaKey) {
                                 e.preventDefault();
@@ -1072,6 +1218,9 @@ export class MarkdownManager {
             (app?.scope ?? null) !== scope ||
             (app?.getActiveStore?.() ?? null) !== store ||
             (this.app.sessionsManager.activeCWD || '') !== cwd;
+        const listedState = this._pathState.get(f.path);
+        const capturedTimestamp = listedState?.listed ?? null;
+        const capturedVersion = listedState?.version ?? null;
         const requestUrl = `/api/markdown/file?path=${encodeURIComponent(f.path)}&cwd=${encodeURIComponent(cwd)}`;
         this._setModalTitle(f.name);
         this.modalBody.innerHTML =
@@ -1111,6 +1260,14 @@ export class MarkdownManager {
             this.modalBody.innerHTML = `<div class="md-rendered">${html}</div>`;
             rewriteRelativeImages(this.modalBody, f.path, cwd);
             highlightCodeIn(this.modalBody);
+            this._maybeAcknowledgePreview(f.path, {
+                scope,
+                store,
+                cwd,
+                contextGeneration,
+                timestamp: capturedTimestamp,
+                version: capturedVersion,
+            });
         }
         catch (e) {
             if (isStale())
