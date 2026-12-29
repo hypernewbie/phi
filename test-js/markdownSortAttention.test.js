@@ -356,6 +356,56 @@ describe('markdown sort menu', () => {
         expect(mm._sortMenuEl.classList.contains('hidden')).toBe(true);
         expect(mm.contextMenuEl.classList.contains('hidden')).toBe(true);
     });
+
+    it('defaults unread highlighting on and persists the menu checkbox', async () => {
+        localStorage.removeItem('phi-md-highlight-unread');
+        vi.stubGlobal('fetch', jsonFetch([]));
+        const { mm } = makeMm();
+        await mm.refreshFiles({ force: true });
+
+        expect(mm.highlightUnread).toBe(true);
+        mm._sortButton.click();
+        const toggle = mm._sortMenuEl.querySelector(
+            '.md-sort-highlight-option',
+        );
+        expect(toggle).not.toBeNull();
+        expect(toggle.getAttribute('role')).toBe('menuitemcheckbox');
+        expect(toggle.getAttribute('aria-checked')).toBe('true');
+        expect(toggle.textContent).toContain('Highlight unread docs');
+
+        const items = mm._sortMenuItems();
+        expect(items).toHaveLength(3);
+        items[1].focus();
+        items[1].dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+        );
+        expect(document.activeElement).toBe(toggle);
+
+        toggle.click();
+        expect(mm.highlightUnread).toBe(false);
+        expect(localStorage.getItem('phi-md-highlight-unread')).toBe('false');
+        expect(mm._sortMenuEl.classList.contains('hidden')).toBe(true);
+        expect(document.activeElement).toBe(mm._sortButton);
+
+        const second = makeMm();
+        expect(second.mm.highlightUnread).toBe(false);
+        second.mm._setHighlightUnread(true);
+        expect(localStorage.getItem('phi-md-highlight-unread')).toBe('true');
+
+        localStorage.setItem('phi-md-highlight-unread', 'nonsense');
+        expect(makeMm().mm.highlightUnread).toBe(true);
+
+        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+            throw new Error('storage denied');
+        });
+        const fourth = makeMm();
+        expect(fourth.mm.highlightUnread).toBe(true);
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new Error('storage denied');
+        });
+        expect(() => fourth.mm._setHighlightUnread(false)).not.toThrow();
+        expect(fourth.mm.highlightUnread).toBe(false);
+    });
 });
 
 describe('markdown scoped reads', () => {
@@ -1331,6 +1381,87 @@ describe('markdown changed-file attention', () => {
             'epsilon.md',
             'gamma.md',
         ]);
+
+        mm._setHighlightUnread(false);
+        mm._setSortMode('modified');
+        expect(rowNames(mm)).toEqual([
+            'beta.md',
+            'delta.md',
+            'alpha.md',
+            'gamma.md',
+            'epsilon.md',
+        ]);
+    });
+
+    it('gates cues and Modified unread priority without forgetting attention', async () => {
+        localStorage.removeItem('phi-md-highlight-unread');
+        const base = [
+            file('alpha.md', './docs', '2024-01-01T00:00:00Z'),
+            file('zeta.md', './docs', '2024-01-02T00:00:00Z'),
+        ];
+        routeFetch({ list: base });
+        const { mm } = makeMm();
+        await mm.refreshFiles({ force: true });
+        routeFetch({
+            list: [
+                file('alpha.md', './docs', '2024-03-01T00:00:00Z'),
+                file('zeta.md', './docs', '2024-04-01T00:00:00Z'),
+            ],
+        });
+        await mm.refreshFiles({ force: false, silent: true });
+        const toggleFetch = vi.mocked(fetch);
+        toggleFetch.mockClear();
+        mm._setHighlightUnread(false);
+        expect(toggleFetch).not.toHaveBeenCalled();
+        mm._setHighlightUnread(true);
+        expect(toggleFetch).not.toHaveBeenCalled();
+        mm._setSortMode('modified');
+        expect(rowNames(mm)).toEqual(['zeta.md', 'alpha.md']);
+        expect(mm.highlightUnread).toBe(true);
+
+        routeFetch({ file: { ok: true, text: async () => '# zeta' } });
+        await mm.openFile({ name: 'zeta.md', path: './docs/zeta.md' });
+        expect(attentionPaths(mm)).toEqual(['./docs/alpha.md']);
+        expect(rowNames(mm)).toEqual(['alpha.md', 'zeta.md']);
+
+        mm._setHighlightUnread(false);
+        expect(attentionPaths(mm)).toEqual([]);
+        expect(
+            mm.fileListEl.querySelector('.md-file-attention-dot'),
+        ).toBeNull();
+        expect(
+            mm.fileListEl.querySelectorAll('.md-file-icon-doc'),
+        ).toHaveLength(2);
+        expect(mm._attention.has('./docs/alpha.md')).toBe(true);
+        expect(rowNames(mm)).toEqual(['zeta.md', 'alpha.md']);
+        expect(localStorage.getItem('phi-md-highlight-unread')).toBe('false');
+
+        mm._setSortMode('name');
+        expect(rowNames(mm)).toEqual(['alpha.md', 'zeta.md']);
+
+        routeFetch({
+            list: [
+                file('alpha.md', './docs', '2024-05-01T00:00:00Z'),
+                file('zeta.md', './docs', '2024-04-01T00:00:00Z'),
+            ],
+        });
+        await mm.refreshFiles({ force: false, silent: true });
+        expect(mm._attention.has('./docs/alpha.md')).toBe(true);
+        expect(attentionPaths(mm)).toEqual([]);
+
+        mm._setHighlightUnread(true);
+        expect(attentionPaths(mm)).toEqual(['./docs/alpha.md']);
+        mm._setHighlightUnread(false);
+
+        routeFetch({ file: { ok: true, text: async () => '# alpha' } });
+        await mm.openFile({ name: 'alpha.md', path: './docs/alpha.md' });
+        expect(mm._attention.has('./docs/alpha.md')).toBe(false);
+        expect(attentionPaths(mm)).toEqual([]);
+
+        mm._setHighlightUnread(true);
+        expect(attentionPaths(mm)).toEqual([]);
+        mm._setSortMode('modified');
+        expect(rowNames(mm)).toEqual(['alpha.md', 'zeta.md']);
     });
 });
 

@@ -400,7 +400,9 @@ test('live attention: one changed row, dot, failed preview, and acknowledgment',
     });
 });
 
-test('directory baselines and unread priority', async ({ page }) => {
+test('directory baselines and unread preference', async ({
+    page,
+}, testInfo) => {
     test.setTimeout(150_000);
     const fixtureCwd = realpathSync(phi.dir);
     const addedDir = join(fixtureCwd, 'added');
@@ -432,6 +434,8 @@ test('directory baselines and unread priority', async ({ page }) => {
     await expect(fileRow(page, 'bravo.md')).toBeVisible({ timeout: 20_000 });
 
     await page.locator('.md-sort-btn').click();
+    const highlight = page.locator('.md-sort-highlight-option');
+    await expect(highlight).toHaveAttribute('aria-checked', 'true');
     await page.locator('.md-sort-option[data-sort="modified"]').click();
 
     const nameOrder = [
@@ -582,6 +586,75 @@ test('directory baselines and unread priority', async ({ page }) => {
     await expect
         .poll(async () => readGroups(page), { timeout: 20_000 })
         .toEqual(readGroupsView);
+
+    await page.locator('.md-sort-btn').click();
+    await expect(highlight).toHaveAttribute('aria-checked', 'true');
+    await page.locator('.md-sort-highlight-option').click();
+    await expect(
+        page.locator('#markdown-file-list .md-file-row.has-attention'),
+    ).toHaveCount(0);
+    await expect(
+        page.locator('#markdown-file-list .md-file-attention-dot'),
+    ).toHaveCount(0);
+    const plainModified = [
+        { label: './first', names: ['alpha.md', 'bravo.md'] },
+        ...withAdded(modifiedBaseline).slice(1),
+    ];
+    await expect
+        .poll(async () => readGroups(page), { timeout: 20_000 })
+        .toEqual(plainModified);
+    expect(
+        await page.evaluate(() =>
+            localStorage.getItem('phi-md-highlight-unread'),
+        ),
+    ).toBe('false');
+
+    await page.locator('.md-sort-btn').click();
+    await expect(highlight).toHaveAttribute('aria-checked', 'false');
+    await page.locator('.md-sort-highlight-option').click();
+    await expect(fileRow(page, 'bravo.md')).toHaveClass(/has-attention/);
+    await expect
+        .poll(async () => readGroups(page), { timeout: 20_000 })
+        .toEqual(readGroupsView);
+
+    await page.locator('.md-sort-btn').click();
+    await expect(highlight).toHaveAttribute('aria-checked', 'true');
+    await page.screenshot({
+        path: testInfo.outputPath('md-sort-revision5-checked-menu.png'),
+        fullPage: true,
+    });
+    await page.locator('.md-sort-highlight-option').click();
+
+    await page.reload();
+    await selectPane(page, paneId);
+    await openMarkdownPanel(page);
+    await expect(fileRow(page, 'alpha.md')).toBeVisible({ timeout: 20_000 });
+    await expect
+        .poll(async () => readGroups(page), { timeout: 20_000 })
+        .toEqual(plainModified);
+    await expect(
+        page.locator('#markdown-file-list .md-file-row.has-attention'),
+    ).toHaveCount(0);
+
+    // The watcher reports the clean directory path, not the './added/.' spelling.
+    const aliasRefresh = nextRefresh(addedDir, fixtureCwd);
+    writeFileSync(join(addedDir, 'added-a.md'), '# updated after reload\n');
+    await expect.poll(aliasRefresh, { timeout: 20_000 }).toBe('refreshed');
+    await expect
+        .poll(() => readGroups(page), { timeout: 20_000 })
+        .toEqual([...plainModified.slice(0, 2), nameWithAdded[2]]);
+
+    await page.locator('.md-sort-btn').click();
+    await expect(highlight).toHaveAttribute('aria-checked', 'false');
+    await expect(
+        page.locator('.md-sort-option[data-sort="modified"]'),
+    ).toHaveAttribute('aria-checked', 'true');
+    await page.setViewportSize({ width: 420, height: 850 });
+    await waitForSortMenu(page);
+    await page.screenshot({
+        path: testInfo.outputPath('md-sort-revision5-unchecked-mobile.png'),
+        fullPage: true,
+    });
 });
 
 test('pane reconnect catches up a missed markdown change', async ({ page }) => {
@@ -879,6 +952,10 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
     await expect(
         page.locator('.md-sort-option[data-sort="modified"]'),
     ).toHaveAttribute('aria-checked', 'true');
+    await expect(page.locator('.md-sort-highlight-option')).toHaveAttribute(
+        'aria-checked',
+        'true',
+    );
     await page.screenshot({
         path: testInfo.outputPath('md-sort-1400-normal-purple-menu.png'),
         fullPage: true,
@@ -911,6 +988,17 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
     expect(mobileMenu!.y).toBeGreaterThanOrEqual(0);
     expect(mobileMenu!.x + mobileMenu!.width).toBeLessThanOrEqual(421);
     expect(mobileMenu!.y + mobileMenu!.height).toBeLessThanOrEqual(851);
+    const mobileHighlight = await page
+        .locator('.md-sort-highlight-option')
+        .boundingBox();
+    expect(mobileHighlight).not.toBeNull();
+    expect(mobileHighlight!.x).toBeGreaterThanOrEqual(0);
+    expect(mobileHighlight!.x + mobileHighlight!.width).toBeLessThanOrEqual(
+        421,
+    );
+    await expect(
+        page.locator('.md-sort-highlight-option .md-context-label'),
+    ).toHaveText('Highlight unread docs');
     expect(
         await page.evaluate(
             () => document.documentElement.scrollWidth <= window.innerWidth + 1,
@@ -952,6 +1040,7 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
     await expect(
         page.locator('.md-sort-option[data-sort="modified"]'),
     ).toBeVisible();
+    await expect(page.locator('.md-sort-highlight-option')).toBeVisible();
     await page.screenshot({
         path: testInfo.outputPath('md-sort-1400-24px-white-menu.png'),
         fullPage: true,
@@ -978,14 +1067,14 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
         ),
     ).toBe(true);
     const menuItemBoxes = await page
-        .locator('.md-sort-option')
+        .locator('.md-sort-option, .md-sort-highlight-option')
         .evaluateAll((options) =>
             options.map((option) => {
                 const rect = option.getBoundingClientRect();
                 return { left: rect.left, right: rect.right };
             }),
         );
-    expect(menuItemBoxes).toHaveLength(2);
+    expect(menuItemBoxes).toHaveLength(3);
     for (const box of menuItemBoxes) {
         expect(box.left).toBeGreaterThanOrEqual(0);
         expect(box.right).toBeLessThanOrEqual(420);
