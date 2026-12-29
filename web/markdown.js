@@ -581,7 +581,14 @@ export class MarkdownManager {
     }
     _sortEntries(files) {
         const copy = files.slice();
+        const prioritizeUnread = this.sortMode === 'modified';
         copy.sort((a, b) => {
+            if (prioritizeUnread) {
+                const aUnread = this._attention.has(a.path);
+                const bUnread = this._attention.has(b.path);
+                if (aUnread !== bUnread)
+                    return aUnread ? -1 : 1;
+            }
             if (this.sortMode === 'modified') {
                 const aTime = this._parsedMtime(a);
                 const bTime = this._parsedMtime(b);
@@ -717,6 +724,12 @@ export class MarkdownManager {
         if (!this._attention.has(path))
             return;
         this._attention.delete(path);
+        if (this.sortMode === 'modified' && this._acceptedFiles) {
+            this._renderFileList(this._acceptedFiles, {
+                error: this._listError || undefined,
+            });
+            return;
+        }
         this._updateRowAttention(path);
     }
     _fileIconMarkup(attention) {

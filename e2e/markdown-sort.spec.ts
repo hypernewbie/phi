@@ -1,6 +1,12 @@
 import { mkdirSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
+import {
+    expect,
+    test,
+    type Page,
+    type Route,
+    type WebSocketRoute,
+} from '@playwright/test';
 import { TerminalServerFrame } from '../web/proto/terminal.js';
 import type {
     MessageFns,
@@ -284,6 +290,298 @@ test('live sort MVP: watcher write reorders the selected pane list', async ({
         fullPage: true,
     });
     console.log(`phi identity: ${JSON.stringify(phi.identity)}`);
+});
+
+test('live attention: one changed row, dot, failed preview, and acknowledgment', async ({
+    page,
+}, testInfo) => {
+    test.setTimeout(120_000);
+    const fixtureCwd = realpathSync(phi.dir);
+    const spawned = await page.request.post(`${phi.url}/api/terminals`, {
+        data: {
+            coder: 'bash',
+            cwd: fixtureCwd,
+            title: 'Markdown attention',
+        },
+    });
+    expect(spawned.ok()).toBe(true);
+    const paneId = ((await spawned.json()) as { pane_id: string }).pane_id;
+
+    let listingCount = 0;
+    page.on('request', (request) => {
+        if (new URL(request.url()).pathname === '/api/markdown/files') {
+            listingCount++;
+        }
+    });
+
+    await page.setViewportSize({ width: 1400, height: 850 });
+    await page.goto(phi.url);
+    await selectPane(page, paneId);
+    await openMarkdownPanel(page);
+    await expect(fileRow(page, 'bravo.md')).toBeVisible({ timeout: 20_000 });
+
+    writeFileSync(
+        join(fixtureCwd, 'first', 'bravo.md'),
+        '# bravo changed by the attention gate\n',
+    );
+    const bravo = fileRow(page, 'bravo.md');
+    await expect(bravo).toHaveClass(/has-attention/, { timeout: 20_000 });
+    await expect(fileRow(page, 'alpha.md')).not.toHaveClass(/has-attention/);
+    expect(await bravo.locator('.md-file-attention-dot').count()).toBe(1);
+    expect(await bravo.locator('.md-file-icon-doc').count()).toBe(0);
+    expect(
+        await bravo.locator('.md-file-item').getAttribute('aria-label'),
+    ).toBe('bravo.md (changed)');
+
+    await page.screenshot({
+        path: testInfo.outputPath('md-sort-attention-desktop.png'),
+        fullPage: true,
+    });
+
+    const listingBeforePreview = listingCount;
+    await bravo.locator('.md-file-item').click();
+    await expect(page.locator('#md-modal-body')).toContainText(
+        'bravo changed by the attention gate',
+    );
+    await expect(fileRow(page, 'bravo.md')).not.toHaveClass(/has-attention/);
+    expect(
+        await fileRow(page, 'bravo.md').locator('.md-file-icon-doc').count(),
+    ).toBe(1);
+    expect(listingCount).toBe(listingBeforePreview);
+    await page.locator('#md-modal-close').click();
+
+    writeFileSync(
+        join(fixtureCwd, 'second', 'charlie.md'),
+        '# charlie changed by the attention gate\n',
+    );
+    const charlie = fileRow(page, 'charlie.md');
+    await expect(charlie).toHaveClass(/has-attention/, { timeout: 20_000 });
+
+    let failedPreview = false;
+    const failRoute = async (route: Route) => {
+        if (!failedPreview) {
+            failedPreview = true;
+            await route.fulfill({
+                status: 500,
+                contentType: 'text/plain',
+                body: 'preview failed by the attention gate',
+            });
+            return;
+        }
+        await route.continue();
+    };
+    await page.route('**/api/markdown/file?*', failRoute);
+    await charlie.locator('.md-file-item').click();
+    await expect(page.locator('#md-modal-body')).toContainText(
+        'preview failed by the attention gate',
+    );
+    await expect(fileRow(page, 'charlie.md')).toHaveClass(/has-attention/);
+    await page.unroute('**/api/markdown/file?*', failRoute);
+    await page.locator('#md-modal-close').click();
+
+    await fileRow(page, 'charlie.md').locator('.md-file-item').click();
+    await expect(page.locator('#md-modal-body')).toContainText(
+        'charlie changed by the attention gate',
+    );
+    await expect(fileRow(page, 'charlie.md')).not.toHaveClass(/has-attention/);
+    await page.locator('#md-modal-close').click();
+
+    writeFileSync(
+        join(fixtureCwd, 'second', 'delta.md'),
+        '# delta changed by the attention gate\n',
+    );
+    await expect(fileRow(page, 'delta.md')).toHaveClass(/has-attention/, {
+        timeout: 20_000,
+    });
+    await page.setViewportSize({ width: 420, height: 850 });
+    await page.screenshot({
+        path: testInfo.outputPath('md-sort-attention-mobile.png'),
+        fullPage: true,
+    });
+});
+
+test('directory baselines and unread priority', async ({ page }) => {
+    test.setTimeout(150_000);
+    const fixtureCwd = realpathSync(phi.dir);
+    const addedDir = join(fixtureCwd, 'added');
+    const firstDir = join(fixtureCwd, 'first');
+    mkdirSync(addedDir, { recursive: true });
+    const early = new Date('2024-01-01T00:00:00Z');
+    const late = new Date('2024-02-01T00:00:00Z');
+    writeFileSync(join(addedDir, 'added-a.md'), '# added a\n');
+    writeFileSync(join(addedDir, 'added-b.md'), '# added b\n');
+    utimesSync(join(addedDir, 'added-a.md'), early, early);
+    utimesSync(join(addedDir, 'added-b.md'), late, late);
+
+    const spawned = await page.request.post(`${phi.url}/api/terminals`, {
+        data: {
+            coder: 'bash',
+            cwd: fixtureCwd,
+            title: 'Markdown baselines',
+        },
+    });
+    expect(spawned.ok()).toBe(true);
+    const paneId = ((await spawned.json()) as { pane_id: string }).pane_id;
+
+    const { listings, nextRefresh } = await watchMarkdown(page, paneId);
+
+    await page.setViewportSize({ width: 1400, height: 850 });
+    await page.goto(phi.url);
+    await selectPane(page, paneId);
+    await openMarkdownPanel(page);
+    await expect(fileRow(page, 'bravo.md')).toBeVisible({ timeout: 20_000 });
+
+    await page.locator('.md-sort-btn').click();
+    await page.locator('.md-sort-option[data-sort="modified"]').click();
+
+    const nameOrder = [
+        { label: './first', names: ['alpha.md', 'bravo.md'] },
+        { label: './second', names: ['charlie.md', 'delta.md'] },
+    ];
+    const modifiedBaseline = [
+        { label: './first', names: ['bravo.md', 'alpha.md'] },
+        { label: './second', names: ['delta.md', 'charlie.md'] },
+    ];
+    const added = './added/.';
+    const withAdded = (groups: GroupView[]) => [
+        ...groups,
+        { label: added, names: ['added-b.md', 'added-a.md'] },
+    ];
+    await expect
+        .poll(async () => readGroups(page), { timeout: 20_000 })
+        .toEqual(modifiedBaseline);
+
+    const addedListing = listingResponse(page, fixtureCwd);
+    await page.locator('.md-manage-btn', { hasText: '+ Add Dir' }).click();
+    await expect(page.locator('.config-editor-overlay')).toBeVisible();
+    await page.locator('#config-editor-dir').fill(added);
+    await page.locator('.config-editor-footer .btn-accent').click();
+    await addedListing;
+    await expect
+        .poll(async () => readGroups(page), { timeout: 20_000 })
+        .toEqual(withAdded(modifiedBaseline));
+    await expect(
+        page.locator('#markdown-file-list .md-file-row.has-attention'),
+    ).toHaveCount(0);
+    expect(
+        await fileRow(page, 'added-a.md').locator('.md-file-icon-doc').count(),
+    ).toBe(1);
+
+    const refresh = nextRefresh(firstDir, fixtureCwd);
+    writeFileSync(join(firstDir, 'bravo.md'), '# bravo baseline gate\n');
+    utimesSync(
+        join(firstDir, 'bravo.md'),
+        new Date('2024-05-01T00:00:00Z'),
+        new Date('2024-05-01T00:00:00Z'),
+    );
+    writeFileSync(join(firstDir, 'alpha.md'), '# alpha baseline gate\n');
+    utimesSync(
+        join(firstDir, 'alpha.md'),
+        new Date('2024-06-01T00:00:00Z'),
+        new Date('2024-06-01T00:00:00Z'),
+    );
+
+    await expect.poll(refresh, { timeout: 20_000 }).toBe('refreshed');
+
+    const unreadGroups = [
+        { label: './first', names: ['alpha.md', 'bravo.md'] },
+        ...withAdded(modifiedBaseline).slice(1),
+    ];
+    await expect(fileRow(page, 'alpha.md')).toHaveClass(/has-attention/, {
+        timeout: 20_000,
+    });
+    await expect(fileRow(page, 'bravo.md')).toHaveClass(/has-attention/);
+    await expect
+        .poll(async () => readGroups(page), { timeout: 20_000 })
+        .toEqual(unreadGroups);
+
+    // Two configured spellings resolve to the same filesystem paths. Adding
+    // or removing the alias must not acknowledge an already unread file.
+    const alias = './first/.';
+    const aliasListing = listingResponse(page, fixtureCwd);
+    await page.locator('.md-manage-btn', { hasText: '+ Add Dir' }).click();
+    await page.locator('#config-editor-dir').fill(alias);
+    await page.locator('.config-editor-footer .btn-accent').click();
+    const aliasFiles = (await (await aliasListing).json()) as Array<{
+        path: string;
+        name: string;
+        dir: string;
+    }>;
+    const sharedAlpha = aliasFiles.filter((entry) => entry.name === 'alpha.md');
+    expect(sharedAlpha.map((entry) => entry.dir)).toEqual(['./first', alias]);
+    expect(new Set(sharedAlpha.map((entry) => entry.path)).size).toBe(1);
+    await expect
+        .poll(() => readGroups(page), { timeout: 20_000 })
+        .toEqual([
+            ...unreadGroups,
+            { label: alias, names: ['alpha.md', 'bravo.md'] },
+        ]);
+    await expect(
+        page.locator('#markdown-file-list .md-file-row.has-attention'),
+    ).toHaveCount(4);
+
+    // The config change succeeds but the following rescan fails. Only
+    // retained groups and their unread markers may survive in the list.
+    const listingRoute = '**/api/markdown/files?*';
+    await page.route(listingRoute, (route) =>
+        route.fulfill({ status: 503, body: 'rescan unavailable' }),
+    );
+    page.once('dialog', (dialog) => void dialog.accept());
+    await page
+        .locator('.md-file-group')
+        .filter({
+            has: page.locator('.md-dir-label > span', { hasText: alias }),
+        })
+        .locator('.md-dir-del-btn')
+        .click();
+    await expect(page.locator('.md-list-error')).toContainText(
+        'rescan unavailable',
+    );
+    expect(await readGroups(page)).toEqual(unreadGroups);
+    await expect(page.locator('.md-file-row.has-attention')).toHaveCount(2);
+    await page.unroute(listingRoute);
+    await page.locator('.md-list-retry').click();
+    await expect(page.locator('.md-list-error')).toHaveCount(0);
+    await expect
+        .poll(() => readGroups(page), { timeout: 20_000 })
+        .toEqual(unreadGroups);
+    await expect(
+        page.locator('#markdown-file-list .md-file-row.has-attention'),
+    ).toHaveCount(2);
+
+    const listingBeforePreview = listings.length;
+    await fileRow(page, 'alpha.md').locator('.md-file-item').click();
+    await expect(page.locator('#md-modal-body')).toContainText(
+        'alpha baseline gate',
+    );
+    await expect(fileRow(page, 'alpha.md')).not.toHaveClass(/has-attention/);
+    await expect(fileRow(page, 'bravo.md')).toHaveClass(/has-attention/);
+    const readGroupsView = [
+        { label: './first', names: ['bravo.md', 'alpha.md'] },
+        ...withAdded(modifiedBaseline).slice(1),
+    ];
+    await expect
+        .poll(async () => readGroups(page), { timeout: 20_000 })
+        .toEqual(readGroupsView);
+    expect(listings.length).toBe(listingBeforePreview);
+    await page.locator('#md-modal-close').click();
+
+    await page.locator('.md-sort-btn').click();
+    await page.locator('.md-sort-option[data-sort="name"]').click();
+    const nameWithAdded = [
+        ...nameOrder,
+        { label: added, names: ['added-a.md', 'added-b.md'] },
+    ];
+    await expect
+        .poll(async () => readGroups(page), { timeout: 20_000 })
+        .toEqual(nameWithAdded);
+    await expect(fileRow(page, 'bravo.md')).toHaveClass(/has-attention/);
+
+    await page.locator('.md-sort-btn').click();
+    await page.locator('.md-sort-option[data-sort="modified"]').click();
+    await expect
+        .poll(async () => readGroups(page), { timeout: 20_000 })
+        .toEqual(readGroupsView);
 });
 
 test('pane reconnect catches up a missed markdown change', async ({ page }) => {
