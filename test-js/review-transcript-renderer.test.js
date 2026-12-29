@@ -1961,7 +1961,7 @@ describe('Review Transcript renderer (live partial path)', () => {
         return { root, view };
     }
 
-    function mountChat() {
+    function mountChat(rowHeight = 30) {
         const { root, view } = mountStructuredView({
             interactive: true,
             windowSize: 100,
@@ -1974,7 +1974,9 @@ describe('Review Transcript renderer (live partial path)', () => {
         let height = 300;
         Object.defineProperties(el, {
             clientHeight: { get: () => height },
-            scrollHeight: { get: () => (height ? el.children.length * 30 : 0) },
+            scrollHeight: {
+                get: () => (height ? el.children.length * rowHeight : 0),
+            },
         });
         const paint = (count, partial = '') =>
             view.setStructuredMessages(
@@ -1992,6 +1994,44 @@ describe('Review Transcript renderer (live partial path)', () => {
             },
         };
     }
+
+    it.each(['prompt', 'error'])(
+        'keeps following when the %s row exceeds the snap zone',
+        (kind) => {
+            const { view, el, paint } = mountChat(100);
+            paint(100);
+            el.scrollTop = el.scrollHeight - el.clientHeight;
+            if (kind === 'error') view.setEphemeralError('Compaction failed');
+            else
+                view.setActiveTurn({
+                    active: true,
+                    promptText: 'check this report',
+                    promptOrigin: 'optimistic',
+                    stateLabel: 'Sending',
+                });
+            expect(el.scrollTop).toBe(el.scrollHeight);
+            paint(101);
+            expect(el.textContent).toContain('line 100');
+        },
+    );
+
+    it('keeps the visible answer in the window when a long partial settles', () => {
+        const { el, paint } = mountChat();
+        paint(100, 'line 100');
+        el.scrollTop = 2500;
+        el.getBoundingClientRect = () => ({ top: 10, bottom: 310 });
+        el.querySelector('.pi-streaming').getBoundingClientRect = () => ({
+            top: -20,
+            bottom: 540,
+        });
+        paint(151);
+        expect(el.lastElementChild.textContent).toBe('line 100');
+        expect(el.querySelectorAll('[data-pi-message-index]')).toHaveLength(
+            100,
+        );
+        // The settled row starts at 0 in jsdom, 20px below its live position.
+        expect(el.scrollTop).toBe(2520);
+    });
 
     it('lets a reader scroll away between a stream update and the next frame, then resume following', () => {
         const { root, view, el, paint } = mountChat();

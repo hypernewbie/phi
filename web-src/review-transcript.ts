@@ -839,11 +839,14 @@ export function createReviewTranscriptView(
         });
     }
 
+    function atLiveBottom(): boolean {
+        return currentStart === getNewestStart() && snapScroll().wasAtBottom;
+    }
+
     function syncJumpButton(): void {
         if (!jumpBtn || (options.interactive && !transcript.clientHeight))
             return;
-        following =
-            currentStart === getNewestStart() && snapScroll().wasAtBottom;
+        following = atLiveBottom();
         jumpBtn.classList.toggle('hidden', following);
     }
 
@@ -1561,10 +1564,7 @@ export function createReviewTranscriptView(
     }
 
     function getNewestStart(): number {
-        const total = compactSnapshot
-            ? combinedLength()
-            : structuredMessages.length;
-        return Math.max(0, total - windowSize);
+        return Math.max(0, combinedLength() - windowSize);
     }
 
     function snapScroll(): { wasAtBottom: boolean; preHeight: number } {
@@ -1593,24 +1593,37 @@ export function createReviewTranscriptView(
         const viewport = transcript.getBoundingClientRect();
         const rows: { row: HTMLElement; y: number }[] = [];
         for (const row of transcript.querySelectorAll<HTMLElement>(
-            '[data-pi-message-index]',
+            ':scope > [data-pi-message-index], :scope > .pi-streaming',
         )) {
             const rect = row.getBoundingClientRect();
             if (rect.top >= viewport.bottom) break;
             if (rect.bottom > viewport.top)
                 rows.push({ row, y: rect.top - viewport.top });
         }
-        return () => {
-            if (!transcript.clientHeight) return;
-            const anchor = rows.find(({ row }) => transcript.contains(row));
-            if (anchor) {
-                const y =
-                    anchor.row.getBoundingClientRect().top -
-                    transcript.getBoundingClientRect().top;
-                transcript.scrollTop += y - anchor.y;
-            } else {
-                transcript.scrollTop = top;
-            }
+        const live = rows.find(({ row }) =>
+            row.classList.contains('pi-streaming'),
+        );
+        const liveIndex = combinedLength();
+        return {
+            live,
+            restore() {
+                if (!transcript.clientHeight) return;
+                if (live) {
+                    const settled = transcript.querySelector<HTMLElement>(
+                        `[data-pi-message-index="${liveIndex}"]`,
+                    );
+                    if (settled) live.row = settled;
+                }
+                const anchor = rows.find(({ row }) => transcript.contains(row));
+                if (anchor) {
+                    const y =
+                        anchor.row.getBoundingClientRect().top -
+                        transcript.getBoundingClientRect().top;
+                    transcript.scrollTop += y - anchor.y;
+                } else {
+                    transcript.scrollTop = top;
+                }
+            },
         };
     }
 
@@ -1729,9 +1742,7 @@ export function createReviewTranscriptView(
                     sourceArr = filtered;
                 }
             }
-            const previousTotal = compactSnapshot
-                ? combinedLength()
-                : structuredMessages.length;
+            const previousTotal = combinedLength();
             const previousNewestStart = Math.max(0, previousTotal - windowSize);
             const wasAtNewest = currentStart === previousNewestStart;
             const snap = snapScroll();
@@ -1739,7 +1750,7 @@ export function createReviewTranscriptView(
                 options.interactive &&
                 (previousTotal > 0 || latestPartial !== '') &&
                 !(wasAtNewest && snap.wasAtBottom);
-            const restore = reading ? captureReader() : null;
+            const reader = reading ? captureReader() : null;
             if (compactSnapshot) {
                 liveMessages = (sourceArr ??
                     (source.slice(
@@ -1757,14 +1768,16 @@ export function createReviewTranscriptView(
             } else {
                 invalidateSearchIndexes();
             }
-            const newestTotal = compactSnapshot
-                ? combinedLength()
-                : (source as StructuredMessageSource).length;
+            const newestTotal = combinedLength();
             const newestStart = Math.max(0, newestTotal - windowSize);
             const curLen = sourceArr
                 ? sourceArr.length
                 : (source as StructuredMessageSource).length;
-            if (!reading && (wasAtNewest || curLen < previousTotal)) {
+            if (reader?.live && newestTotal > previousTotal) {
+                // The live row was outside the window. Make room for its
+                // settled replacement without jumping to the end of a batch.
+                currentStart = Math.max(0, previousTotal + 1 - windowSize);
+            } else if (!reading && (wasAtNewest || curLen < previousTotal)) {
                 currentStart = newestStart;
             } else {
                 currentStart = Math.min(currentStart, newestStart);
@@ -1775,17 +1788,14 @@ export function createReviewTranscriptView(
             });
             if (options.interactive) {
                 following = !reading;
-                if (restore) restore();
+                if (reader) reader.restore();
                 else transcript.scrollTop = transcript.scrollHeight;
                 syncJumpButton();
                 return;
             }
             const delta = transcript.scrollHeight - snap.preHeight;
             applyScrollAnchor(snap, delta);
-            const effectiveLen = compactSnapshot
-                ? combinedLength()
-                : (source as StructuredMessageSource).length;
-            if (wasAtNewest && effectiveLen > previousTotal) {
+            if (wasAtNewest && newestTotal > previousTotal) {
                 const nearBottom =
                     transcript.scrollHeight -
                         transcript.scrollTop -
@@ -1805,9 +1815,12 @@ export function createReviewTranscriptView(
             setStructuredPartial(partial);
         },
         setActiveTurn(state) {
+            // An optimistic prompt can itself be taller than the snap zone.
+            const follow = options.interactive && atLiveBottom();
             activeTurn = state;
             syncActivePromptMarkers();
             syncActiveTurn();
+            if (follow) transcript.scrollTop = transcript.scrollHeight;
         },
         setEphemeralError(text) {
             // Milestone 3: toggle the persistent (within-view) red
@@ -1820,16 +1833,12 @@ export function createReviewTranscriptView(
             // rendered; otherwise the next rebuild will pick the
             // updated state up. Avoids a full repaint for the
             // common case where only the row toggles.
+            const follow = options.interactive && atLiveBottom();
             const existing = transcript.querySelector('.pi-ephemeral-error');
-            if (text === null) {
-                if (existing) existing.remove();
-                return;
-            }
-            if (existing) {
-                existing.textContent = text;
-                return;
-            }
-            transcript.appendChild(buildEphemeralErrorBlock(text));
+            if (text === null) existing?.remove();
+            else if (existing) existing.textContent = text;
+            else transcript.appendChild(buildEphemeralErrorBlock(text));
+            if (follow) transcript.scrollTop = transcript.scrollHeight;
         },
         getStructuredMessages() {
             if (compactSnapshot) {
@@ -2088,20 +2097,17 @@ export function createReviewTranscriptView(
             }
         },
         prependOlder(count) {
-            const _totalLen = compactSnapshot
-                ? combinedLength()
-                : structuredMessages.length;
             if (currentStart === 0) return false;
             const newStart = Math.max(0, currentStart - count);
             if (newStart === currentStart) return false;
-            const restore = options.interactive ? captureReader() : null;
+            const reader = options.interactive ? captureReader() : null;
             const preHeight = transcript.scrollHeight;
             currentStart = newStart;
             rebuildStructuredWindow({
                 appendPartial: latestPartial,
                 partialStreaming: latestPartial !== '',
             });
-            if (restore) restore();
+            if (reader) reader.restore();
             else {
                 const delta = transcript.scrollHeight - preHeight;
                 transcript.scrollTop = Math.max(
@@ -2114,10 +2120,7 @@ export function createReviewTranscriptView(
         },
         appendNewer(count) {
             if (count <= 0) return false;
-            const newestStart = Math.max(
-                0,
-                structuredMessages.length - windowSize,
-            );
+            const newestStart = getNewestStart();
             if (currentStart >= newestStart) return false;
             const newStart = Math.min(newestStart, currentStart + count);
             if (newStart === currentStart) return false;
