@@ -81,6 +81,7 @@ export class MarkdownManager {
     _previewController;
     _attention;
     _pathState;
+    _baselineReady;
     _knownDirs;
     _versionCounter;
     _onOnline;
@@ -131,6 +132,7 @@ export class MarkdownManager {
         this._previewController = null;
         this._attention = new Set();
         this._pathState = new Map();
+        this._baselineReady = new Set();
         this._knownDirs = new Set();
         this._versionCounter = 0;
         this.refreshRequestId = 0;
@@ -435,7 +437,7 @@ export class MarkdownManager {
                 return;
             this._lastRenderedKey = key;
             this._acceptedFiles = files;
-            this._applyListState(files);
+            this._applyListState(files, dirs);
             this._renderFileList(files);
         }
         catch (e) {
@@ -499,6 +501,7 @@ export class MarkdownManager {
         this._listError = null;
         this._attention.clear();
         this._pathState.clear();
+        this._baselineReady.clear();
         this._knownDirs.clear();
         this._versionCounter = 0;
         this._renderListStatus('loading', 'Scanning...');
@@ -627,6 +630,7 @@ export class MarkdownManager {
         for (const dir of this._knownDirs) {
             if (next.has(dir))
                 continue;
+            this._baselineReady.delete(dir);
             removed = true;
         }
         if (removed) {
@@ -647,8 +651,18 @@ export class MarkdownManager {
         this._knownDirs = next;
         return removed;
     }
-    _applyListState(files) {
-        const filesByPath = new Map(files.map((file) => [file.path, file]));
+    _applyListState(files, dirs) {
+        const filesByPath = new Map();
+        const observedDirs = new Set(dirs);
+        for (const file of files) {
+            observedDirs.add(file.dir);
+            // An established group takes precedence over a new alias, so a
+            // new file in that group stays unread regardless of group order.
+            if (!filesByPath.has(file.path) ||
+                this._baselineReady.has(file.dir)) {
+                filesByPath.set(file.path, file);
+            }
+        }
         for (const file of filesByPath.values()) {
             const timestamp = this._validMtime(file);
             const previous = this._pathState.get(file.path);
@@ -658,6 +672,9 @@ export class MarkdownManager {
                     listed: timestamp,
                     version: ++this._versionCounter,
                 });
+                if (this._baselineReady.has(file.dir)) {
+                    this._attention.add(file.path);
+                }
                 continue;
             }
             if (timestamp === previous.listed)
@@ -687,6 +704,8 @@ export class MarkdownManager {
                 this._attention.add(file.path);
             }
         }
+        for (const dir of observedDirs)
+            this._baselineReady.add(dir);
         for (const path of this._pathState.keys()) {
             if (filesByPath.has(path))
                 continue;
@@ -797,7 +816,7 @@ export class MarkdownManager {
             const files = valid.filter((file) => this._knownDirs.has(file.dir));
             this._lastRenderedKey = `${cwd}\n${dirsKey}\n${JSON.stringify(files)}`;
             this._acceptedFiles = files;
-            this._applyListState(files);
+            this._applyListState(files, dirs);
         }
         this._renderFileList(this._acceptedFiles, {
             error: this._listError || undefined,
