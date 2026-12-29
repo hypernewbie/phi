@@ -89,6 +89,7 @@ export class MarkdownManager {
     _observedStore: any;
     _observedCwd: string;
     _listController: AbortController | null;
+    _previewController: AbortController | null;
     _knownDirs: Set<string>;
 
     constructor(app: AppLike) {
@@ -150,6 +151,7 @@ export class MarkdownManager {
         this._observedStore = (this.app as any)?.getActiveStore?.() ?? null;
         this._observedCwd = app.sessionsManager?.activeCWD || '';
         this._listController = null;
+        this._previewController = null;
         this._knownDirs = new Set();
         this.refreshRequestId = 0;
         this._lastRenderedKey = '';
@@ -515,6 +517,7 @@ export class MarkdownManager {
             clearTimeout(this._externalDebounce);
             this._externalDebounce = null;
         }
+        this.closeModal();
         this._acceptedFiles = null;
         this._lastRenderedKey = '';
         this._listError = null;
@@ -556,6 +559,11 @@ export class MarkdownManager {
     _abortListing(): void {
         this._listController?.abort();
         this._listController = null;
+    }
+
+    _abortPreview(): void {
+        this._previewController?.abort();
+        this._previewController = null;
     }
 
     _dirsKey(): string {
@@ -884,8 +892,23 @@ export class MarkdownManager {
     }
 
     async openFile(f: any): Promise<void> {
+        this.syncContext();
         const render = ++this._modalRenderId;
+        this._abortPreview();
+        const app = this.app as any;
+        const scope = app?.scope ?? null;
+        const store = app?.getActiveStore?.() ?? null;
         const cwd = this.app.sessionsManager.activeCWD || '';
+        const contextGeneration = this._contextGeneration;
+        if (scope?.aborted) return;
+        const isStale = () =>
+            scope?.aborted ||
+            render !== this._modalRenderId ||
+            contextGeneration !== this._contextGeneration ||
+            (app?.scope ?? null) !== scope ||
+            (app?.getActiveStore?.() ?? null) !== store ||
+            (this.app.sessionsManager.activeCWD || '') !== cwd;
+        const requestUrl = `/api/markdown/file?path=${encodeURIComponent(f.path)}&cwd=${encodeURIComponent(cwd)}`;
         this._setModalTitle(f.name);
         this.modalBody.innerHTML =
             '<div class="md-rendering">Rendering...</div>';
@@ -896,18 +919,26 @@ export class MarkdownManager {
             path: f.path,
             name: f.name,
             cwd,
-            url: `/api/markdown/file?path=${encodeURIComponent(f.path)}&cwd=${encodeURIComponent(cwd)}`,
+            url: requestUrl,
         };
         this._updateModalActions();
 
+        const controller = new AbortController();
+        this._previewController = controller;
+        const read = this._startReadDeadline(controller, scope);
+
         try {
-            const res = await fetch(
-                `/api/markdown/file?path=${encodeURIComponent(f.path)}&cwd=${encodeURIComponent(cwd)}`,
-            );
-            if (render !== this._modalRenderId) return;
+            const res = await fetch(requestUrl, {
+                headers: this._scopedHeaders(scope),
+                credentials: 'same-origin',
+                cache: 'no-store',
+                signal: controller.signal,
+            });
+            if (isStale()) return;
             if (!res.ok) throw new Error(await res.text());
             const raw = await res.text();
-            if (render !== this._modalRenderId) return;
+            if (isStale()) return;
+            if (read.elapsed()) throw new Error('Preview request timed out');
             this.currentRawContent = raw;
             this._updateModalActions();
             const html = renderMarkdownSafe(raw);
@@ -915,8 +946,15 @@ export class MarkdownManager {
             rewriteRelativeImages(this.modalBody, f.path, cwd);
             highlightCodeIn(this.modalBody);
         } catch (e) {
-            if (render !== this._modalRenderId) return;
-            this.modalBody.innerHTML = `<div class="md-list-error">Failed to load: ${escapeHtml((e as Error).message)}</div>`;
+            if (isStale()) return;
+            const message = read.elapsed()
+                ? 'Preview request timed out'
+                : (e as Error).message;
+            this.modalBody.innerHTML = `<div class="md-list-error">Failed to load: ${escapeHtml(message)}</div>`;
+        } finally {
+            read.detach();
+            if (this._previewController === controller)
+                this._previewController = null;
         }
     }
 
@@ -942,6 +980,7 @@ export class MarkdownManager {
         }
         this._setModalTitle(f.name);
         this._modalRenderId++;
+        this._abortPreview();
         this.modalBody.innerHTML = '<div class="md-rendering">Loading…</div>';
         this.modal.classList.remove('hidden');
         this.currentRawContent = '';
@@ -995,6 +1034,7 @@ export class MarkdownManager {
 
     closeModal(): void {
         this._modalRenderId++;
+        this._abortPreview();
         this.modal.classList.add('hidden');
         this.modalBody.innerHTML = '';
         this.currentRawContent = '';
