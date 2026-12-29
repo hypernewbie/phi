@@ -1971,9 +1971,20 @@ describe('Review Transcript renderer (live partial path)', () => {
             role: 'assistant',
             segments: [{ kind: 'text', text: `line ${i}` }],
         }));
+        let scrollTop = 0;
         let height = 300;
         Object.defineProperties(el, {
             clientHeight: { get: () => height },
+            scrollTop: {
+                get: () => (height ? scrollTop : 0),
+                set: (y) => {
+                    if (height)
+                        scrollTop = Math.max(
+                            0,
+                            Math.min(y, el.scrollHeight - height),
+                        );
+                },
+            },
             scrollHeight: {
                 get: () => (height ? el.children.length * rowHeight : 0),
             },
@@ -1984,11 +1995,20 @@ describe('Review Transcript renderer (live partial path)', () => {
                 partial,
                 new Map(),
             );
+        el.getBoundingClientRect = () => ({ top: 10, bottom: 10 + height });
+        const readPartial = (text) => {
+            paint(100, text);
+            el.scrollTop = 2500;
+            el.querySelector('.pi-streaming').getBoundingClientRect = () =>
+                height ? { top: -20, bottom: 540 } : { top: 0, bottom: 0 };
+            el.dispatchEvent(new Event('scroll'));
+        };
         return {
             root,
             view,
             el,
             paint,
+            readPartial,
             resize: (h) => {
                 height = h;
             },
@@ -2000,7 +2020,6 @@ describe('Review Transcript renderer (live partial path)', () => {
         (kind) => {
             const { view, el, paint } = mountChat(100);
             paint(100);
-            el.scrollTop = el.scrollHeight - el.clientHeight;
             if (kind === 'error') view.setEphemeralError('Compaction failed');
             else
                 view.setActiveTurn({
@@ -2009,28 +2028,56 @@ describe('Review Transcript renderer (live partial path)', () => {
                     promptOrigin: 'optimistic',
                     stateLabel: 'Sending',
                 });
-            expect(el.scrollTop).toBe(el.scrollHeight);
+            expect(el.scrollTop).toBe(el.scrollHeight - el.clientHeight);
             paint(101);
             expect(el.textContent).toContain('line 100');
         },
     );
 
-    it('keeps the visible answer in the window when a long partial settles', () => {
-        const { el, paint } = mountChat();
-        paint(100, 'line 100');
-        el.scrollTop = 2500;
-        el.getBoundingClientRect = () => ({ top: 10, bottom: 310 });
-        el.querySelector('.pi-streaming').getBoundingClientRect = () => ({
-            top: -20,
-            bottom: 540,
-        });
+    it.each(['visible', 'hidden'])(
+        'keeps the visible answer in the window when a long partial settles in a %s tab',
+        (tab) => {
+            let notify;
+            vi.stubGlobal(
+                'ResizeObserver',
+                class {
+                    constructor(callback) {
+                        notify = callback;
+                    }
+                    observe() {}
+                    disconnect() {}
+                },
+            );
+            try {
+                const { el, paint, resize, readPartial } = mountChat();
+                readPartial('line 100');
+                if (tab === 'hidden') {
+                    resize(0);
+                    paint(101);
+                }
+                paint(151);
+                resize(300);
+                notify();
+                expect(el.lastElementChild.textContent).toBe('line 100');
+                expect(
+                    el.querySelectorAll('[data-pi-message-index]'),
+                ).toHaveLength(100);
+                // The settled row starts at 0 in jsdom, 20px below its live position.
+                expect(el.scrollTop).toBe(2520);
+                notify();
+                expect(el.scrollTop).toBe(2520);
+            } finally {
+                vi.unstubAllGlobals();
+            }
+        },
+    );
+
+    it('does not anchor a replacement snapshot to an unrelated answer at the same index', () => {
+        const { el, paint, readPartial } = mountChat();
+        readPartial('another response');
         paint(151);
-        expect(el.lastElementChild.textContent).toBe('line 100');
-        expect(el.querySelectorAll('[data-pi-message-index]')).toHaveLength(
-            100,
-        );
-        // The settled row starts at 0 in jsdom, 20px below its live position.
-        expect(el.scrollTop).toBe(2520);
+        expect(el.lastElementChild.textContent).toBe('line 99');
+        expect(el.scrollTop).toBe(2500);
     });
 
     it('lets a reader scroll away between a stream update and the next frame, then resume following', () => {
@@ -2039,7 +2086,6 @@ describe('Review Transcript renderer (live partial path)', () => {
         vi.stubGlobal('requestAnimationFrame', (fn) => frames.push(fn));
         try {
             paint(50);
-            el.scrollTop = el.scrollHeight - el.clientHeight;
             view.setStructuredPartial('writing');
             el.scrollTop = 500;
             el.dispatchEvent(new Event('scroll'));
@@ -2050,7 +2096,7 @@ describe('Review Transcript renderer (live partial path)', () => {
             expect(jump.classList.contains('hidden')).toBe(false);
             jump.click();
             paint(52);
-            expect(el.scrollTop).toBe(el.scrollHeight);
+            expect(el.scrollTop).toBe(el.scrollHeight - el.clientHeight);
         } finally {
             vi.unstubAllGlobals();
         }
@@ -2096,7 +2142,6 @@ describe('Review Transcript renderer (live partial path)', () => {
         const { el, paint } = mountChat();
         paint(50);
         el.scrollTop = 500;
-        el.getBoundingClientRect = () => ({ top: 10, bottom: 310 });
         const row = el.querySelector('[data-pi-message-index="16"]');
         row.getBoundingClientRect = () => ({
             top: el.children.length === 51 ? 12 : 82,

@@ -818,6 +818,9 @@ export function createReviewTranscriptView(
     // so the chat and terminal buttons read as one pattern. Hidden while
     // the DOM window is at the newest page AND scrolled to bottom.
     let following = true;
+    // A hidden pane has no geometry. Keep the last visible offset until
+    // the streaming row settles and we can measure its replacement.
+    let liveAnchor: { index: number; y: number; partial: string } | null = null;
     let jumpBtn: HTMLButtonElement | null = null;
     if (options.mode === 'structured') {
         jumpBtn = document.createElement('button');
@@ -848,6 +851,21 @@ export function createReviewTranscriptView(
             return;
         following = atLiveBottom();
         jumpBtn.classList.toggle('hidden', following);
+        if (following || !latestPartial) liveAnchor = null;
+    }
+
+    function rememberLiveAnchor(): void {
+        liveAnchor = null;
+        if (options.interactive && latestPartial) {
+            const row = findLiveAssistantBlock()?.getBoundingClientRect();
+            const viewport = transcript.getBoundingClientRect();
+            if (row && row.top < viewport.bottom && row.bottom > viewport.top)
+                liveAnchor = {
+                    index: combinedLength(),
+                    y: row.top - viewport.top,
+                    partial: latestPartial,
+                };
+        }
     }
 
     // ── Structured-mode state ──
@@ -1586,6 +1604,21 @@ export function createReviewTranscriptView(
         };
     }
 
+    function restoreLiveAnchor(): boolean {
+        if (!liveAnchor || liveAnchor.index >= combinedLength()) return false;
+        const { index, y } = liveAnchor;
+        liveAnchor = null;
+        const row = transcript.querySelector<HTMLElement>(
+            `:scope > .assistant-message[data-pi-message-index="${index}"]`,
+        );
+        if (!row) return false;
+        transcript.scrollTop +=
+            row.getBoundingClientRect().top -
+            transcript.getBoundingClientRect().top -
+            y;
+        return true;
+    }
+
     // A pending tool can be replaced when its result arrives. Use the first
     // visible row that survives, not the height of new output below it.
     function captureReader() {
@@ -1593,37 +1626,24 @@ export function createReviewTranscriptView(
         const viewport = transcript.getBoundingClientRect();
         const rows: { row: HTMLElement; y: number }[] = [];
         for (const row of transcript.querySelectorAll<HTMLElement>(
-            ':scope > [data-pi-message-index], :scope > .pi-streaming',
+            ':scope > [data-pi-message-index]',
         )) {
             const rect = row.getBoundingClientRect();
             if (rect.top >= viewport.bottom) break;
             if (rect.bottom > viewport.top)
                 rows.push({ row, y: rect.top - viewport.top });
         }
-        const live = rows.find(({ row }) =>
-            row.classList.contains('pi-streaming'),
-        );
-        const liveIndex = combinedLength();
-        return {
-            live,
-            restore() {
-                if (!transcript.clientHeight) return;
-                if (live) {
-                    const settled = transcript.querySelector<HTMLElement>(
-                        `[data-pi-message-index="${liveIndex}"]`,
-                    );
-                    if (settled) live.row = settled;
-                }
-                const anchor = rows.find(({ row }) => transcript.contains(row));
-                if (anchor) {
-                    const y =
-                        anchor.row.getBoundingClientRect().top -
-                        transcript.getBoundingClientRect().top;
-                    transcript.scrollTop += y - anchor.y;
-                } else {
-                    transcript.scrollTop = top;
-                }
-            },
+        return () => {
+            if (!transcript.clientHeight) return;
+            const anchor = rows.find(({ row }) => transcript.contains(row));
+            if (anchor) {
+                const y =
+                    anchor.row.getBoundingClientRect().top -
+                    transcript.getBoundingClientRect().top;
+                transcript.scrollTop += y - anchor.y;
+            } else if (!restoreLiveAnchor()) {
+                transcript.scrollTop = top;
+            }
         };
     }
 
@@ -1641,6 +1661,10 @@ export function createReviewTranscriptView(
     // ── Scroll handler (forward-references the view's prependOlder) ──
     const onScroll = (): void => {
         if (options.interactive && !transcript.clientHeight) return;
+        if (restoreLiveAnchor()) {
+            syncJumpButton();
+            return;
+        }
         if (transcript.scrollTop <= SCROLL_NEAR_TOP_PX) {
             view.prependOlder(pageSize);
         } else if (
@@ -1652,6 +1676,7 @@ export function createReviewTranscriptView(
             view.appendNewer(pageSize);
         }
         syncJumpButton();
+        if (!following) rememberLiveAnchor();
         syncActiveTurn();
     };
     transcript.addEventListener('scroll', onScroll);
@@ -1661,7 +1686,9 @@ export function createReviewTranscriptView(
                   if (!transcript.clientHeight) return;
                   if (following && currentStart === getNewestStart())
                       transcript.scrollTop = transcript.scrollHeight;
+                  else restoreLiveAnchor();
                   syncJumpButton();
+                  if (!following) rememberLiveAnchor();
               })
             : null;
     resize?.observe(transcript);
@@ -1750,7 +1777,9 @@ export function createReviewTranscriptView(
                 options.interactive &&
                 (previousTotal > 0 || latestPartial !== '') &&
                 !(wasAtNewest && snap.wasAtBottom);
-            const reader = reading ? captureReader() : null;
+            if (!reading) liveAnchor = null;
+            else if (transcript.clientHeight) rememberLiveAnchor();
+            const restore = reading ? captureReader() : null;
             if (compactSnapshot) {
                 liveMessages = (sourceArr ??
                     (source.slice(
@@ -1773,7 +1802,22 @@ export function createReviewTranscriptView(
             const curLen = sourceArr
                 ? sourceArr.length
                 : (source as StructuredMessageSource).length;
-            if (reader?.live && newestTotal > previousTotal) {
+            if (newestTotal < previousTotal) liveAnchor = null;
+            if (liveAnchor && !stablePrefix && liveAnchor.index < newestTotal) {
+                // A hydrate can reuse an old index for unrelated content.
+                const { index, partial } = liveAnchor;
+                const [next] = combinedSlice(index, index + 1);
+                const text =
+                    next?.role === 'assistant' &&
+                    next.segments
+                        .map((s) => (s.kind === 'text' ? s.text : ''))
+                        .join('');
+                if (!text || !text.startsWith(partial)) liveAnchor = null;
+            }
+            if (
+                liveAnchor?.index === previousTotal &&
+                newestTotal > previousTotal
+            ) {
                 // The live row was outside the window. Make room for its
                 // settled replacement without jumping to the end of a batch.
                 currentStart = Math.max(0, previousTotal + 1 - windowSize);
@@ -1788,7 +1832,7 @@ export function createReviewTranscriptView(
             });
             if (options.interactive) {
                 following = !reading;
-                if (reader) reader.restore();
+                if (restore) restore();
                 else transcript.scrollTop = transcript.scrollHeight;
                 syncJumpButton();
                 return;
@@ -1936,6 +1980,7 @@ export function createReviewTranscriptView(
             invalidateSearchIndexes();
         },
         clearCompactSnapshot() {
+            liveAnchor = null;
             compactSnapshot = null;
             liveMessages = null;
             cache.clear();
@@ -2100,14 +2145,14 @@ export function createReviewTranscriptView(
             if (currentStart === 0) return false;
             const newStart = Math.max(0, currentStart - count);
             if (newStart === currentStart) return false;
-            const reader = options.interactive ? captureReader() : null;
+            const restore = options.interactive ? captureReader() : null;
             const preHeight = transcript.scrollHeight;
             currentStart = newStart;
             rebuildStructuredWindow({
                 appendPartial: latestPartial,
                 partialStreaming: latestPartial !== '',
             });
-            if (reader) reader.restore();
+            if (restore) restore();
             else {
                 const delta = transcript.scrollHeight - preHeight;
                 transcript.scrollTop = Math.max(
