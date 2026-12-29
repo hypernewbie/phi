@@ -1168,6 +1168,58 @@ describe('markdown changed-file attention', () => {
         expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
     });
 
+    it('moves an acknowledged unread row below remaining unread rows in Modified order', async () => {
+        const base = [
+            file('older.md', './docs', '2024-01-01T00:00:00Z'),
+            file('newer.md', './docs', '2024-01-02T00:00:00Z'),
+        ];
+        const changed = [
+            file('older.md', './docs', '2024-03-01T00:00:00Z'),
+            file('newer.md', './docs', '2024-04-01T00:00:00Z'),
+        ];
+        routeFetch({ list: base });
+        const { mm } = makeMm();
+        await mm.refreshFiles({ force: true });
+        routeFetch({ list: changed });
+        await mm.refreshFiles({ force: false, silent: true });
+        mm._setSortMode('modified');
+        expect(rowNames(mm)).toEqual(['newer.md', 'older.md']);
+        expect(attentionPaths(mm)).toEqual([
+            './docs/newer.md',
+            './docs/older.md',
+        ]);
+
+        routeFetch({
+            file: { ok: false, status: 500, text: async () => 'nope' },
+        });
+        await mm.openFile({ name: 'newer.md', path: './docs/newer.md' });
+        expect(mm.modalBody.textContent).toContain('nope');
+        expect(rowNames(mm)).toEqual(['newer.md', 'older.md']);
+        expect(attentionPaths(mm)).toHaveLength(2);
+
+        let listingCalls = 0;
+        const remaining = rowFor(mm, './docs/older.md');
+        remaining.querySelector('.md-file-item').focus();
+        routeFetch({
+            list: () => {
+                listingCalls++;
+                return changed;
+            },
+            file: { ok: true, text: async () => '# newer' },
+        });
+        await mm.openFile({ name: 'newer.md', path: './docs/newer.md' });
+        expect(mm.modalBody.textContent).toContain('newer');
+        expect(attentionPaths(mm)).toEqual(['./docs/older.md']);
+        expect(rowNames(mm)).toEqual(['older.md', 'newer.md']);
+        expect(listingCalls).toBe(0);
+        expect(document.activeElement).toBe(
+            rowFor(mm, './docs/older.md').querySelector('.md-file-item'),
+        );
+
+        mm._setSortMode('name');
+        expect(rowNames(mm)).toEqual(['newer.md', 'older.md']);
+    });
+
     it('drops a listing whose configured directories changed while its body was pending', async () => {
         const docs = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
         const store = { responses: new Map() };
@@ -1224,6 +1276,61 @@ describe('markdown changed-file attention', () => {
         expect(mm.modalBody.textContent).toContain('retained preview');
         expect(attentionPaths(mm)).toEqual([]);
         expect(groupLabels(mm)).toEqual(['./docs', './added']);
+    });
+
+    it('keeps ties and missing timestamps inside the unread and read partitions', async () => {
+        localStorage.removeItem('phi-md-highlight-unread');
+        const base = [
+            file('alpha.md', './docs', '2024-01-01T00:00:00Z'),
+            file('beta.md', './docs', '2024-01-01T00:00:00Z'),
+            file('gamma.md', './docs', '2024-01-01T00:00:00Z'),
+            file('delta.md', './docs', '2024-01-01T00:00:00Z'),
+        ];
+        const changed = [
+            file('alpha.md', './docs', '2024-03-01T00:00:00Z'),
+            file('beta.md', './docs', '2024-04-01T00:00:00Z'),
+            file('gamma.md', './docs', '2024-03-01T00:00:00Z'),
+            file('delta.md', './docs', '2024-04-01T00:00:00Z'),
+            file('epsilon.md', './docs'),
+        ];
+        routeFetch({ list: base });
+        const { mm } = makeMm();
+        await mm.refreshFiles({ force: true });
+        routeFetch({ list: changed });
+        await mm.refreshFiles({ force: false, silent: true });
+        mm._setSortMode('modified');
+        expect(rowNames(mm)).toEqual([
+            'beta.md',
+            'delta.md',
+            'alpha.md',
+            'gamma.md',
+            'epsilon.md',
+        ]);
+
+        routeFetch({ file: { ok: true, text: async () => '# ok' } });
+        await mm.openFile({ name: 'beta.md', path: './docs/beta.md' });
+        await mm.openFile({ name: 'delta.md', path: './docs/delta.md' });
+        expect(attentionPaths(mm)).toEqual([
+            './docs/alpha.md',
+            './docs/gamma.md',
+            './docs/epsilon.md',
+        ]);
+        expect(rowNames(mm)).toEqual([
+            'alpha.md',
+            'gamma.md',
+            'epsilon.md',
+            'beta.md',
+            'delta.md',
+        ]);
+
+        mm._setSortMode('name');
+        expect(rowNames(mm)).toEqual([
+            'alpha.md',
+            'beta.md',
+            'delta.md',
+            'epsilon.md',
+            'gamma.md',
+        ]);
     });
 });
 
