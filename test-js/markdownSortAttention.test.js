@@ -111,6 +111,128 @@ function deferred() {
     return { promise, resolve };
 }
 
+describe('markdown sort menu', () => {
+    it('sorts modified inside a group while leaving raw cache order alone', async () => {
+        const raw = [
+            file('old.md', './docs', '2024-01-01T00:00:00Z'),
+            file('new.md', './docs', '2024-03-01T00:00:00Z'),
+            file('mid.md', './docs', '2024-02-01T00:00:00Z'),
+        ];
+        const store = { responses: new Map() };
+        vi.stubGlobal('fetch', jsonFetch(raw));
+
+        const { mm } = makeMm({ store });
+        await mm.refreshFiles({ force: true });
+        expect(rowNames(mm)).toEqual(['mid.md', 'new.md', 'old.md']);
+
+        mm._setSortMode('modified');
+        const firstRow = mm.fileListEl.querySelector('.md-file-row');
+        await mm.refreshFiles({ force: false, silent: true });
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(mm.fileListEl.querySelector('.md-file-row')).toBe(firstRow);
+        expect(rowNames(mm)).toEqual(['new.md', 'mid.md', 'old.md']);
+
+        const url = '/api/markdown/files?cwd=%2Fw';
+        expect(
+            JSON.parse(store.responses.get(url)).map((entry) => entry.name),
+        ).toEqual(['old.md', 'new.md', 'mid.md']);
+    });
+
+    it('handles ties, unknown, invalid, epoch, and pre-epoch timestamps', async () => {
+        const raw = [
+            file('alpha.md', './docs', '2024-01-01T00:00:00Z'),
+            file('beta.md', './docs', '2024-01-01T00:00:00Z'),
+            file('epoch.md', './docs', '1970-01-01T00:00:00Z'),
+            file('pre.md', './docs', '1960-01-01T00:00:00Z'),
+            file('unknown.md', './docs'),
+            file('bad.md', './docs', 'not-a-date'),
+        ];
+        vi.stubGlobal('fetch', jsonFetch(raw));
+
+        const { mm } = makeMm();
+        await mm.refreshFiles({ force: true });
+        expect(rowNames(mm)).toEqual([
+            'alpha.md',
+            'bad.md',
+            'beta.md',
+            'epoch.md',
+            'pre.md',
+            'unknown.md',
+        ]);
+
+        mm._setSortMode('modified');
+        expect(rowNames(mm)).toEqual([
+            'alpha.md',
+            'beta.md',
+            'epoch.md',
+            'pre.md',
+            'bad.md',
+            'unknown.md',
+        ]);
+        expect(mm.fileListEl.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    });
+
+    it('keeps configured group order for numeric and prototype-like names', async () => {
+        const raw = [
+            file('ten.md', '10', '2024-01-01T00:00:00Z'),
+            file('two.md', '2', '2024-02-01T00:00:00Z'),
+            file('proto.md', '__proto__', '2024-03-01T00:00:00Z'),
+            file('extra.md', './extra', '2024-04-01T00:00:00Z'),
+        ];
+        vi.stubGlobal('fetch', jsonFetch(raw));
+
+        const { mm } = makeMm({
+            markdownDirs: ['10', '2', '__proto__'],
+        });
+        await mm.refreshFiles({ force: true });
+        expect(groupLabels(mm)).toEqual(['10', '2', '__proto__', './extra']);
+        expect(rowNames(mm)).toEqual([
+            'ten.md',
+            'two.md',
+            'proto.md',
+            'extra.md',
+        ]);
+
+        mm._setSortMode('modified');
+        expect(groupLabels(mm)).toEqual(['10', '2', '__proto__', './extra']);
+        expect(rowNames(mm)).toEqual([
+            'ten.md',
+            'two.md',
+            'proto.md',
+            'extra.md',
+        ]);
+    });
+
+    it('restores a saved choice and survives unavailable storage', async () => {
+        localStorage.setItem('phi-md-sort', 'modified');
+        const raw = [
+            file('a.md', './docs', '2024-01-01T00:00:00Z'),
+            file('b.md', './docs', '2024-03-01T00:00:00Z'),
+        ];
+        vi.stubGlobal('fetch', jsonFetch(raw));
+        const first = makeMm();
+        await first.mm.refreshFiles({ force: true });
+        expect(first.mm.sortMode).toBe('modified');
+        expect(rowNames(first.mm)).toEqual(['b.md', 'a.md']);
+
+        localStorage.setItem('phi-md-sort', 'nonsense');
+        const second = makeMm();
+        expect(second.mm.sortMode).toBe('name');
+
+        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+            throw new Error('storage denied');
+        });
+        const third = makeMm();
+        expect(third.mm.sortMode).toBe('name');
+
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new Error('storage denied');
+        });
+        expect(() => third.mm._setSortMode('modified')).not.toThrow();
+        expect(third.mm.sortMode).toBe('modified');
+    });
+});
+
 describe('markdown scoped reads', () => {
     it('drops a late listing body after the captured backend is aborted', async () => {
         const scope = new BackendScope('backend-a');
