@@ -561,7 +561,7 @@ test('visual acceptance: desktop, mobile, and appearance extremes', async ({
     ).toHaveAttribute('aria-checked', 'true');
 
     writeFileSync(join(fixtureCwd, 'first', longName), '# long name\n');
-    await expect(fileRow(page, longName)).toBeVisible({
+    await expect(fileRow(page, longName)).toHaveClass(/has-attention/, {
         timeout: 20_000,
     });
 

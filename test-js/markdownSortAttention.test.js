@@ -498,6 +498,40 @@ describe('markdown scoped reads', () => {
 });
 
 describe('markdown changed-file attention', () => {
+    it('establishes a silent first baseline and marks only later changes', async () => {
+        const first = [
+            file('a.md', './docs', '2024-01-01T00:00:00Z'),
+            file('b.md', './docs', '2024-01-02T00:00:00Z'),
+        ];
+        const changed = [
+            file('a.md', './docs', '2024-03-01T00:00:00Z'),
+            file('b.md', './docs', '2024-01-02T00:00:00Z'),
+            file('c.md', './docs', '2024-03-02T00:00:00Z'),
+        ];
+        routeFetch({ list: first });
+        const { mm } = makeMm();
+        await mm.refreshFiles({ force: true });
+        expect(attentionPaths(mm)).toEqual([]);
+
+        routeFetch({ list: changed });
+        await mm.refreshFiles({ force: false, silent: true });
+        expect(attentionPaths(mm)).toEqual(['./docs/a.md', './docs/c.md']);
+        expect(
+            rowFor(mm, './docs/a.md').querySelector('.md-file-attention-dot'),
+        ).not.toBeNull();
+        expect(
+            rowFor(mm, './docs/a.md').querySelector('.md-file-icon-doc'),
+        ).toBeNull();
+        expect(
+            rowFor(mm, './docs/b.md').querySelector('.md-file-icon-doc'),
+        ).not.toBeNull();
+        expect(
+            rowFor(mm, './docs/a.md')
+                .querySelector('.md-file-item')
+                .getAttribute('aria-label'),
+        ).toBe('a.md (changed)');
+    });
+
     it('keeps attention through identical lists, sort changes, and failed refreshes', async () => {
         const base = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
         const changed = [file('a.md', './docs', '2024-02-01T00:00:00Z')];
@@ -529,6 +563,25 @@ describe('markdown changed-file attention', () => {
         await mm.refreshFiles({ force: true });
         expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
         expect(mm.fileListEl.textContent).toContain('down');
+    });
+
+    it('marks a new path after an empty baseline and prunes on a successful empty list', async () => {
+        routeFetch({ list: [] });
+        const { mm } = makeMm();
+        await mm.refreshFiles({ force: true });
+        expect(attentionPaths(mm)).toEqual([]);
+
+        routeFetch({
+            list: [file('new.md', './docs', '2024-01-01T00:00:00Z')],
+        });
+        await mm.refreshFiles({ force: false, silent: true });
+        expect(attentionPaths(mm)).toEqual(['./docs/new.md']);
+
+        routeFetch({ list: [] });
+        await mm.refreshFiles({ force: false, silent: true });
+        expect(mm.fileListEl.querySelector('.md-file-row')).toBeNull();
+        expect(mm._pathState.size).toBe(0);
+        expect(mm._attention.size).toBe(0);
     });
 
     it('acknowledges only after a successful in-panel preview without a listing GET', async () => {
@@ -651,6 +704,23 @@ describe('markdown changed-file attention', () => {
         body.resolve('# changed');
         await preview;
         expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
+
+        const secondBody = deferred();
+        routeFetch({
+            list: changed,
+            file: { ok: true, text: () => secondBody.promise },
+        });
+        const secondPreview = mm.openFile({
+            name: 'a.md',
+            path: './docs/a.md',
+        });
+        routeFetch({ list: [] });
+        await mm.refreshFiles({ force: false, silent: true });
+        routeFetch({ list: changed });
+        await mm.refreshFiles({ force: false, silent: true });
+        secondBody.resolve('# recreated');
+        await secondPreview;
+        expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
     });
 
     it('treats missing metadata as unknown for acknowledgment but keeps the last known value', async () => {
@@ -723,6 +793,49 @@ describe('markdown changed-file attention', () => {
         expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
     });
 
+    it('resets attention and blocks stale previews across a hidden cwd round-trip', async () => {
+        const scopeA = { aborted: false, headers: () => ({}) };
+        const scopeB = { aborted: false, headers: () => ({}) };
+        const storeA = { responses: new Map() };
+        const storeB = { responses: new Map() };
+        const base = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
+        const changed = [file('a.md', './docs', '2024-02-01T00:00:00Z')];
+        routeFetch({ list: base });
+        const { mm, app } = makeMm({
+            activeCWD: '/w',
+            appExtra: {
+                scope: scopeA,
+                getActiveStore: () => storeA,
+            },
+        });
+        await mm.refreshFiles({ force: true });
+        routeFetch({ list: changed });
+        await mm.refreshFiles({ force: false, silent: true });
+        expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
+
+        const body = deferred();
+        routeFetch({
+            list: changed,
+            file: { ok: true, text: () => body.promise },
+        });
+        const preview = mm.openFile({ name: 'a.md', path: './docs/a.md' });
+
+        app.sessionsManager.activeCWD = '/b';
+        app.scope = scopeB;
+        app.getActiveStore = () => storeB;
+        mm.syncContext();
+        app.sessionsManager.activeCWD = '/w';
+        app.scope = scopeA;
+        app.getActiveStore = () => storeA;
+        mm.syncContext();
+        body.resolve('# stale');
+        await preview;
+
+        expect(attentionPaths(mm)).toEqual([]);
+        expect(mm.fileListEl.querySelector('.md-file-row')).toBeNull();
+        expect(mm._attention.size).toBe(0);
+    });
+
     it('keeps cached paint deduplication tied to the rows it actually displays', async () => {
         const base = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
         const newer = [...base, file('b.md', './docs', '2024-02-01T00:00:00Z')];
@@ -739,6 +852,7 @@ describe('markdown changed-file attention', () => {
 
         mm.paintFromStore();
         expect(rowNames(mm)).toEqual(['a.md', 'b.md']);
+        expect(attentionPaths(mm)).toEqual(['./docs/b.md']);
 
         routeFetch({ list: base });
         await mm.refreshFiles({ silent: true });
@@ -819,6 +933,297 @@ describe('markdown changed-file attention', () => {
         expect(mm.modalBody.textContent).toContain('b');
         expect(mm.modalBody.textContent).not.toContain('stale a');
         expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
+    });
+
+    it('baselines a newly added populated directory without marking its files changed', async () => {
+        const docs = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
+        routeFetch({ list: docs });
+        const { mm, app } = makeMm();
+        await mm.refreshFiles({ force: true });
+
+        app.markdownDirs = ['./docs', './added'];
+        const added = [
+            file('x.md', './added', '2024-01-01T00:00:00Z'),
+            file('y.md', './added', '2024-02-01T00:00:00Z'),
+        ];
+        routeFetch({ list: [...docs, ...added] });
+        await mm.refreshFiles({ force: false, silent: true });
+
+        expect(groupLabels(mm)).toEqual(['./docs', './added']);
+        expect(attentionPaths(mm)).toEqual([]);
+        expect(rowNames(mm)).toEqual(['a.md', 'x.md', 'y.md']);
+
+        routeFetch({
+            list: [
+                ...docs,
+                ...added,
+                file('z.md', './added', '2024-03-01T00:00:00Z'),
+            ],
+        });
+        await mm.refreshFiles({ force: false, silent: true });
+        expect(attentionPaths(mm)).toEqual(['./added/z.md']);
+    });
+
+    it('renders and baselines a newly added empty directory when the file body is unchanged', async () => {
+        routeFetch({ list: [] });
+        const { mm, app } = makeMm();
+        await mm.refreshFiles({ force: true });
+        expect(groupLabels(mm)).toEqual(['./docs']);
+
+        app.markdownDirs = ['./docs', './empty'];
+        const fetchMock = routeFetch({ list: [] });
+        await mm.refreshFiles({ force: false, silent: true });
+
+        expect(fetchMock).toHaveBeenCalledOnce();
+        expect(groupLabels(mm)).toEqual(['./docs', './empty']);
+        expect(mm.fileListEl.querySelectorAll('.md-file-group')).toHaveLength(
+            2,
+        );
+        expect(attentionPaths(mm)).toEqual([]);
+
+        routeFetch({
+            list: [file('later.md', './empty', '2024-01-01T00:00:00Z')],
+        });
+        await mm.refreshFiles({ force: false, silent: true });
+        expect(attentionPaths(mm)).toEqual(['./empty/later.md']);
+    });
+
+    it('invalidates a removed directory on a failed refresh and re-baselines it on re-addition', async () => {
+        const docs = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
+        const added = [file('b.md', './added', '2024-01-01T00:00:00Z')];
+        routeFetch({ list: docs });
+        const { mm, app } = makeMm();
+        await mm.refreshFiles();
+        app.markdownDirs = ['./docs', './added'];
+        routeFetch({ list: [...docs, ...added] });
+        await mm.refreshFiles({ silent: true });
+        expect(attentionPaths(mm)).toEqual([]);
+
+        routeFetch({
+            list: [file('a.md', './docs', '2024-02-01T00:00:00Z'), ...added],
+        });
+        await mm.refreshFiles({ silent: true });
+        expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
+
+        app.markdownDirs = ['./docs'];
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => ({
+                ok: false,
+                status: 500,
+                text: async () => 'down',
+            })),
+        );
+        await mm.refreshFiles({ silent: true });
+        expect(groupLabels(mm)).toEqual(['./docs']);
+        expect(rowNames(mm)).toEqual(['a.md']);
+        expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
+        expect(mm.fileListEl.textContent).toContain('down');
+
+        app.markdownDirs = ['./docs', './added'];
+        routeFetch({
+            list: [file('a.md', './docs', '2024-02-01T00:00:00Z'), ...added],
+        });
+        await mm.refreshFiles({ silent: true });
+        expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
+        expect(mm._baselineReady.has('./added')).toBe(true);
+    });
+
+    it.each(['before', 'after'])(
+        'preserves unread paths and a pending preview when an alias is added %s the original group',
+        async (position) => {
+            const path = '/w/docs/a.md';
+            const base = {
+                ...file('a.md', './docs', '2024-01-01T00:00:00Z'),
+                path,
+            };
+            const changed = { ...base, mod_time: '2024-02-01T00:00:00Z' };
+            routeFetch({ list: [base] });
+            const { mm, app } = makeMm();
+            await mm.refreshFiles();
+            routeFetch({ list: [changed] });
+            await mm.refreshFiles({ silent: true });
+            const version = mm._pathState.get(path).version;
+
+            const body = deferred();
+            routeFetch({ file: { ok: true, text: () => body.promise } });
+            const preview = mm.openFile(changed);
+            await Promise.resolve();
+
+            const newPath = '/w/docs/new.md';
+            const original = [
+                changed,
+                { ...changed, path: newPath, name: 'new.md' },
+            ];
+            const aliases = original.map((entry) => ({
+                ...entry,
+                dir: '/w/docs',
+            }));
+            app.markdownDirs =
+                position === 'before'
+                    ? ['/w/docs', './docs']
+                    : ['./docs', '/w/docs'];
+            routeFetch({
+                list:
+                    position === 'before'
+                        ? [...aliases, ...original]
+                        : [...original, ...aliases],
+            });
+            await mm.refreshFiles({ silent: true });
+            expect(attentionPaths(mm)).toEqual([path, newPath, path, newPath]);
+            expect(mm._pathState.get(path).version).toBe(version);
+
+            body.resolve('# shared preview');
+            await preview;
+            expect(mm.modalBody.textContent).toContain('shared preview');
+            expect(attentionPaths(mm)).toEqual([newPath, newPath]);
+        },
+    );
+
+    it.each(['./docs', '/w/docs'])(
+        'retains a shared path during a failed refresh after removing %s',
+        async (removed) => {
+            const path = '/w/docs/a.md';
+            const base = {
+                ...file('a.md', './docs', '2024-01-01T00:00:00Z'),
+                path,
+            };
+            const changed = { ...base, mod_time: '2024-02-01T00:00:00Z' };
+            const dirs = ['./docs', '/w/docs'];
+            routeFetch({ list: [base, { ...base, dir: '/w/docs' }] });
+            const { mm, app } = makeMm({ markdownDirs: dirs });
+            await mm.refreshFiles();
+            routeFetch({ list: [changed, { ...changed, dir: '/w/docs' }] });
+            await mm.refreshFiles({ silent: true });
+            const version = mm._pathState.get(path).version;
+
+            const body = deferred();
+            routeFetch({ file: { ok: true, text: () => body.promise } });
+            const preview = mm.openFile(changed);
+            await Promise.resolve();
+
+            app.markdownDirs = dirs.filter((dir) => dir !== removed);
+            vi.stubGlobal(
+                'fetch',
+                vi.fn(async () => {
+                    throw new Error('offline');
+                }),
+            );
+            await mm.refreshFiles({ silent: true });
+            expect(mm._pathState.get(path)?.version).toBe(version);
+            expect(mm._attention.has(path)).toBe(true);
+            expect(mm.fileListEl.textContent).toContain('offline');
+
+            body.resolve('# retained preview');
+            await preview;
+            expect(mm.modalBody.textContent).toContain('retained preview');
+            expect(attentionPaths(mm)).toEqual([]);
+
+            app.markdownDirs = [];
+            await mm.refreshFiles({ silent: true });
+            expect(mm._pathState.has(path)).toBe(false);
+        },
+    );
+
+    it('does not let a retained cache paint skip a new empty directory baseline', async () => {
+        const docs = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
+        const store = { responses: new Map() };
+        routeFetch({ list: docs });
+        const { mm, app } = makeMm({ store });
+        await mm.refreshFiles();
+
+        app.markdownDirs = ['./docs', './empty'];
+        expect(mm.paintFromStore()).toBe(true);
+        expect(groupLabels(mm)).toEqual(['./docs', './empty']);
+        await mm.refreshFiles({ silent: true });
+
+        routeFetch({
+            list: [
+                ...docs,
+                file('later.md', './empty', '2024-02-01T00:00:00Z'),
+            ],
+        });
+        await mm.refreshFiles({ silent: true });
+        expect(attentionPaths(mm)).toEqual(['./empty/later.md']);
+    });
+
+    it('re-accepts an identical listing after cache-only directory removal and re-addition', async () => {
+        const base = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
+        const store = { responses: new Map() };
+        routeFetch({ list: base });
+        const { mm, app } = makeMm({ store });
+        await mm.refreshFiles();
+
+        app.markdownDirs = [];
+        mm.paintFromStore();
+        expect(groupLabels(mm)).toEqual([]);
+        expect(rowNames(mm)).toEqual([]);
+        app.markdownDirs = ['./docs'];
+        await mm.refreshFiles({ silent: true });
+
+        routeFetch({
+            list: [file('a.md', './docs', '2024-02-01T00:00:00Z')],
+        });
+        await mm.refreshFiles({ silent: true });
+        expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
+    });
+
+    it('drops a listing whose configured directories changed while its body was pending', async () => {
+        const docs = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
+        const store = { responses: new Map() };
+        routeFetch({ list: docs });
+        const { mm, app } = makeMm({ store });
+        await mm.refreshFiles();
+        const cached = store.responses.get('/api/markdown/files?cwd=%2Fw');
+
+        const body = deferred();
+        routeFetch({ list: () => body.promise });
+        const pending = mm.refreshFiles({ silent: true });
+        await Promise.resolve();
+        app.markdownDirs = ['./docs', './added'];
+        body.resolve([
+            ...docs,
+            file('x.md', './added', '2024-02-01T00:00:00Z'),
+        ]);
+        await pending;
+
+        expect(groupLabels(mm)).toEqual(['./docs']);
+        expect(rowNames(mm)).toEqual(['a.md']);
+        expect(attentionPaths(mm)).toEqual([]);
+        expect(store.responses.get('/api/markdown/files?cwd=%2Fw')).toBe(
+            cached,
+        );
+        expect(mm._baselineReady.has('./added')).toBe(false);
+    });
+
+    it('keeps a retained preview valid when another directory is configured', async () => {
+        const base = [file('a.md', './docs', '2024-01-01T00:00:00Z')];
+        const changed = [file('a.md', './docs', '2024-02-01T00:00:00Z')];
+        routeFetch({ list: base });
+        const { mm, app } = makeMm();
+        await mm.refreshFiles();
+        routeFetch({ list: changed });
+        await mm.refreshFiles({ silent: true });
+        expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
+
+        const body = deferred();
+        routeFetch({ file: { ok: true, text: () => body.promise } });
+        const pending = mm.openFile({
+            name: 'a.md',
+            path: './docs/a.md',
+        });
+        await Promise.resolve();
+
+        app.markdownDirs = ['./docs', './added'];
+        routeFetch({ list: changed });
+        await mm.refreshFiles({ silent: true });
+        expect(attentionPaths(mm)).toEqual(['./docs/a.md']);
+
+        body.resolve('# retained preview');
+        await pending;
+        expect(mm.modalBody.textContent).toContain('retained preview');
+        expect(attentionPaths(mm)).toEqual([]);
+        expect(groupLabels(mm)).toEqual(['./docs', './added']);
     });
 });
 
