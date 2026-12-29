@@ -7992,6 +7992,20 @@ body.fast-mode .notifications-overlay:not(.hidden) .notifications-drawer {
     color: var(--red);
 }
 
+.diff-header .md-sort-btn[aria-expanded="true"] {
+    color: var(--accent-bright);
+    background: var(--bg-elevated);
+}
+
+.md-sort-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.md-sort-menu {
+    min-width: 220px;
+}
+
 .md-list-error-inline {
     display: flex;
     align-items: center;
