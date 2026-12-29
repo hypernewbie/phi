@@ -82,6 +82,7 @@ export class MarkdownManager {
     _knownDirs;
     _onOnline;
     _onVisibility;
+    _onSortMenuLayout;
     constructor(app) {
         this.app = app;
         this.fileListEl = document.getElementById('markdown-file-list');
@@ -135,6 +136,7 @@ export class MarkdownManager {
             if (!document.hidden)
                 this.onExternalChange({});
         };
+        this._onSortMenuLayout = () => this._positionSortMenu();
         this._setupEventListeners();
     }
     _setupEventListeners() {
@@ -339,6 +341,8 @@ export class MarkdownManager {
         // persistent manager, never per backend scope.
         window.addEventListener('online', this._onOnline);
         document.addEventListener('visibilitychange', this._onVisibility);
+        window.addEventListener('resize', this._onSortMenuLayout);
+        this.fileListEl?.addEventListener('scroll', this._onSortMenuLayout);
     }
     // refreshFiles re-scans the markdown dirs for the active cwd.
     //   force  (default true): bypass the panel-visibility gate.
@@ -871,6 +875,16 @@ export class MarkdownManager {
         this._positionSortMenu();
     }
     _renderFileList(files, opts = {}) {
+        const previousScroll = this.fileListEl.scrollTop;
+        const activeEl = document.activeElement;
+        const activePath = activeEl && this.fileListEl.contains(activeEl)
+            ? (activeEl
+                .closest('.md-file-row')
+                ?.getAttribute('data-path') ?? null)
+            : null;
+        const activeDir = activeEl?.closest('.md-file-group')?.dataset.dir;
+        const restoreFocus = activeEl?.tagName === 'BUTTON' &&
+            this.fileListEl.contains(activeEl);
         this.fileListEl.innerHTML = '';
         if (opts.error) {
             const error = document.createElement('div');
@@ -908,6 +922,7 @@ export class MarkdownManager {
             for (const [dir, dirFiles] of groups) {
                 const group = document.createElement('div');
                 group.className = 'md-file-group';
+                group.dataset.dir = dir;
                 const dirLabel = document.createElement('div');
                 dirLabel.className = 'md-dir-label';
                 const nameSpan = document.createElement('span');
@@ -1006,6 +1021,18 @@ export class MarkdownManager {
         addDirBtn.addEventListener('click', () => this._promptAddDir());
         manageRow.appendChild(addDirBtn);
         this.fileListEl.appendChild(manageRow);
+        this.fileListEl.scrollTop = previousScroll;
+        if (restoreFocus && activeEl) {
+            const replacement = Array.from(this.fileListEl.querySelectorAll('button')).find((button) => button.id === activeEl.id &&
+                button.className === activeEl.className &&
+                button.title === activeEl.title &&
+                button.closest('.md-file-group')?.dataset
+                    .dir === activeDir &&
+                (button
+                    .closest('.md-file-row')
+                    ?.getAttribute('data-path') ?? null) === activePath);
+            replacement?.focus({ preventScroll: true });
+        }
         this._positionSortMenu();
     }
     // _setModalTitle renders the modal title with a stylized papyrus-scroll

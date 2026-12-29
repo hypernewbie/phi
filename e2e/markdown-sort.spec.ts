@@ -175,6 +175,19 @@ function fileRow(page: Page, name: string) {
     });
 }
 
+async function waitForSortMenu(page: Page) {
+    await page.locator('.md-sort-menu').waitFor({ state: 'visible' });
+    await expect
+        .poll(
+            () =>
+                page
+                    .locator('.md-sort-menu')
+                    .evaluate((element) => getComputedStyle(element).opacity),
+            { timeout: 5_000 },
+        )
+        .toBe('1');
+}
+
 test('live sort MVP: watcher write reorders the selected pane list', async ({
     page,
 }, testInfo) => {
@@ -440,6 +453,345 @@ test('pane reconnect catches up a missed markdown change', async ({ page }) => {
             } catch {}
         }
     }
+});
+
+test('visual acceptance: desktop, mobile, and appearance extremes', async ({
+    page,
+}, testInfo) => {
+    test.setTimeout(150_000);
+    const fixtureCwd = realpathSync(phi.dir);
+    const longName =
+        'a-very-long-markdown-filename-that-needs-truncation-on-mobile.md';
+    const spawned = await page.request.post(`${phi.url}/api/terminals`, {
+        data: {
+            coder: 'bash',
+            cwd: fixtureCwd,
+            title: 'Markdown appearance',
+        },
+    });
+    expect(spawned.ok()).toBe(true);
+    const paneId = ((await spawned.json()) as { pane_id: string }).pane_id;
+
+    await page.setViewportSize({ width: 1400, height: 850 });
+    await page.goto(phi.url);
+    await selectPane(page, paneId);
+    await openMarkdownPanel(page);
+    await expect(fileRow(page, 'bravo.md')).toBeVisible({ timeout: 20_000 });
+    const sortButton = page.locator('#md-sort-btn');
+    const header = page.locator('.diff-header');
+    const expectHeaderSort = async () => {
+        await expect(page.locator('.md-sort-btn')).toHaveCount(1);
+        await expect(
+            page.locator(
+                '.diff-header-actions #md-sort-btn + #refresh-diff-btn',
+            ),
+        ).toHaveCount(1);
+        await expect(sortButton).toBeVisible();
+        await expect(
+            page.locator('#markdown-file-list .md-sort-btn, .md-list-toolbar'),
+        ).toHaveCount(0);
+        const sortIcon = sortButton.locator('svg.icon');
+        const refreshIcon = page.locator('#refresh-diff-btn svg.icon');
+        await expect(sortIcon).toHaveCount(1);
+        await expect(sortIcon).toHaveAttribute('viewBox', '0 0 24 24');
+        await expect(sortIcon).toHaveAttribute('aria-hidden', 'true');
+        for (const property of [
+            'width',
+            'height',
+            'stroke-width',
+            'stroke-linecap',
+        ]) {
+            const value = await refreshIcon.evaluate(
+                (icon, name) => getComputedStyle(icon).getPropertyValue(name),
+                property,
+            );
+            await expect(sortIcon).toHaveCSS(property, value);
+        }
+        const headerBox = (await header.boundingBox())!;
+        const buttonBox = (await sortButton.boundingBox())!;
+        expect(headerBox.height).toBe(42);
+        expect(buttonBox.y).toBeGreaterThanOrEqual(headerBox.y);
+        expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(
+            headerBox.y + headerBox.height,
+        );
+        expect(buttonBox.x).toBeGreaterThanOrEqual(headerBox.x);
+        expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(
+            headerBox.x + headerBox.width,
+        );
+    };
+    await expectHeaderSort();
+    await header.screenshot({
+        path: testInfo.outputPath('md-sort-header-icons.png'),
+    });
+    await sortButton.focus();
+    await page.keyboard.press('ArrowDown');
+    await waitForSortMenu(page);
+    await page.keyboard.press('Escape');
+    await expect(sortButton).toBeFocused();
+    const actions = fileRow(page, 'delta.md').locator('.md-file-action-btn');
+    const fileMenu = page.locator(
+        '.md-context-menu .md-context-action.insert-path',
+    );
+    await actions.click();
+    await expect(fileMenu).toBeVisible();
+    await sortButton.click();
+    await expect(fileMenu).toBeHidden();
+    await actions.click();
+    await expect(fileMenu).toBeVisible();
+    await expect(sortButton).toHaveAttribute('aria-expanded', 'false');
+    await sortButton.click();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#refresh-diff-btn')).toBeFocused();
+    await expect(page.locator('.md-sort-menu')).toBeHidden();
+    await sortButton.click();
+    await waitForSortMenu(page);
+    await page.locator('.diff-tab-btn[data-tab="files"]').click();
+    await expect(sortButton).toBeHidden();
+    await expect(page.locator('.md-sort-menu')).toBeHidden();
+    expect((await header.boundingBox())!.height).toBe(42);
+    await page.locator('.diff-tab-btn[data-tab="markdown"]').click();
+    await expectHeaderSort();
+    await page.locator('.md-sort-btn').click();
+    await page.locator('.md-sort-option[data-sort="modified"]').click();
+    await expect(
+        page.locator('.md-sort-option[data-sort="modified"]'),
+    ).toHaveAttribute('aria-checked', 'true');
+
+    writeFileSync(join(fixtureCwd, 'first', longName), '# long name\n');
+    await expect(fileRow(page, longName)).toBeVisible({
+        timeout: 20_000,
+    });
+
+    await fileRow(page, longName).hover();
+    await page.locator('.md-sort-btn').focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await page.screenshot({
+        path: testInfo.outputPath(
+            'md-sort-1400-normal-purple-attention-hover-focus.png',
+        ),
+        fullPage: true,
+    });
+
+    await page.locator('.md-sort-btn').click();
+    await waitForSortMenu(page);
+    await expect(
+        page.locator('.md-sort-option[data-sort="modified"]'),
+    ).toHaveAttribute('aria-checked', 'true');
+    await page.screenshot({
+        path: testInfo.outputPath('md-sort-1400-normal-purple-menu.png'),
+        fullPage: true,
+    });
+
+    await page.setViewportSize({ width: 420, height: 850 });
+    await waitForSortMenu(page);
+    // setViewportSize can resolve before the browser dispatches resize.
+    await expect
+        .poll(async () => {
+            const box = await page.locator('.md-sort-menu').boundingBox();
+            return box ? box.x + box.width : Number.POSITIVE_INFINITY;
+        })
+        .toBeLessThanOrEqual(421);
+    await expect(
+        page.locator('.md-sort-option[data-sort="modified"]'),
+    ).toBeFocused();
+    await expect(sortButton).toHaveCSS('min-width', '40px');
+    await expectHeaderSort();
+    await header.screenshot({
+        path: testInfo.outputPath('md-sort-mobile-header-icons.png'),
+    });
+    const touchBox = await page.locator('.md-sort-btn').boundingBox();
+    expect(touchBox).not.toBeNull();
+    expect(touchBox!.width).toBeGreaterThanOrEqual(40);
+    expect(touchBox!.height).toBeGreaterThanOrEqual(40);
+    const mobileMenu = await page.locator('.md-sort-menu').boundingBox();
+    expect(mobileMenu).not.toBeNull();
+    expect(mobileMenu!.x).toBeGreaterThanOrEqual(0);
+    expect(mobileMenu!.y).toBeGreaterThanOrEqual(0);
+    expect(mobileMenu!.x + mobileMenu!.width).toBeLessThanOrEqual(421);
+    expect(mobileMenu!.y + mobileMenu!.height).toBeLessThanOrEqual(851);
+    expect(
+        await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+        ),
+    ).toBe(true);
+    await page.screenshot({
+        path: testInfo.outputPath(
+            'md-sort-420-normal-purple-menu-longname.png',
+        ),
+        fullPage: true,
+    });
+    await page.locator('.md-sort-btn').click();
+
+    await page.setViewportSize({ width: 1400, height: 850 });
+    await page.locator('#header-config-pill .pill-label').click();
+    await expect(page.locator('.settings-overlay')).toBeVisible();
+    await page.locator('#settings-ui-font-size').fill('24');
+    await page.locator('.settings-swatch[data-color="white"]').click();
+    await page.locator('.settings-overlay .modal-close-btn').click();
+    await expect
+        .poll(
+            () =>
+                page.evaluate(
+                    () => getComputedStyle(document.documentElement).fontSize,
+                ),
+            { timeout: 10_000 },
+        )
+        .toBe('24px');
+
+    await page.locator('.md-sort-btn').click();
+    await waitForSortMenu(page);
+    const whiteMenu = await page.locator('.md-sort-menu').boundingBox();
+    await expectHeaderSort();
+    expect(whiteMenu).not.toBeNull();
+    expect(whiteMenu!.x).toBeGreaterThanOrEqual(0);
+    expect(whiteMenu!.y).toBeGreaterThanOrEqual(0);
+    expect(whiteMenu!.x + whiteMenu!.width).toBeLessThanOrEqual(1401);
+    expect(whiteMenu!.y + whiteMenu!.height).toBeLessThanOrEqual(851);
+    await expect(
+        page.locator('.md-sort-option[data-sort="modified"]'),
+    ).toBeVisible();
+    await page.screenshot({
+        path: testInfo.outputPath('md-sort-1400-24px-white-menu.png'),
+        fullPage: true,
+    });
+
+    await page.locator('#header-config-pill .pill-label').click();
+    await expect(page.locator('.settings-overlay')).toBeVisible();
+    await page.locator('.settings-swatch[data-color="green"]').click();
+    await page.locator('.settings-overlay .modal-close-btn').click();
+    await page.setViewportSize({ width: 420, height: 850 });
+    await page.locator('.md-sort-btn').click();
+    await waitForSortMenu(page);
+    const greenMenu = await page.locator('.md-sort-menu').boundingBox();
+    await expect(sortButton).toHaveCSS('min-width', '40px');
+    await expectHeaderSort();
+    expect(greenMenu).not.toBeNull();
+    expect(greenMenu!.x).toBeGreaterThanOrEqual(0);
+    expect(greenMenu!.y).toBeGreaterThanOrEqual(0);
+    expect(greenMenu!.x + greenMenu!.width).toBeLessThanOrEqual(421);
+    expect(greenMenu!.y + greenMenu!.height).toBeLessThanOrEqual(851);
+    expect(
+        await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+        ),
+    ).toBe(true);
+    const menuItemBoxes = await page
+        .locator('.md-sort-option')
+        .evaluateAll((options) =>
+            options.map((option) => {
+                const rect = option.getBoundingClientRect();
+                return { left: rect.left, right: rect.right };
+            }),
+        );
+    expect(menuItemBoxes).toHaveLength(2);
+    for (const box of menuItemBoxes) {
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(420);
+    }
+    await page.screenshot({
+        path: testInfo.outputPath('md-sort-420-24px-green-menu.png'),
+        fullPage: true,
+    });
+    await page.locator('.diff-tab-btn[data-tab="diff"]').click();
+    await expect(sortButton).toBeHidden();
+    await expect(page.locator('.md-sort-menu')).toBeHidden();
+    expect((await header.boundingBox())!.height).toBe(42);
+    await page.locator('.diff-tab-btn[data-tab="markdown"]').click();
+    await expectHeaderSort();
+
+    // Swipe dismissal has no outside click to close the body-level popup.
+    await sortButton.click();
+    await waitForSortMenu(page);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: 180, y: 440 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: 370, y: 440 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+    });
+    await cdp.detach();
+    await expect(page.locator('#diff-panel')).toHaveClass(/hidden/);
+    await expect(page.locator('.md-sort-menu')).toBeHidden();
+    await expect(sortButton).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('live refresh preserves the focused action and list scroll after a reorder', async ({
+    page,
+}, testInfo) => {
+    test.setTimeout(120_000);
+    const fixtureCwd = realpathSync(phi.dir);
+    const early = new Date('2024-01-01T00:00:00Z');
+    for (let i = 0; i < 35; i++) {
+        const path = join(
+            fixtureCwd,
+            'first',
+            `many-${String(i).padStart(2, '0')}.md`,
+        );
+        writeFileSync(path, '# scroll fixture\n');
+        utimesSync(path, early, early);
+    }
+    const spawned = await page.request.post(`${phi.url}/api/terminals`, {
+        data: { coder: 'bash', cwd: fixtureCwd, title: 'Markdown focus' },
+    });
+    expect(spawned.ok()).toBe(true);
+    const paneId = ((await spawned.json()) as { pane_id: string }).pane_id;
+    await page.setViewportSize({ width: 1400, height: 850 });
+    await page.goto(phi.url);
+    await selectPane(page, paneId);
+    await openMarkdownPanel(page);
+    await expect(fileRow(page, 'many-34.md')).toBeAttached({ timeout: 20_000 });
+    await page.locator('.md-sort-btn').click();
+    await page.locator('.md-sort-option[data-sort="modified"]').click();
+
+    // List scrolling does not move the persistent header menu anchor.
+    await page.locator('.md-sort-btn').click();
+    await waitForSortMenu(page);
+    const buttonBeforeScroll = await page.locator('.md-sort-btn').boundingBox();
+    const menuBeforeScroll = await page.locator('.md-sort-menu').boundingBox();
+    const list = page.locator('#markdown-file-list');
+    await list.evaluate((element) => {
+        element.scrollTop = 300;
+    });
+    await expect(page.locator('.md-sort-menu')).toBeVisible();
+    expect(await page.locator('.md-sort-btn').boundingBox()).toEqual(
+        buttonBeforeScroll,
+    );
+    expect(await page.locator('.md-sort-menu').boundingBox()).toEqual(
+        menuBeforeScroll,
+    );
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.md-sort-btn')).toBeFocused();
+    expect(
+        await list.evaluate((element) => element.scrollTop),
+    ).toBeGreaterThanOrEqual(300);
+
+    const target = fileRow(page, 'many-24.md');
+    await target.locator('.md-file-action-btn').focus();
+    await expect(target.locator('.md-file-action-btn')).toBeFocused();
+    const beforeScroll = await list.evaluate((element) => element.scrollTop);
+    expect(beforeScroll).toBeGreaterThan(0);
+    writeFileSync(
+        join(fixtureCwd, 'first', 'many-24.md'),
+        '# moved to the top\n',
+    );
+    await expect(
+        page.locator('#markdown-file-list .md-file-name').first(),
+    ).toHaveText('many-24.md');
+    await expect(target.locator('.md-file-action-btn')).toBeFocused();
+    expect(await list.evaluate((element) => element.scrollTop)).toBe(
+        beforeScroll,
+    );
+    await page.screenshot({
+        path: testInfo.outputPath('md-sort-retained-scroll-focus.png'),
+        fullPage: true,
+    });
 });
 
 test('hidden cwd round-trip avoids a background listing', async ({ page }) => {
