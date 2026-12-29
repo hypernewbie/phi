@@ -41,6 +41,8 @@ function makeMm({
 
 afterEach(() => {
     for (const mm of managers) {
+        window.removeEventListener('online', mm._onOnline);
+        document.removeEventListener('visibilitychange', mm._onVisibility);
         mm._abortListing();
         mm._abortPreview();
         if (mm._externalDebounce) {
@@ -59,6 +61,10 @@ function response(body) {
         json: async () => body,
         text: async () => JSON.stringify(body),
     };
+}
+
+function jsonFetch(body) {
+    return vi.fn(async () => response(body));
 }
 
 function rowNames(mm) {
@@ -331,5 +337,79 @@ describe('markdown cache and preview isolation', () => {
         await stale;
         expect(mm.modalBody.textContent).toContain('b');
         expect(mm.modalBody.textContent).not.toContain('stale a');
+    });
+});
+
+describe('markdown catch-up triggers', () => {
+    it('coalesces online, visible-again, and reconnect signals into one refresh', async () => {
+        vi.useFakeTimers();
+        const fetchMock = routeFetch({ list: [] });
+        const { mm } = makeMm({
+            appExtra: {
+                diffController: { isPanelOpen: true, activeTab: 'markdown' },
+            },
+        });
+        window.dispatchEvent(new Event('online'));
+        document.dispatchEvent(new Event('visibilitychange'));
+        mm.onExternalChange({});
+        await vi.advanceTimersByTimeAsync(250);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('finishes a slow baseline and coalesces intervening writes into one follow-up', async () => {
+        vi.useFakeTimers();
+        const baseline = deferred();
+        const fetchMock = jsonFetch([
+            file('a.md', './docs', '2024-02-01T00:00:00Z'),
+        ]);
+        fetchMock.mockResolvedValueOnce({
+            ok: true,
+            json: () => baseline.promise,
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        const { mm } = makeMm();
+        const initial = mm.refreshFiles();
+        for (let i = 0; i < 3; i++) {
+            mm.onExternalChange({ dir: '/w/docs' });
+            await vi.advanceTimersByTimeAsync(250);
+        }
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(false);
+        // A final write during the queued refresh must not create a third read.
+        mm.onExternalChange({ dir: '/w/docs' });
+        baseline.resolve([file('a.md', './docs', '2024-01-01T00:00:00Z')]);
+        await initial;
+        await vi.advanceTimersByTimeAsync(250);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not start a background refresh while the panel is hidden', async () => {
+        vi.useFakeTimers();
+        const fetchMock = routeFetch({ list: [] });
+        makeMm({
+            appExtra: {
+                diffController: { isPanelOpen: false, activeTab: 'git' },
+            },
+        });
+        window.dispatchEvent(new Event('online'));
+        document.dispatchEvent(new Event('visibilitychange'));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('reads the context that is current when the debounce fires', async () => {
+        vi.useFakeTimers();
+        const fetchMock = routeFetch({ list: [] });
+        const { mm, app } = makeMm({
+            activeCWD: '/a',
+            appExtra: {
+                diffController: { isPanelOpen: true, activeTab: 'markdown' },
+            },
+        });
+        mm.onExternalChange({});
+        app.sessionsManager.activeCWD = '/b';
+        await vi.advanceTimersByTimeAsync(250);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock.mock.calls[0][0]).toBe('/api/markdown/files?cwd=%2Fb');
     });
 });

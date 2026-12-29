@@ -4,6 +4,7 @@ import type { AppLike } from './types.js';
 import { relativeToCwd, escapeHtml } from './util.js';
 import {
     renderMarkdownSafe,
+    resolveRelative,
     rewriteRelativeImages,
     highlightCodeIn,
 } from './md-render.js';
@@ -82,6 +83,7 @@ export class MarkdownManager {
     refreshRequestId: number;
     _lastRenderedKey: string;
     _externalDebounce: ReturnType<typeof setTimeout> | null;
+    private _externalRefreshPending = false;
     _acceptedFiles: MDFileEntry[] | null;
     _listError: string | null;
     _contextGeneration: number;
@@ -91,6 +93,8 @@ export class MarkdownManager {
     _listController: AbortController | null;
     _previewController: AbortController | null;
     _knownDirs: Set<string>;
+    _onOnline: () => void;
+    _onVisibility: () => void;
 
     constructor(app: AppLike) {
         this.app = app;
@@ -157,6 +161,10 @@ export class MarkdownManager {
         this._lastRenderedKey = '';
         this._externalDebounce = null;
         this._diagInterval = null;
+        this._onOnline = () => this.onExternalChange({});
+        this._onVisibility = () => {
+            if (!document.hidden) this.onExternalChange({});
+        };
 
         this._setupEventListeners();
     }
@@ -372,6 +380,14 @@ export class MarkdownManager {
                 this._hideContextMenu();
             }
         });
+
+        // Catch-up triggers for a visible panel: a socket reconnect can
+        // miss an md-changed event, and a machine that was offline or a
+        // backgrounded tab can miss a whole burst. They feed the existing
+        // debounce and the existing panel/dir filters. Bind once for this
+        // persistent manager, never per backend scope.
+        window.addEventListener('online', this._onOnline);
+        document.addEventListener('visibilitychange', this._onVisibility);
     }
 
     // refreshFiles re-scans the markdown dirs for the active cwd.
@@ -484,6 +500,11 @@ export class MarkdownManager {
             read.detach();
             if (this._listController === controller) {
                 this._listController = null;
+                if (this._externalRefreshPending) {
+                    this._externalRefreshPending = false;
+                    if (!isStale())
+                        void this.refreshFiles({ force: false, silent: true });
+                }
             }
         }
     }
@@ -557,6 +578,7 @@ export class MarkdownManager {
     }
 
     _abortListing(): void {
+        this._externalRefreshPending = false;
         this._listController?.abort();
         this._listController = null;
     }
@@ -664,23 +686,30 @@ export class MarkdownManager {
     onExternalChange(data: { dir?: string } = {}): void {
         const cwd = this.app.sessionsManager.activeCWD || '';
         if (data.dir && cwd) {
-            const dirs = (this.app.markdownDirs || []).map((d: string) => {
-                if (d === '.' || d === './') return cwd;
-                if (d.startsWith('/') || /^[A-Za-z]:[\\/]/.test(d)) return d;
-                return `${cwd.replace(/\/+$/, '')}/${d.replace(/^\.\//, '')}`;
+            // Compare resolved paths like filepath.Join, but keep the configured
+            // spelling as the group identity (aliases can share a watcher).
+            const watched = resolveRelative('', normalizePath(data.dir));
+            const base = normalizePath(cwd);
+            const matches = this.app.markdownDirs?.some((dir) => {
+                const path = normalizePath(dir);
+                const absolute =
+                    path.startsWith('/') || /^[a-z]:(?:\/|$)/.test(path);
+                return resolveRelative(absolute ? '' : base, path) === watched;
             });
-            if (
-                !dirs.some(
-                    (d: string) =>
-                        normalizePath(d) === normalizePath(data.dir!),
-                )
-            )
-                return;
+            if (!matches) return;
         }
+        if (this._externalRefreshPending) return;
         if (this._externalDebounce) clearTimeout(this._externalDebounce);
         this._externalDebounce = setTimeout(() => {
             this._externalDebounce = null;
-            this.refreshFiles({ force: false, silent: true });
+            this.syncContext();
+            // Repeated writes must not keep aborting a slow initial baseline.
+            // One trailing read picks up all changes since that request began.
+            if (this._listController) {
+                this._externalRefreshPending = true;
+                return;
+            }
+            void this.refreshFiles({ force: false, silent: true });
         }, 250);
     }
 

@@ -140,6 +140,25 @@ describe('MarkdownManager silent refresh', () => {
         expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+        ['/w', './docs/.', '/w/docs'],
+        ['/w/src', '../docs', '/w/docs'],
+        ['C:\\work', '.\\docs\\.', 'C:\\work\\docs'],
+        ['C:\\work', 'D:\\', 'D:\\'],
+    ])(
+        'refreshes %s + %s on a clean watcher event for %s',
+        async (activeCWD, dir, watched) => {
+            const { mm } = makeMm({ activeCWD, markdownDirs: [dir] });
+            const refresh = vi.spyOn(mm, 'refreshFiles').mockResolvedValue();
+            mm.onExternalChange({ dir: watched });
+            await vi.advanceTimersByTimeAsync(250);
+            expect(refresh).toHaveBeenCalledWith({
+                force: false,
+                silent: true,
+            });
+        },
+    );
+
     it('no-placeholder: a silent refresh never writes the Scanning... placeholder', async () => {
         const fetchMock = vi.fn(async () => ({
             ok: true,
