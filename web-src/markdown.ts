@@ -20,6 +20,8 @@ import {
 import { tryNative } from './desktop.js';
 import { type FileViewHandle, kindFor } from './file-viewer.js';
 
+type MDSortMode = 'name' | 'modified';
+
 type MDFileEntry = {
     path: string;
     name: string;
@@ -27,7 +29,16 @@ type MDFileEntry = {
     mod_time?: string;
 };
 
+const MD_SORT_STORAGE_KEY = 'phi-md-sort';
 const MD_READ_DEADLINE_MS = 10_000;
+
+function compareNamePath(a: MDFileEntry, b: MDFileEntry): number {
+    if (a.name < b.name) return -1;
+    if (a.name > b.name) return 1;
+    if (a.path < b.path) return -1;
+    if (a.path > b.path) return 1;
+    return 0;
+}
 
 export class MarkdownManager {
     app: AppLike;
@@ -84,6 +95,7 @@ export class MarkdownManager {
     _lastRenderedKey: string;
     _externalDebounce: ReturnType<typeof setTimeout> | null;
     private _externalRefreshPending = false;
+    sortMode: MDSortMode;
     _acceptedFiles: MDFileEntry[] | null;
     _listError: string | null;
     _contextGeneration: number;
@@ -148,6 +160,7 @@ export class MarkdownManager {
         this.currentRawContent = '';
         this.markdownClipboard = null;
         this.contextMenuEl = this._createContextMenu();
+        this.sortMode = this._readSortMode();
         this._acceptedFiles = null;
         this._listError = null;
         this._contextGeneration = 0;
@@ -588,8 +601,59 @@ export class MarkdownManager {
         this._previewController = null;
     }
 
+    _readSortMode(): MDSortMode {
+        try {
+            const raw = localStorage.getItem(MD_SORT_STORAGE_KEY);
+            return raw === 'modified' ? 'modified' : 'name';
+        } catch {
+            return 'name';
+        }
+    }
+
+    _persistSortMode(): void {
+        try {
+            localStorage.setItem(MD_SORT_STORAGE_KEY, this.sortMode);
+        } catch {
+            /* Storage can be unavailable; the in-memory choice still works. */
+        }
+    }
+
     _dirsKey(): string {
         return JSON.stringify((this.app as any)?.markdownDirs || []);
+    }
+
+    _setSortMode(mode: MDSortMode): void {
+        if (mode !== 'name' && mode !== 'modified') return;
+        this.sortMode = mode;
+        this._persistSortMode();
+        if (this._acceptedFiles) {
+            this._renderFileList(this._acceptedFiles, {
+                error: this._listError || undefined,
+            });
+        }
+    }
+
+    _parsedMtime(file: MDFileEntry): number | null {
+        if (typeof file.mod_time !== 'string') return null;
+        const parsed = Date.parse(file.mod_time);
+        return Number.isFinite(parsed) ? parsed : null;
+    }
+
+    _sortEntries(files: MDFileEntry[]): MDFileEntry[] {
+        const copy = files.slice();
+        copy.sort((a, b) => {
+            if (this.sortMode === 'modified') {
+                const aTime = this._parsedMtime(a);
+                const bTime = this._parsedMtime(b);
+                if (aTime !== null && bTime !== null && aTime !== bTime) {
+                    return bTime - aTime;
+                }
+                if (aTime !== null && bTime === null) return -1;
+                if (aTime === null && bTime !== null) return 1;
+            }
+            return compareNamePath(a, b);
+        });
+        return copy;
     }
 
     _validEntries(value: unknown): MDFileEntry[] | null {
@@ -825,7 +889,8 @@ export class MarkdownManager {
                     emptyHint.textContent = 'No files found';
                     group.appendChild(emptyHint);
                 } else {
-                    dirFiles.forEach((f) => {
+                    const sortedFiles = this._sortEntries(dirFiles);
+                    sortedFiles.forEach((f) => {
                         const row = document.createElement('div');
                         row.className = 'md-file-row';
                         row.dataset.path = f.path;
